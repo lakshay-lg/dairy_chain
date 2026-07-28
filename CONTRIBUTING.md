@@ -34,9 +34,9 @@ include or update a repeatable test whenever practical.
 - Record why a model or texture changed in the commit message. Include its
   source file or export settings in the project documentation when relevant.
 
-The project currently stores binary assets as ordinary Git objects because Git
-LFS is not installed. Before frequently revising the GLB and texture library,
-install Git LFS and migrate the binary patterns listed in `.gitattributes`.
+Binary models, textures, authoring files, audio, and video are stored through
+Git LFS using the patterns in `.gitattributes`. Install Git LFS before cloning
+or contributing, and keep source code and scene-edit JSON in ordinary Git.
 
 ## Suggested workflow
 
