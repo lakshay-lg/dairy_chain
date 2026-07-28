@@ -18,6 +18,7 @@ npm run check
 npm run test:collision
 npm run test:buddy
 npm run test:graphics
+npm run test:interior
 npm run test:road
 npm run test:river
 npm run test:smoke
@@ -71,6 +72,26 @@ getBuddyGuidePoints();
 ```
 
 For future interiors, add empty objects to the interior GLB with names beginning `BUDDY_GUIDE_`, for example `BUDDY_GUIDE_milking_station`. Guide points are rediscovered whenever an environment or interior becomes active. During an enter/exit transition the buddy is hidden and suspended; when the transition finishes it is placed beside the player on the active floor and resumes following. Interior process code can therefore call `buddyGuideToMarker('milking_station')` without depending on the exterior scene coordinates.
+
+## Facility interiors
+
+The Original Main Map has enterable MCC and MPP facilities. Their exterior
+cores stream near the player; crossing the named gate swaps the full exterior
+environment for one complete interior quality tier. `window.getFacilityInteriorState()`
+reports the registered gates, transition state, active interior, selected tier,
+collider/anchor counts, and loaded files. Run `npm run test:interior` for the
+headless asset-contract and enter/exit lifecycle check.
+
+For a quick development preview after the current scene has finished loading,
+run
+`await __enterFacilityInterior('mppInterior')`; return with
+`await __exitFacilityInterior()`. Normal gameplay still enters only by crossing
+the streamed exterior gate.
+
+The MPP uses `mpp_interior_core.glb` plus either `mpp_interior_lod0.glb` or
+`mpp_interior_lod2.glb`. The source intentionally has no LOD1, so mid-range and
+lower graphics profiles select LOD2. Interior process simulation, animated
+equipment, screen content, and door interlocks remain future gameplay work.
 
 ## Graphics quality
 

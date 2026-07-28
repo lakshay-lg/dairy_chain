@@ -33,6 +33,14 @@ export const ASSETS = Object.freeze({
                 lod0: `${ASSET_ROOT}/models/facilities/mcc_interior_lod0.glb`,
                 lod1: `${ASSET_ROOT}/models/facilities/mcc_interior_lod1.glb`,
                 lod2: `${ASSET_ROOT}/models/facilities/mcc_interior_lod2.glb`,
+                contract: Object.freeze({
+                    spawnAnchor: 'MCC_INTERIOR_SPAWN_MAIN',
+                    exitTrigger: 'TRIGGER_MCC_INTERIOR_EXIT',
+                    exteriorEntryTrigger: 'MCC_GATE_ENTRY_TRIGGER',
+                    exteriorReturnAnchor: 'MCC_EXTERIOR_RETURN_MAIN',
+                    interactionPrefixes: Object.freeze(['MCC_']),
+                    screenPrefixes: Object.freeze(['DISPLAY_']),
+                }),
             }),
             mppExterior: Object.freeze({
                 core: `${ASSET_ROOT}/models/facilities/mpp_exterior_core.glb`,
@@ -40,6 +48,33 @@ export const ASSETS = Object.freeze({
                 lod0: `${ASSET_ROOT}/models/facilities/mpp_exterior_lod0.glb`,
                 lod1: `${ASSET_ROOT}/models/facilities/mpp_exterior_lod1.glb`,
                 lod2: `${ASSET_ROOT}/models/facilities/mpp_exterior_lod2.glb`,
+            }),
+            // The MPP interior follows the same full-environment lifecycle as
+            // the MCC interior. Its source intentionally has no LOD1; medium
+            // quality therefore selects the complete mobile LOD2 alternative.
+            mppInterior: Object.freeze({
+                core: `${ASSET_ROOT}/models/facilities/mpp_interior_core.glb`,
+                lod0: `${ASSET_ROOT}/models/facilities/mpp_interior_lod0.glb`,
+                lod2: `${ASSET_ROOT}/models/facilities/mpp_interior_lod2.glb`,
+                contract: Object.freeze({
+                    spawnAnchor: 'MPP_INTERIOR_SPAWN_MAIN',
+                    exitTrigger: 'TRIGGER_MPP_INTERIOR_EXIT',
+                    exteriorEntryTrigger: 'MPP_GATE_ENTRY_TRIGGER',
+                    exteriorReturnAnchor: 'MPP_EXTERIOR_RETURN_MAIN',
+                    interactionPrefixes: Object.freeze(['INTERACT_MPP_']),
+                    focusPrefixes: Object.freeze(['FOCUS_MPP_']),
+                    screenPrefixes: Object.freeze(['SCREEN_MPP_']),
+                    tierFallbacks: Object.freeze({ 1: 2 }),
+                    runtimeLighting: Object.freeze({
+                        hemisphereSky: 0xf4f7ff,
+                        hemisphereGround: 0x46515b,
+                        hemisphereIntensity: 0.85,
+                        keyColor: 0xfff4dd,
+                        keyIntensity: 1.1,
+                        keyPosition: Object.freeze([35, 45, 20]),
+                        keyTarget: Object.freeze([10, 0, 0]),
+                    }),
+                }),
             }),
         }),
         animals: Object.freeze({

@@ -608,7 +608,99 @@ own position (they are standing in the gate) and reports `fallback:
 While inside, `facilitySystem.update()` is skipped, so exterior proximity
 streaming is paused.
 
-### Active environment root — reusable by MPP and Cold Storage
+## MPP Interior Port (July 2026)
+
+The latest Milk Processing Plant interior was ported from the asset workspace
+without changing its authored metre scale or origin. The runtime sources of
+truth were:
+
+- `assets/blender/mpp_interior.blend`
+- `MPP_INTERIOR_RUNTIME_NOTES.md`
+- `exports/mpp_interior_report.json`
+- `assets/glb/mpp_interior_core.glb`
+- `assets/glb/mpp_interior_lod0.glb`
+- `assets/glb/mpp_interior_lod2.glb`
+
+The target copies live in `public/assets/models/facilities/`. SHA-256 hashes
+were checked after copying. The MPP exterior files in the target already
+matched the asset workspace, so they were not duplicated or replaced.
+
+### MPP runtime selection
+
+`src/config/assets.js` → `ASSETS.models.facilities.mppInterior` defines the
+core, the two complete visual alternatives, and the authored node contract.
+There is intentionally no MPP LOD1. Exactly one pair is loaded per entry:
+
+| quality request | runtime selection | triangles | runtime nodes |
+|---|---|---:|---:|
+| `lod0` | core + `mpp_interior_lod0.glb` | 504 + 142,592 | 252 |
+| `lod1` | core + `mpp_interior_lod2.glb` | 504 + 27,084 | 122 |
+| `lod2` | core + `mpp_interior_lod2.glb` | 504 + 27,084 | 122 |
+
+This is a one-time quality choice, never a distance-switched `THREE.LOD`.
+`FacilityInterior.resolveTier()` applies the asset contract's `{ 1: 2 }`
+fallback rather than silently loading the much heavier LOD0 when LOD1 is
+absent.
+
+### MPP contract and scale
+
+| role | authored name |
+|---|---|
+| exterior entry | `MPP_GATE_ENTRY_TRIGGER` |
+| exterior return | `MPP_EXTERIOR_RETURN_MAIN` |
+| interior spawn | `MPP_INTERIOR_SPAWN_MAIN` |
+| interior exit | `TRIGGER_MPP_INTERIOR_EXIT` |
+| collision | `COLLIDER_MPP_*` (41 meshes) |
+| process interactions | `INTERACT_MPP_*` (18 anchors) |
+| camera focus | `FOCUS_MPP_*` (5 anchors) |
+| animation pivots | `PIVOT_*` (16 anchors) |
+| LOD0 screens | `SCREEN_MPP_*` (10 meshes) |
+
+The interior group stays at position `(0, 0, 0)`, rotation `(0, 0, 0)`, and
+scale `(1, 1, 1)`. Its measured footprint remains approximately
+132.5 × 60 m with a 13.125 m height, and its entry spawn resolves to
+`(6.25, 0.0625, 26.875)`. This matches the existing 1.8 m player capsule and
+requires no corrective scale or axis rotation.
+
+The core is the sole collision/navigation source. Visual meshes are marked
+`ignoreCollision`; collider proxy objects remain visible to raycasting while
+their single proxy material is non-rendering. This lets player navigation and
+the indoor follow-camera blocker use the same collision volumes. Locked labs,
+IoT, and Automation rooms remain excluded through the authored core colliders.
+
+LOD0 and LOD2 preserve the embedded atlas materials and contain no cameras or
+authoring lights. In addition to the app's day/night lighting, the MPP contract
+installs one shadow-free `HemisphereLight` fill and one shadow-free
+`DirectionalLight` key. This keeps an enclosed plant readable at night without
+adding fixtures, shadow maps, or draw calls. LOD2 disables per-mesh
+cast/receive shadows through the existing interior quality policy.
+
+### MPP entry, exit, and cleanup
+
+`FacilityInteriorTransition` now stores a map of exterior gates. MCC and MPP
+can both be registered when their independently streamed cores are present;
+registering one no longer overwrites the other. Each entry record carries its
+own exterior return-anchor name and object.
+
+Crossing the MPP gate snapshots `MPP_EXTERIOR_RETURN_MAIN` before the exterior
+is disposed, tears down the full main-map environment, loads core plus the
+selected visual concurrently, builds collision, places the player at the
+authored spawn, and reveals the group only when ready. Exit disposes all MPP
+geometry, materials, and textures, detaches the interior group, reloads the
+Original Main Map, restores the captured world position, rebuilds collision,
+and recovers the capsule to the surface.
+
+`npm run test:interior` verifies both MPP visual choices, the missing-LOD1
+fallback, exact transform/spawn, footprint, embedded materials, absence of
+authoring lights/cameras, 41 core colliders, interactions/focus/pivots/screens,
+multi-gate routing, player placement, return capture, and GPU-resource cleanup.
+
+Milk-flow logic, animated equipment, conveyor behavior, door/airlock
+interlocks, screen content, localized process/fixture lighting, instancing
+conversion, and KTX2/Basis texture transcoding remain deferred as documented
+by the source asset workspace.
+
+### Active environment root — shared by all interiors
 
 `getActiveEnvironmentRoot()` in `main.js` is the single source of truth for
 "the world the player is in": the active interior's group, else

@@ -1797,12 +1797,16 @@ function loadScene(filename) {
                         worldCollider = buildWorldCollider(facilityRoot, {
                             exclusionCorridors: sceneEditor?.getCollisionExclusions() ?? [],
                         });
-                        // The MCC entry trigger lives in the exterior core, which
-                        // streams in asynchronously. This fires when it lands.
-                        // Merely watching it never loads the interior.
-                        const gate = facilityRoot.getObjectByName('MCC_GATE_ENTRY_TRIGGER');
-                        const back = facilityRoot.getObjectByName('MCC_EXTERIOR_RETURN_MAIN');
-                        if (gate) interiorTransition?.watchEntryTrigger('mccInterior', gate, back);
+                        // Interior gates live in their facility exterior cores,
+                        // which stream independently. Watching them only registers
+                        // trigger markers; it never loads an interior.
+                        for (const [id, interiorAssets] of Object.entries(facilityAssets)) {
+                            const contract = interiorAssets.contract;
+                            if (!contract?.exteriorEntryTrigger) continue;
+                            const gate = facilityRoot.getObjectByName(contract.exteriorEntryTrigger);
+                            const back = facilityRoot.getObjectByName(contract.exteriorReturnAnchor);
+                            interiorTransition?.watchEntryTrigger(id, gate, back);
+                        }
                     },
                 });
             }
@@ -1876,13 +1880,13 @@ interiorTransition = new FacilityInteriorTransition({
     exitEnvironment: (returnState) => new Promise((resolve) => {
         onSceneReadyOnce = (root) => {
             // The facility system has already been recreated by loadScene and
-            // rediscovers the unchanged MCC placement anchor on its own.
+            // rediscovers the unchanged facility placement anchor on its own.
             //
             // The return position was captured on the way IN, while the exterior
             // core was still loaded. It cannot be looked up here: FacilitySite
             // streams that core asynchronously and it has not landed yet at this
             // point, which previously dropped the player at the map's default
-            // spawn instead of outside the MCC.
+            // spawn instead of outside the facility.
             const saved = returnState?.worldPosition;
             const anchor = saved
                 ? new THREE.Vector3(saved.x, saved.y, saved.z)
@@ -2221,6 +2225,8 @@ window.getHenState = () => activeAnimals
 window.__loadScene = (filename) => loadScene(filename);
 window.__scene = scene;
 window.__renderer = renderer;
+window.__enterFacilityInterior = (id) => interiorTransition?.enter(id) ?? Promise.resolve(false);
+window.__exitFacilityInterior = () => interiorTransition?.exit() ?? Promise.resolve(false);
 
 window.getCowLODState = () => activeAnimals
     .filter((animal) => animal.mesh.userData.isCow)

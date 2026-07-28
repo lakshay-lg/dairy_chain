@@ -2,20 +2,30 @@ import * as THREE from 'three';
 
 // Facility interiors are separate ENVIRONMENTS, not facility LODs.
 //
-// The exterior MCC stays a child of the main map, managed by
-// MainMapFacilitySystem in facility-lod.js, and keeps its distance-based
+// Facility exteriors stay children of the main map, managed by
+// MainMapFacilitySystem in facility-lod.js, and keep their distance-based
 // streaming. This module deliberately does not touch that. An interior is
 // never parented to the exterior facility root or its THREE.LOD, and is never
 // loaded because the player walked near the building — only an explicit
 // trigger crossing brings it in.
 //
-// The three `lodN` files are COMPLETE alternative interiors, picked once by
-// device tier at load time. There is no distance switching between them: the
-// player is always within a few metres of every piece of MCC equipment, so a
+// The available `lodN` files are COMPLETE alternative interiors, picked once
+// by device tier at load time. There is no distance switching between them: the
+// player is always within a few metres of every piece of equipment, so a
 // distance LOD would pop constantly and buy nothing.
 
 const COLLIDER_PREFIXES = ['COLLIDER_', 'COL_MPP_'];
 const RESERVED_PREFIXES = ['COLLIDER_', 'COL_MPP_', 'TRIGGER_', 'PIVOT_', 'DISPLAY_'];
+const DEFAULT_CONTRACT = Object.freeze({
+    spawnAnchor: 'MCC_INTERIOR_SPAWN_MAIN',
+    exitTrigger: 'TRIGGER_MCC_INTERIOR_EXIT',
+    exteriorEntryTrigger: 'MCC_GATE_ENTRY_TRIGGER',
+    exteriorReturnAnchor: 'MCC_EXTERIOR_RETURN_MAIN',
+    interactionPrefixes: Object.freeze(['MCC_']),
+    focusPrefixes: Object.freeze([]),
+    screenPrefixes: Object.freeze(['DISPLAY_']),
+    tierFallbacks: Object.freeze({}),
+});
 
 function isCollider(object) {
     return COLLIDER_PREFIXES.some((prefix) => object.name.startsWith(prefix)) ||
@@ -76,7 +86,7 @@ function prepareInteriorCore(root, maxAnisotropy) {
 // the core's COLLIDER_* volumes, so a re-exported visual can never silently
 // change where the player can stand.
 function prepareInteriorVisual(root, tier, maxAnisotropy) {
-    root.name = `${root.name || 'MCC_Interior'}_TIER${tier}`;
+    root.name = `${root.name || 'Facility_Interior'}_TIER${tier}`;
     root.traverse((object) => {
         object.userData.ignoreEditorSelection = true;
         if (!object.isMesh) return;
@@ -93,6 +103,38 @@ function prepareInteriorVisual(root, tier, maxAnisotropy) {
     });
 }
 
+// Source interiors contain no authoring lights. A facility may opt into a
+// small shadow-free runtime rig so an enclosed building stays readable through
+// the outdoor day/night cycle without multiplying mobile shadow passes.
+function createRuntimeLighting(config) {
+    if (!config) return null;
+    const rig = new THREE.Group();
+    rig.name = 'INTERIOR_RUNTIME_LIGHTS';
+
+    if (config.hemisphereIntensity > 0) {
+        const fill = new THREE.HemisphereLight(
+            config.hemisphereSky ?? 0xffffff,
+            config.hemisphereGround ?? 0x444444,
+            config.hemisphereIntensity,
+        );
+        fill.name = 'INTERIOR_HEMISPHERE_FILL';
+        rig.add(fill);
+    }
+    if (config.keyIntensity > 0) {
+        const key = new THREE.DirectionalLight(
+            config.keyColor ?? 0xffffff,
+            config.keyIntensity,
+        );
+        key.name = 'INTERIOR_DIRECTIONAL_KEY';
+        key.position.fromArray(config.keyPosition ?? [20, 30, 10]);
+        key.castShadow = false;
+        key.target.name = 'INTERIOR_DIRECTIONAL_TARGET';
+        key.target.position.fromArray(config.keyTarget ?? [0, 0, 0]);
+        rig.add(key, key.target);
+    }
+    return rig;
+}
+
 /**
  * Interaction anchors.
  *
@@ -103,13 +145,18 @@ function prepareInteriorVisual(root, tier, maxAnisotropy) {
  * those and exclude the reserved prefixes rather than invent a prefix that
  * matches nothing in the asset.
  */
-function collectInteractionAnchors(root) {
+function collectNamedObjects(root, prefixes, {
+    meshesOnly = false,
+    exclude = [],
+    excludeReserved = true,
+} = {}) {
     const anchors = new Map();
     root.traverse((object) => {
         const name = object.name || '';
-        if (!name.startsWith('MCC_')) return;
-        if (RESERVED_PREFIXES.some((prefix) => name.startsWith(prefix))) return;
-        if (name === 'MCC_INTERIOR_SPAWN_MAIN') return;
+        if (!prefixes.some((prefix) => name.startsWith(prefix))) return;
+        if (meshesOnly && !object.isMesh) return;
+        if (excludeReserved && RESERVED_PREFIXES.some((prefix) => name.startsWith(prefix))) return;
+        if (exclude.includes(name)) return;
         anchors.set(name, object);
     });
     return anchors;
@@ -118,12 +165,8 @@ function collectInteractionAnchors(root) {
 // Screen meshes live in the VISUAL tier, not the core, so discovery has to run
 // against whichever tier was loaded. Exposed by name only — no CanvasTexture or
 // video-texture logic here yet, by design.
-function collectScreens(root) {
-    const screens = new Map();
-    root.traverse((object) => {
-        if (object.isMesh && object.name.startsWith('DISPLAY_')) screens.set(object.name, object);
-    });
-    return screens;
+function collectScreens(root, prefixes) {
+    return collectNamedObjects(root, prefixes, { meshesOnly: true, excludeReserved: false });
 }
 
 // Animation pivots (agitators, pump rotors, valves, doors). Discovered and
@@ -155,7 +198,9 @@ export class FacilityInterior {
         this.assets = assets;
         this.loader = loader;
         this.maxAnisotropy = maxAnisotropy;
+        this.requestedTier = tier;
         this.tier = tier;
+        this.contract = { ...DEFAULT_CONTRACT, ...(assets.contract ?? {}) };
         this.onCollidersChanged = onCollidersChanged;
 
         this.group = new THREE.Group();
@@ -168,8 +213,10 @@ export class FacilityInterior {
         this.visual = null;
         this.colliders = [];
         this.anchors = new Map();
+        this.focusAnchors = new Map();
         this.screens = new Map();
         this.pivots = new Map();
+        this.lighting = null;
         this.spawn = null;
         this.exitTrigger = null;
         this.loadedFiles = [];
@@ -177,14 +224,28 @@ export class FacilityInterior {
         this.disposed = false;
     }
 
-    tierFile() {
-        return this.assets[`lod${this.tier}`] ?? this.assets.lod0;
+    resolveTier() {
+        const fallbackTier = this.contract.tierFallbacks?.[this.requestedTier];
+        const candidates = [
+            fallbackTier,
+            this.requestedTier,
+            2,
+            1,
+            0,
+        ].filter((tier, index, all) => Number.isInteger(tier) && all.indexOf(tier) === index);
+        const tier = candidates.find((candidate) => this.assets[`lod${candidate}`]);
+        return {
+            tier: tier ?? 0,
+            path: this.assets[`lod${tier}`] ?? this.assets.lod0,
+        };
     }
 
     async load() {
         if (this.disposed) return false;
         const corePath = this.assets.core;
-        const visualPath = this.tierFile();
+        const visualSelection = this.resolveTier();
+        const visualPath = visualSelection.path;
+        this.tier = visualSelection.tier;
 
         // Both in flight together; the group stays invisible until both land.
         const [core, visual] = await Promise.all([
@@ -198,6 +259,8 @@ export class FacilityInterior {
         }
         if (!core || !visual) {
             console.error(`[interior] ${this.id}: core or visual failed to load`);
+            disposeObject(core);
+            disposeObject(visual);
             return false;
         }
 
@@ -207,18 +270,23 @@ export class FacilityInterior {
 
         this.group.add(core);
         this.group.add(visual);
+        this.lighting = createRuntimeLighting(this.contract.runtimeLighting);
+        if (this.lighting) this.group.add(this.lighting);
         this.core = core;
         this.visual = visual;
         this.loadedFiles = [corePath, visualPath];
 
-        this.anchors = collectInteractionAnchors(core);
+        this.anchors = collectNamedObjects(core, this.contract.interactionPrefixes, {
+            exclude: [this.contract.spawnAnchor],
+        });
+        this.focusAnchors = collectNamedObjects(core, this.contract.focusPrefixes);
         this.pivots = collectPivots(core);
-        this.screens = collectScreens(visual);
-        this.spawn = core.getObjectByName('MCC_INTERIOR_SPAWN_MAIN') ?? null;
-        this.exitTrigger = core.getObjectByName('TRIGGER_MCC_INTERIOR_EXIT') ?? null;
+        this.screens = collectScreens(visual, this.contract.screenPrefixes);
+        this.spawn = core.getObjectByName(this.contract.spawnAnchor) ?? null;
+        this.exitTrigger = core.getObjectByName(this.contract.exitTrigger) ?? null;
 
-        if (!this.spawn) console.warn(`[interior] ${this.id}: MCC_INTERIOR_SPAWN_MAIN not found`);
-        if (!this.exitTrigger) console.warn(`[interior] ${this.id}: TRIGGER_MCC_INTERIOR_EXIT not found`);
+        if (!this.spawn) console.warn(`[interior] ${this.id}: ${this.contract.spawnAnchor} not found`);
+        if (!this.exitTrigger) console.warn(`[interior] ${this.id}: ${this.contract.exitTrigger} not found`);
         if (!this.colliders.length) console.warn(`[interior] ${this.id}: no COLLIDER_* nodes found`);
 
         this.ready = true;
@@ -252,15 +320,19 @@ export class FacilityInterior {
     getDebugState() {
         return {
             id: this.id,
+            requestedTier: this.requestedTier,
             tier: this.tier,
             ready: this.ready,
             loadedFiles: [...this.loadedFiles],
             colliderCount: this.colliders.length,
             interactionCount: this.anchors.size,
             interactionNames: [...this.anchors.keys()],
+            focusCount: this.focusAnchors.size,
+            focusNames: [...this.focusAnchors.keys()],
             screenCount: this.screens.size,
             screenNames: [...this.screens.keys()],
             pivotCount: this.pivots.size,
+            runtimeLightCount: this.lighting?.children.filter((object) => object.isLight).length ?? 0,
         };
     }
 
@@ -276,8 +348,11 @@ export class FacilityInterior {
         this.visual = null;
         this.colliders.length = 0;
         this.anchors.clear();
+        this.focusAnchors.clear();
         this.screens.clear();
         this.pivots.clear();
+        this.lighting?.clear();
+        this.lighting = null;
         this.spawn = null;
         this.exitTrigger = null;
         this.loadedFiles = [];
@@ -288,10 +363,10 @@ const _triggerBox = new THREE.Box3();
 const _playerPoint = new THREE.Vector3();
 const _triggerPoint = new THREE.Vector3();
 
-// The two triggers are authored differently, so both forms must work:
-//   TRIGGER_MCC_INTERIOR_EXIT  is a MESH  -> real Box3 containment.
-//   MCC_GATE_ENTRY_TRIGGER     is an EMPTY marker (no geometry) -> Box3 comes
-//                                 back empty, so fall back to a radius.
+// Facility triggers are authored in two forms, so both must work:
+//   interior exit triggers are MESHES -> real Box3 containment.
+//   exterior gates are EMPTY markers  -> Box3 comes back empty, so fall back
+//                                         to a radius.
 // Compared on XZ only: the markers sit at floor level (y = 0.1) while the
 // player's origin does not, so a spherical test would miss.
 const POINT_TRIGGER_RADIUS = 1.5;
@@ -338,8 +413,7 @@ export class FacilityInteriorTransition {
         this.activeId = null;
         this.interior = null;
         this.returnState = null;
-        this.entryTrigger = null;
-        this.returnAnchor = null;
+        this.entryTriggers = new Map();
         this.disposed = false;
         // A trigger must not fire again until the player has left it once.
         // MCC_EXTERIOR_RETURN_MAIN sits only 2.4 units from the entry trigger,
@@ -362,32 +436,58 @@ export class FacilityInteriorTransition {
      */
     watchEntryTrigger(id, triggerObject, returnAnchorObject = null) {
         if (this.state !== 'exterior') return;
-        this.entryTrigger = triggerObject ? { id, object: triggerObject } : null;
+        if (!triggerObject) {
+            this.entryTriggers.delete(id);
+            return;
+        }
+        const contract = {
+            ...DEFAULT_CONTRACT,
+            ...(this.interiors?.[id]?.contract ?? {}),
+        };
+        this.entryTriggers.set(id, {
+            id,
+            object: triggerObject,
+            returnAnchor: returnAnchorObject,
+            returnAnchorName: contract.exteriorReturnAnchor,
+        });
         // Held so the return position can be captured on the way IN. Both nodes
         // live in the exterior core, which FacilitySite streams asynchronously —
         // by the time the map has reloaded on exit it has not landed yet, so
         // looking the anchor up then finds nothing and the player is left at the
-        // map's default spawn instead of outside the MCC.
-        this.returnAnchor = returnAnchorObject ?? null;
+        // map's default spawn instead of outside the facility.
     }
 
-    /** Per-frame trigger test. Cheap: one Box3 containment against one node. */
+    /** Per-frame trigger test. Cheap: one Box3 containment per facility gate. */
     update(playerPosition) {
         this.lastPlayerPosition.copy(playerPosition);
         if (this.disposed || this.locked) return;
-        const trigger = this.state === 'exterior'
-            ? this.entryTrigger?.object
-            : this.interior?.exitTrigger;
-        if (!trigger || (this.state === 'exterior' && !trigger.parent)) return;
+        let activeEntry = null;
+        let trigger = this.interior?.exitTrigger;
+        if (this.state === 'exterior') {
+            trigger = null;
+            for (const entry of this.entryTriggers.values()) {
+                if (!entry.object?.parent) continue;
+                if (!this.containsPlayer(entry.object, playerPosition)) continue;
+                activeEntry = entry;
+                trigger = entry.object;
+                break;
+            }
+        }
+        if (!trigger) {
+            if (this.state === 'exterior' && this.entryTriggers.size) this.armed = true;
+            return;
+        }
 
-        const inside = this.containsPlayer(trigger, playerPosition);
+        const inside = this.state === 'exterior'
+            ? true
+            : this.containsPlayer(trigger, playerPosition);
         if (!inside) {
             this.armed = true;
             return;
         }
         if (!this.armed) return;
         this.armed = false;
-        if (this.state === 'exterior') void this.enter(this.entryTrigger.id);
+        if (this.state === 'exterior') void this.enter(activeEntry.id);
         else void this.exit();
     }
 
@@ -416,8 +516,7 @@ export class FacilityInteriorTransition {
 
         // Saved BEFORE the environment is torn down, or the anchor is gone.
         this.returnState = this.captureReturnState(id);
-        this.entryTrigger = null;
-        this.returnAnchor = null;
+        this.entryTriggers.clear();
 
         // Host tears the main world down: disposes MainMapFacilitySystem,
         // removes the main map, pauses main-world simulation. Exterior facility
@@ -466,7 +565,7 @@ export class FacilityInteriorTransition {
 
         // Host reloads the main map through the existing environment system,
         // which recreates MainMapFacilitySystem and lets it rediscover the
-        // unchanged MCC placement anchor.
+        // unchanged facility placement anchor.
         await this.exitEnvironment(returnState);
 
         this.returnState = null;
@@ -474,16 +573,19 @@ export class FacilityInteriorTransition {
         return true;
     }
 
-    captureReturnState(id) {
+    captureReturnState(id, entry = this.entryTriggers.get(id)) {
+        const anchorName = entry?.returnAnchorName
+            ?? this.interiors?.[id]?.contract?.exteriorReturnAnchor
+            ?? DEFAULT_CONTRACT.exteriorReturnAnchor;
         const state = {
             interiorId: id,
-            anchorName: 'MCC_EXTERIOR_RETURN_MAIN',
+            anchorName,
             worldPosition: null,
             capturedAt: Date.now(),
         };
-        if (this.returnAnchor) {
-            this.returnAnchor.updateWorldMatrix(true, false);
-            const position = this.returnAnchor.getWorldPosition(new THREE.Vector3());
+        if (entry?.returnAnchor) {
+            entry.returnAnchor.updateWorldMatrix(true, false);
+            const position = entry.returnAnchor.getWorldPosition(new THREE.Vector3());
             state.worldPosition = { x: position.x, y: position.y, z: position.z };
         } else {
             // Falling back to the player's own position is still far better than
@@ -494,7 +596,7 @@ export class FacilityInteriorTransition {
                 z: this.lastPlayerPosition.z,
             };
             state.fallback = 'player-position';
-            console.warn('[interior] MCC_EXTERIOR_RETURN_MAIN was not available; using the gate position for return');
+            console.warn(`[interior] ${anchorName} was not available; using the gate position for return`);
         }
         return state;
     }
@@ -511,25 +613,29 @@ export class FacilityInteriorTransition {
             activeEnvironment: this.state === 'interior' ? `interior:${this.activeId}` : 'main-map',
             transitionState: this.state,
             locked: this.locked,
-            watchingEntryTrigger: this.entryTrigger?.id ?? null,
+            watchingEntryTrigger: this.entryTriggers.keys().next().value ?? null,
+            watchingEntryTriggers: [...this.entryTriggers.keys()],
             armed: this.armed,
             entryTrigger: this.entryTriggerDebug(),
+            entryTriggers: [...this.entryTriggers.keys()].map((id) => this.entryTriggerDebug(id)),
             returnState: this.returnState ? { ...this.returnState } : null,
             interior: this.interior?.getDebugState() ?? null,
         };
     }
 
     // Where the entry trigger is and how far the player still has to walk.
-    // MCC_GATE_ENTRY_TRIGGER is an empty marker, so it is invisible in-game and
+    // Exterior gate triggers are empty markers, so they are invisible in-game and
     // there is otherwise no way to find it from the console.
-    entryTriggerDebug() {
-        const object = this.entryTrigger?.object;
+    entryTriggerDebug(id = this.entryTriggers.keys().next().value) {
+        const entry = this.entryTriggers.get(id);
+        const object = entry?.object;
         if (!object) return null;
         object.updateWorldMatrix(true, false);
         object.getWorldPosition(_triggerPoint);
         const dx = this.lastPlayerPosition.x - _triggerPoint.x;
         const dz = this.lastPlayerPosition.z - _triggerPoint.z;
         return {
+            id,
             worldPosition: { x: +_triggerPoint.x.toFixed(2), y: +_triggerPoint.y.toFixed(2), z: +_triggerPoint.z.toFixed(2) },
             horizontalDistance: +Math.hypot(dx, dz).toFixed(2),
             radius: POINT_TRIGGER_RADIUS,
@@ -543,8 +649,7 @@ export class FacilityInteriorTransition {
         this.interior?.dispose();
         this.interior = null;
         this.activeId = null;
-        this.entryTrigger = null;
-        this.returnAnchor = null;
+        this.entryTriggers.clear();
         this.returnState = null;
         this.state = 'exterior';
     }
