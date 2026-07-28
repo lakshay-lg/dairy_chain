@@ -1,0 +1,166 @@
+// src/mobile/touch-controls.js
+// DOM overlay of touch controls (move zone + analog joystick now; action and
+// debug buttons added in later tasks). Exposes a live input state and callbacks
+// that main.js wires into the existing movement + debug systems.
+import { MOBILE_STYLES } from './styles.js';
+
+const JOYSTICK_RADIUS = 55; // px of travel that maps to full deflection
+
+function injectStyles() {
+    if (document.getElementById('mobile-ui-styles')) return;
+    const style = document.createElement('style');
+    style.id = 'mobile-ui-styles';
+    style.textContent = MOBILE_STYLES;
+    document.head.appendChild(style);
+}
+
+export function createTouchControls(callbacks = {}) {
+    injectStyles();
+
+    const input = { moveX: 0, moveY: 0, magnitude: 0, run: false };
+    let jumpQueued = false;
+    let itemMode = false;
+
+    const root = document.createElement('div');
+    root.id = 'mobile-ui';
+
+    const moveZone = document.createElement('div');
+    moveZone.id = 'mobile-move-zone';
+    const joystick = document.createElement('div');
+    joystick.id = 'mobile-joystick';
+    const knob = document.createElement('div');
+    knob.id = 'mobile-joystick-knob';
+    joystick.appendChild(knob);
+    moveZone.appendChild(joystick);
+    root.appendChild(moveZone);
+
+    // --- Action buttons (RUN held, JUMP one-shot) ---
+    const actions = document.createElement('div');
+    actions.id = 'mobile-actions';
+
+    const makeButton = (id, label) => {
+        const btn = document.createElement('button');
+        btn.id = id;
+        btn.className = 'mobile-btn';
+        btn.type = 'button';
+        btn.textContent = label;
+        return btn;
+    };
+
+    const jumpBtn = makeButton('mobile-jump', 'JUMP');
+    const runBtn = makeButton('mobile-run', 'RUN');
+    actions.appendChild(jumpBtn); // column-reverse => JUMP sits lowest
+    actions.appendChild(runBtn);
+    root.appendChild(actions);
+
+    // --- Debug toggle + transform cluster ---
+    const debugBtn = makeButton('mobile-debug', '⚙'); // gear
+    debugBtn.setAttribute('aria-pressed', 'false');
+    root.appendChild(debugBtn);
+
+    const transform = document.createElement('div');
+    transform.id = 'mobile-transform';
+    const tModes = [['translate', 'T'], ['rotate', 'R'], ['scale', 'S']];
+    for (const [mode, label] of tModes) {
+        const b = makeButton('mobile-mode-' + mode, label);
+        b.dataset.mode = mode;
+        b.addEventListener('click', () => callbacks.onTransformMode?.(mode));
+        transform.appendChild(b);
+    }
+    const printBtn = makeButton('mobile-print', 'P');
+    printBtn.addEventListener('click', () => callbacks.onPrintPosition?.());
+    transform.appendChild(printBtn);
+    root.appendChild(transform);
+
+    debugBtn.addEventListener('click', () => callbacks.onDebugToggle?.());
+
+    document.body.appendChild(root);
+
+    // --- Joystick pointer handling ---
+    let activeId = null;
+    let originX = 0;
+    let originY = 0;
+
+    const resetStick = () => {
+        activeId = null;
+        input.moveX = input.moveY = input.magnitude = 0;
+        joystick.style.display = 'none';
+        knob.style.transform = 'translate(0px, 0px)';
+    };
+
+    moveZone.addEventListener('pointerdown', (e) => {
+        if (activeId !== null) return;
+        activeId = e.pointerId;
+        originX = e.clientX;
+        originY = e.clientY;
+        joystick.style.display = 'block';
+        joystick.style.left = originX + 'px';
+        joystick.style.top = originY + 'px';
+        knob.style.transform = 'translate(0px, 0px)';
+        try { moveZone.setPointerCapture(e.pointerId); } catch (_) {}
+        e.preventDefault();
+    });
+
+    moveZone.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== activeId) return;
+        let dx = e.clientX - originX;
+        let dy = e.clientY - originY;
+        const len = Math.hypot(dx, dy);
+        const clamped = Math.min(len, JOYSTICK_RADIUS);
+        if (len > 0) { dx = (dx / len) * clamped; dy = (dy / len) * clamped; }
+        knob.style.transform = `translate(${dx}px, ${dy}px)`;
+        input.moveX = dx / JOYSTICK_RADIUS;      // right = +strafe
+        input.moveY = -dy / JOYSTICK_RADIUS;     // up = +forward
+        input.magnitude = clamped / JOYSTICK_RADIUS;
+        e.preventDefault();
+    });
+
+    const endHandler = (e) => {
+        if (e.pointerId !== activeId) return;
+        try { moveZone.releasePointerCapture(e.pointerId); } catch (_) {}
+        resetStick();
+    };
+    moveZone.addEventListener('pointerup', endHandler);
+    moveZone.addEventListener('pointercancel', endHandler);
+
+    // RUN: active while held.
+    const runDown = (e) => { input.run = true; runBtn.classList.add('active'); try { runBtn.setPointerCapture(e.pointerId); } catch (_) {} e.preventDefault(); };
+    const runUp = () => { input.run = false; runBtn.classList.remove('active'); };
+    runBtn.addEventListener('pointerdown', runDown);
+    runBtn.addEventListener('pointerup', runUp);
+    runBtn.addEventListener('pointercancel', runUp);
+    runBtn.addEventListener('pointerleave', runUp);
+
+    // JUMP: one-shot per press.
+    jumpBtn.addEventListener('pointerdown', (e) => { jumpQueued = true; jumpBtn.classList.add('active'); e.preventDefault(); });
+    const jumpUp = () => jumpBtn.classList.remove('active');
+    jumpBtn.addEventListener('pointerup', jumpUp);
+    jumpBtn.addEventListener('pointercancel', jumpUp);
+
+    // Placeholders for controls added in later tasks (kept as no-ops so the
+    // interface is stable from Task 2 onward).
+    const controller = {
+        input,
+        consumeJump() { const j = jumpQueued; jumpQueued = false; return j; },
+        _queueJump() { jumpQueued = true; },
+        setDebugActive(active) {
+            moveZone.style.display = active ? 'none' : 'block';
+            actions.style.display = active ? 'none' : 'flex';
+            debugBtn.classList.toggle('active', active);
+            debugBtn.setAttribute('aria-pressed', String(active));
+            if (!active) { itemMode = false; transform.style.display = 'none'; }
+        },
+        setItemMode(active) {
+            if (itemMode === active) return;
+            itemMode = active;
+            transform.style.display = active ? 'flex' : 'none';
+        },
+        get itemMode() { return itemMode; },
+        root, moveZone,
+        destroy() {
+            resetStick();
+            root.remove();
+        },
+    };
+    return controller;
+}

@@ -1,0 +1,3827 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader.js';
+import Stats from 'three/examples/jsm/libs/stats.module.js';
+import GUI from 'lil-gui';
+import { ASSETS, DEFAULT_SCENE, SCENE_OPTIONS, SCENES } from './config/assets.js';
+import { buildWorldCollider, CapsuleController } from './core/collision.js';
+import { BuddyController, BUDDY_MODES } from './core/buddy-controller.js';
+import { FollowCamera } from './core/follow-camera.js';
+import {
+    GRAPHICS_PRESET_OPTIONS,
+    normalizeGraphicsChoice,
+    resolveGraphicsPreset,
+} from './core/graphics-quality.js';
+import { PlayerMotion } from './core/player-motion.js';
+import { EditorViewport } from './editor/editor-viewport.js';
+import { SceneEditor } from './editor/scene-editor.js';
+import { WeatherSystem, CONDITIONS } from './systems/environment/weather.js';
+import { prepareMountainRiverScene } from './systems/environment/mountain-river-scene.js';
+import { MainMapFacilitySystem, selectFacilityMinimumLOD } from './systems/environment/facility-lod.js';
+import { FacilityInteriorTransition } from './systems/environment/facility-interior.js';
+import { WaterInteraction } from './systems/environment/water-interaction.js';
+import { createMountainRiverCharacter } from './characters/mountain-river-character.js';
+import { setupRiverScene } from './systems/environment/river.js';
+import { Tornado } from './systems/environment/tornado.js';
+import { Fireflies, Dandelions, BirdFlock, Rainbow } from './systems/environment/vfx.js';
+import { Sunflowers } from './systems/crops/sunflowers.js';
+import { Pumpkins } from './systems/crops/pumpkins.js';
+import { applyCropGroundMaterial } from './systems/crops/crop-ground-materials.js';
+import { Windmills } from './systems/props/windmills.js';
+import { isTouchDevice, onViewportChange } from './mobile/device.js';
+import { createTouchControls } from './mobile/touch-controls.js';
+
+function faceted(g) {
+    const n = g.toNonIndexed();
+    n.computeVertexNormals();
+    g.dispose();
+    return n;
+}
+
+function quat(ex, ey, ez) {
+    const cx = Math.cos(ex / 2), sx = Math.sin(ex / 2);
+    const cy = Math.cos(ey / 2), sy = Math.sin(ey / 2);
+    const cz = Math.cos(ez / 2), sz = Math.sin(ez / 2);
+    return [
+        sx * cy * cz + cx * sy * sz,
+        cx * sy * cz - sx * cy * sz,
+        cx * cy * sz + sx * sy * cz,
+        cx * cy * cz - sx * sy * sz,
+    ];
+}
+
+function createCharacter(options = {}) {
+    const o = Object.assign({ shirt: 0xf2f3f5, overall: 0x2e5fa8, skin: 0xd8a980, cap: 0x3a6fc4 }, options);
+
+    const GEO = {
+        box: faceted(new THREE.BoxGeometry(1, 1, 1)),
+        ico: faceted(new THREE.IcosahedronGeometry(0.5, 1)),
+    };
+    const std = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, metalness: 0.05, flatShading: true });
+    const MAT = {
+        shirt: std(o.shirt), overall: std(o.overall), overallD: std(0x27476e),
+        skin: std(o.skin), cap: std(o.cap), boot: std(0x3a3f47), hair: std(0x5b4a3c),
+    };
+
+    function mesh(parent, geo, mat, sx, sy, sz, x, y, z) {
+        const m = new THREE.Mesh(geo, mat);
+        m.scale.set(sx, sy, sz); m.position.set(x, y, z);
+        m.castShadow = m.receiveShadow = true;
+        parent.add(m);
+        return m;
+    }
+    function joint(parent, name, x, y, z) {
+        const g = new THREE.Group();
+        g.name = name; g.position.set(x, y, z);
+        parent.add(g);
+        return g;
+    }
+
+    // ------------------------------------------------------------ rig
+    const group = new THREE.Group();
+    group.name = 'MilkRunWorker';
+
+    const hips = joint(group, 'Hips', 0, 0.98, 0);
+    mesh(hips, GEO.box, MAT.overall, 0.34, 0.22, 0.26, 0, 0.02, 0);
+
+    const torso = joint(hips, 'Torso', 0, 0.12, 0);
+    mesh(torso, GEO.box, MAT.shirt, 0.4, 0.5, 0.3, 0, 0.26, 0);
+    mesh(torso, GEO.box, MAT.overall, 0.41, 0.3, 0.2, 0, 0.16, 0);          // bib
+    for (const s of [-0.1, 0.1])
+        mesh(torso, GEO.box, MAT.overallD, 0.42, 0.31, 0.07, 0, 0.33, s);     // straps
+
+    const head = joint(torso, 'Head', 0, 0.56, 0);
+    mesh(head, GEO.ico, MAT.skin, 0.34, 0.36, 0.32, 0, 0.15, 0);
+    mesh(head, GEO.box, MAT.hair, 0.3, 0.1, 0.3, 0.05, 0.3, 0);
+    mesh(head, GEO.box, MAT.cap, 0.34, 0.11, 0.34, 0, 0.32, 0);
+    mesh(head, GEO.box, MAT.cap, 0.16, 0.04, 0.3, -0.24, 0.29, 0);          // brim (forward = -x)
+
+    function arm(side) {                                                     // side: -1 left(z-), +1 right(z+)
+        const S = side > 0 ? 'R' : 'L';
+        const sh = joint(torso, 'Shoulder' + S, 0, 0.46, side * 0.26);
+        mesh(sh, GEO.box, MAT.shirt, 0.13, 0.3, 0.13, 0, -0.13, 0);
+        const fa = joint(sh, 'Forearm' + S, 0, -0.28, 0);
+        mesh(fa, GEO.box, MAT.skin, 0.11, 0.28, 0.11, 0, -0.13, 0);
+        mesh(fa, GEO.ico, MAT.skin, 0.13, 0.13, 0.13, 0, -0.3, 0);            // hand
+        return { sh, fa };
+    }
+    arm(-1); arm(1);
+
+    function leg(side) {
+        const S = side > 0 ? 'R' : 'L';
+        const lg = joint(hips, 'Leg' + S, 0, -0.08, side * 0.1);
+        mesh(lg, GEO.box, MAT.overall, 0.15, 0.4, 0.16, 0, -0.2, 0);
+        const cf = joint(lg, 'Calf' + S, 0, -0.42, 0);
+        mesh(cf, GEO.box, MAT.overall, 0.13, 0.34, 0.14, 0, -0.16, 0);
+        mesh(cf, GEO.box, MAT.boot, 0.28, 0.12, 0.16, -0.06, -0.42, 0);       // boot toe forward (-x)
+        return { lg, cf };
+    }
+    leg(-1); leg(1);
+
+    // ------------------------------------------------------------ clips
+    function makeClip(name, duration, pose, keys = 13) {
+        const times = [], samples = {};
+        for (let k = 0; k <= keys; k++) {
+            const t = (k / keys) * duration;
+            times.push(t);
+            const p = pose(k / keys);
+            for (const [node, val] of Object.entries(p)) {
+                (samples[node] = samples[node] || []).push(val);
+            }
+        }
+        const tracks = [];
+        for (const [node, vals] of Object.entries(samples)) {
+            if (node === 'Hips.pos') {
+                tracks.push(new THREE.VectorKeyframeTrack('Hips.position', times, vals.flat()));
+            } else {
+                tracks.push(new THREE.QuaternionKeyframeTrack(node + '.quaternion', times,
+                    vals.flatMap(([x, y, z]) => quat(x, y, z))));
+            }
+        }
+        return new THREE.AnimationClip(name, duration, tracks);
+    }
+    const TAU = Math.PI * 2;
+
+    const idle = makeClip('Idle', 3.2, (u) => {
+        const b = Math.sin(u * TAU);
+        return {
+            'Hips.pos': [0, 0.98 + b * 0.008, 0],
+            Torso: [0, 0, 0.03 + b * 0.015],
+            Head: [0, Math.sin(u * TAU + 1.2) * 0.08, -0.02 + b * 0.012],
+            ShoulderL: [0.06 + b * 0.02, 0, 0],
+            ShoulderR: [-0.06 - b * 0.02, 0, 0],
+            ForearmL: [0, 0, -0.06], ForearmR: [0, 0, -0.06],
+            LegL: [0, 0, 0.015], LegR: [0, 0, -0.015],
+            CalfL: [0, 0, 0], CalfR: [0, 0, 0],
+        };
+    });
+
+    function gait(u, swing, bob, lean, armBend, kneeMax) {
+        const s = Math.sin(u * TAU), c = Math.cos(u * TAU);
+        const kneeL = kneeMax * Math.max(0, Math.sin(u * TAU - 1.26));
+        const kneeR = kneeMax * Math.max(0, Math.sin(u * TAU + Math.PI - 1.26));
+        return {
+            'Hips.pos': [0, 0.98 + Math.abs(c) * bob, 0],
+            Torso: [0, s * 0.06, lean],
+            Head: [0, -s * 0.05, -lean * 0.5],
+            LegL: [0, 0, s * swing], CalfL: [0, 0, kneeL],
+            LegR: [0, 0, -s * swing], CalfR: [0, 0, kneeR],
+            ShoulderL: [0, 0, -s * swing * 0.85], ForearmL: [0, 0, -armBend],
+            ShoulderR: [0, 0, s * swing * 0.85], ForearmR: [0, 0, -armBend],
+        };
+    }
+    const walk = makeClip('Walk', 0.95, (u) => gait(u, 0.62, 0.028, 0.05, 0.35, 0.7));
+    const run = makeClip('Run', 0.62, (u) => gait(u, 0.95, 0.05, 0.22, 1.15, 1.15));
+
+    return { group, clips: { idle, walk, run } };
+}
+
+const savedStateStr = localStorage.getItem('farmGameState');
+let savedState = null;
+try { if (savedStateStr) savedState = JSON.parse(savedStateStr); } catch (e) { }
+
+// Setup Three.js basics
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+if (savedState && savedState.camPos) {
+    camera.position.set(savedState.camPos.x, savedState.camPos.y, savedState.camPos.z);
+} else {
+    camera.position.set(0, 2.5, 5);
+}
+
+const IS_TOUCH = isTouchDevice();
+const GRAPHICS_STORAGE_KEY = 'farmGraphicsQuality';
+const graphicsQuery = new URLSearchParams(window.location.search).get('graphics');
+const initialGraphicsChoice = normalizeGraphicsChoice(
+    graphicsQuery ?? localStorage.getItem(GRAPHICS_STORAGE_KEY) ?? 'auto',
+);
+
+function createRenderer() {
+    try {
+        return new THREE.WebGLRenderer({
+            antialias: initialGraphicsChoice !== 'compatibility' && initialGraphicsChoice !== 'low',
+            powerPreference: initialGraphicsChoice === 'high' ? 'high-performance' : 'default',
+        });
+    } catch (error) {
+        const message = document.createElement('div');
+        message.style.cssText = [
+            'position:fixed', 'inset:0', 'display:grid', 'place-items:center',
+            'padding:32px', 'background:#17202a', 'color:#f4f7f9',
+            'font:16px/1.5 system-ui,sans-serif', 'text-align:center', 'z-index:10000',
+        ].join(';');
+        message.innerHTML = '<div><h1>3D graphics unavailable</h1><p>This game needs WebGL. Enable browser hardware acceleration or software WebGL, then reload with <code>?graphics=compatibility</code>.</p></div>';
+        document.body.appendChild(message);
+        throw error;
+    }
+}
+
+const renderer = createRenderer();
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+function rendererName() {
+    const gl = renderer.getContext();
+    const extension = gl.getExtension('WEBGL_debug_renderer_info');
+    return extension
+        ? gl.getParameter(extension.UNMASKED_RENDERER_WEBGL)
+        : gl.getParameter(gl.RENDERER);
+}
+
+const graphicsCapabilities = {
+    deviceMemory: navigator.deviceMemory,
+    hardwareConcurrency: navigator.hardwareConcurrency,
+    isTouch: IS_TOUCH,
+    rendererName: rendererName(),
+};
+let activeGraphicsProfile = resolveGraphicsPreset(initialGraphicsChoice, graphicsCapabilities);
+const graphicsSettings = {
+    preset: initialGraphicsChoice,
+    active: activeGraphicsProfile.label,
+    resolutionScale: 1,
+    renderer: graphicsCapabilities.rendererName,
+};
+
+function applyGraphicsPixelRatio() {
+    const dpr = window.devicePixelRatio || 1;
+    const ratio = Math.min(
+        3,
+        Math.max(
+            0.5,
+            Math.min(dpr, activeGraphicsProfile.pixelRatioCap) * graphicsSettings.resolutionScale,
+        ),
+    );
+    renderer.setPixelRatio(ratio);
+    return ratio;
+}
+
+window.__farmIsTouch = IS_TOUCH;
+applyGraphicsPixelRatio();
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enablePan = false;
+controls.enableZoom = false;
+controls.enableRotate = true;
+controls.enableDamping = true;
+controls.dampingFactor = 0.085;
+controls.rotateSpeed = 0.65;
+controls.zoomSpeed = 0.8;
+controls.panSpeed = 0.8;
+controls.minPolarAngle = 0.45;
+controls.maxPolarAngle = 1.48;
+controls.minDistance = 1.2;
+controls.maxDistance = 50;
+
+const editorViewport = new EditorViewport({
+    domElement: renderer.domElement,
+    aspect: window.innerWidth / window.innerHeight,
+    referenceCamera: camera,
+    getReferenceTarget: () => controls.target,
+});
+
+const clock = new THREE.Clock();
+
+// Gameplay's legacy animal gizmo and the scene editor gizmo deliberately use
+// different cameras. A transform control projects its handles through the
+// camera it was constructed with, so sharing one would reintroduce the same
+// camera coupling as the old editor viewer.
+const transformControl = new TransformControls(camera, renderer.domElement);
+transformControl.addEventListener('dragging-changed', function (event) {
+    controls.enabled = !event.value && !(sceneEditor?.capturesInput() ?? false);
+});
+scene.add(transformControl);
+
+const editorTransformControl = new TransformControls(editorViewport.camera, renderer.domElement);
+editorTransformControl.enabled = false;
+editorTransformControl.addEventListener('dragging-changed', (event) => {
+    editorViewport.setTransformDragging(event.value);
+});
+scene.add(editorTransformControl);
+
+// Raycaster for selecting cows
+const raycaster = new THREE.Raycaster();
+const mouse = new THREE.Vector2();
+
+// --- Player Character Setup ---
+const playerMesh = new THREE.Group();
+playerMesh.userData = {}; // Store parts for animation
+// Keep the logical player root untouched; this child receives water-only visual offsets.
+const originalPlayerVisual = new THREE.Group();
+originalPlayerVisual.name = 'OriginalPlayer_Visual';
+playerMesh.add(originalPlayerVisual);
+
+const bodyMat = new THREE.MeshStandardMaterial({ color: 0x2266cc });
+const skinMat = new THREE.MeshStandardMaterial({ color: 0xffddaa });
+const legMat = new THREE.MeshStandardMaterial({ color: 0x222222 });
+const hatMat = new THREE.MeshStandardMaterial({ color: 0xebd563 }); // Straw yellow
+const detailMat = new THREE.MeshStandardMaterial({ color: 0x111111 });
+
+// Head and Face
+const head = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), skinMat);
+head.position.y = 0.65;
+
+// Eyes
+const eyeGeo = new THREE.BoxGeometry(0.05, 0.05, 0.05);
+const leftEye = new THREE.Mesh(eyeGeo, detailMat);
+leftEye.position.set(-0.06, 0.05, 0.16);
+const rightEye = new THREE.Mesh(eyeGeo, detailMat);
+rightEye.position.set(0.06, 0.05, 0.16);
+head.add(leftEye, rightEye);
+
+// Mouth (small smile)
+const mouthGeo = new THREE.BoxGeometry(0.1, 0.02, 0.05);
+const mouth = new THREE.Mesh(mouthGeo, detailMat);
+mouth.position.set(0, -0.05, 0.16);
+head.add(mouth);
+
+// Farmer Hat
+const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.05, 16), hatMat);
+hatBrim.position.y = 0.17;
+const hatTop = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.15, 16), hatMat);
+hatTop.position.y = 0.25;
+head.add(hatBrim, hatTop);
+
+originalPlayerVisual.add(head);
+playerMesh.userData.head = head;
+
+const torso = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.7, 0.25), bodyMat);
+torso.position.y = 0.15;
+originalPlayerVisual.add(torso);
+playerMesh.userData.torso = torso;
+
+// Arms (pivot at shoulder)
+const armGeo = new THREE.BoxGeometry(0.15, 0.7, 0.15);
+armGeo.translate(0, -0.35, 0); // shift origin to top
+const leftArm = new THREE.Mesh(armGeo, skinMat);
+leftArm.position.set(-0.35, 0.5, 0);
+originalPlayerVisual.add(leftArm);
+playerMesh.userData.leftArm = leftArm;
+
+const rightArm = new THREE.Mesh(armGeo, skinMat);
+rightArm.position.set(0.35, 0.5, 0);
+originalPlayerVisual.add(rightArm);
+playerMesh.userData.rightArm = rightArm;
+
+// Legs (pivot at hips)
+const legGeo = new THREE.BoxGeometry(0.2, 0.8, 0.2);
+legGeo.translate(0, -0.4, 0); // shift origin to top
+const leftLeg = new THREE.Mesh(legGeo, legMat);
+leftLeg.position.set(-0.15, -0.2, 0);
+originalPlayerVisual.add(leftLeg);
+playerMesh.userData.leftLeg = leftLeg;
+
+const rightLeg = new THREE.Mesh(legGeo, legMat);
+rightLeg.position.set(0.15, -0.2, 0);
+originalPlayerVisual.add(rightLeg);
+playerMesh.userData.rightLeg = rightLeg;
+
+playerMesh.traverse((child) => {
+    if (child.isMesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+    }
+});
+
+if (savedState && savedState.pos) {
+    playerMesh.position.set(savedState.pos.x, savedState.pos.y, savedState.pos.z);
+} else {
+    playerMesh.position.set(0, 1, 0); // Center at y=1, same as old capsule
+}
+scene.add(playerMesh);
+
+const worker = createCharacter();
+const workerMesh = worker.group;
+workerMesh.position.copy(playerMesh.position);
+scene.add(workerMesh);
+
+const workerMixer = new THREE.AnimationMixer(workerMesh);
+const workerActions = {
+    Idle: workerMixer.clipAction(worker.clips.idle),
+    Walk: workerMixer.clipAction(worker.clips.walk),
+    Run: workerMixer.clipAction(worker.clips.run)
+};
+let curWorkerAction = 'Idle';
+workerActions.Idle.play();
+
+const mountainRiverCharacter = createMountainRiverCharacter();
+const mountainRiverCharacterMesh = mountainRiverCharacter.group;
+mountainRiverCharacterMesh.position.copy(playerMesh.position);
+scene.add(mountainRiverCharacterMesh);
+
+function playWorkerAction(name) {
+    if (curWorkerAction === name) return;
+    workerActions[name].reset().fadeIn(0.2).play();
+    workerActions[curWorkerAction].fadeOut(0.2);
+    curWorkerAction = name;
+}
+
+// Create a separate logical object for collision so the visual mesh can smoothly interpolate Y
+const playerCollider = new THREE.Object3D();
+playerCollider.position.copy(playerMesh.position);
+
+// Player movement state
+const CHARACTER_MODELS = Object.freeze(['Original', 'Worker', 'Mountain River Girl']);
+const playerSettings = {
+    speed: 10,
+    runMultiplier: 1.65,
+    acceleration: 24,
+    braking: 30,
+    airAcceleration: 8,
+    airDrag: 1.8,
+    turnResponsiveness: 8,
+    jumpVelocity: 10,
+    character: (savedState && savedState.character) ? savedState.character : 'Original'
+};
+const playerMotion = new PlayerMotion();
+if (!CHARACTER_MODELS.includes(playerSettings.character)) playerSettings.character = 'Original';
+
+function applyCharacterSelection() {
+    playerMesh.visible = playerSettings.character === 'Original';
+    workerMesh.visible = playerSettings.character === 'Worker';
+    mountainRiverCharacterMesh.visible = playerSettings.character === 'Mountain River Girl';
+}
+
+// The debug selector swaps only visuals; all three use the original controller and camera target.
+applyCharacterSelection();
+
+// Persist only terrain-confirmed positions. This prevents a fall caused by a
+// temporary collider/load problem from becoming the next session's spawn.
+setInterval(() => {
+    if (!controller.grounded || playerMesh.position.y < -50) return;
+    localStorage.setItem('farmGameState', JSON.stringify({
+        pos: playerMesh.position,
+        camPos: camera.position,
+        character: playerSettings.character
+    }));
+}, 1000);
+let yVelocity = 0; // Legacy yVelocity for UI, maybe unused now by controller
+let isGrounded = true;
+let worldCollider = null;
+const controller = new CapsuleController({ radius: 0.4, height: 1.8, centerOffset: 1.0 });
+const keys = { w: false, a: false, s: false, d: false, space: false, shift: false };
+
+// --- Buddy companion ----------------------------------------------------
+// The logical root owns collision and movement. The generated character is a
+// replaceable visual child, so a future authored buddy model does not require
+// changing follow/guide/interior behavior.
+const buddyCharacter = createCharacter({
+    shirt: 0xf3a847,
+    overall: 0x3f7f72,
+    skin: 0xd7a37d,
+    cap: 0xd65b45,
+});
+const buddyRoot = new THREE.Group();
+buddyRoot.name = 'Buddy_Companion';
+buddyRoot.userData.ignoreCollision = true;
+buddyRoot.userData.ignoreEditorSelection = true;
+buddyRoot.position.copy(playerMesh.position);
+const buddyVisual = buddyCharacter.group;
+buddyVisual.name = 'Buddy_Visual';
+buddyVisual.position.y = -0.92;
+buddyVisual.rotation.y = Math.PI / 2;
+buddyVisual.scale.setScalar(0.92);
+buddyRoot.add(buddyVisual);
+scene.add(buddyRoot);
+
+const buddyMixer = new THREE.AnimationMixer(buddyVisual);
+const buddyActions = {
+    Idle: buddyMixer.clipAction(buddyCharacter.clips.idle),
+    Walk: buddyMixer.clipAction(buddyCharacter.clips.walk),
+    Run: buddyMixer.clipAction(buddyCharacter.clips.run),
+};
+let currentBuddyAction = 'Idle';
+buddyActions.Idle.play();
+
+function playBuddyAction(name) {
+    if (!buddyActions[name] || currentBuddyAction === name) return;
+    buddyActions[name].reset().fadeIn(0.18).play();
+    buddyActions[currentBuddyAction].fadeOut(0.18);
+    currentBuddyAction = name;
+}
+
+const buddyGuideMarker = new THREE.Group();
+buddyGuideMarker.name = 'Buddy_GuideDestination';
+buddyGuideMarker.userData.ignoreCollision = true;
+buddyGuideMarker.userData.ignoreEditorSelection = true;
+buddyGuideMarker.visible = false;
+const buddyGuideRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.72, 0.08, 6, 24),
+    new THREE.MeshBasicMaterial({ color: 0xffd45c, transparent: true, opacity: 0.9, depthWrite: false }),
+);
+buddyGuideRing.rotation.x = Math.PI / 2;
+buddyGuideMarker.add(buddyGuideRing);
+scene.add(buddyGuideMarker);
+
+const buddySettings = {
+    enabled: true,
+    mode: 'Follow',
+    followDistance: 2.5,
+    sideOffset: 1.15,
+    walkSpeed: 4.5,
+    runSpeed: 8,
+    guideX: playerMesh.position.x,
+    guideZ: playerMesh.position.z,
+    status: 'Following',
+};
+const buddyGuidePoints = new Map();
+
+const buddyController = new BuddyController({
+    object: buddyRoot,
+    target: playerMesh,
+    getCollider: () => worldCollider,
+    settings: {
+        followDistance: buddySettings.followDistance,
+        sideOffset: buddySettings.sideOffset,
+        walkSpeed: buddySettings.walkSpeed,
+        runSpeed: buddySettings.runSpeed,
+    },
+    onStateChange: (state) => {
+        buddySettings.status = state.motionState;
+    },
+    onArrive: ({ label }) => {
+        buddyGuideMarker.visible = false;
+        buddySettings.mode = 'Follow';
+        buddySettings.status = `Arrived: ${label}`;
+    },
+});
+buddyController.relocateNearTarget();
+
+function setBuddyFollow() {
+    buddyController.follow();
+    buddyGuideMarker.visible = false;
+    buddySettings.mode = 'Follow';
+    buddySettings.status = 'Following';
+}
+
+function setBuddyWait() {
+    buddyController.wait();
+    buddyGuideMarker.visible = false;
+    buddySettings.mode = 'Wait';
+    buddySettings.status = 'Waiting';
+}
+
+function guideBuddyTo(position, label = 'Destination') {
+    const destination = position?.isVector3
+        ? position
+        : new THREE.Vector3(Number(position?.x), Number(position?.y), Number(position?.z));
+    if (!destination || !Number.isFinite(destination.x + destination.y + destination.z)) return false;
+    const accepted = buddyController.guideTo(destination, { label });
+    if (!accepted) return false;
+    buddyGuideMarker.position.set(destination.x, destination.y - 0.9 + 0.08, destination.z);
+    buddyGuideMarker.visible = true;
+    buddySettings.mode = 'Guide';
+    buddySettings.status = `Guiding to ${label}`;
+    return true;
+}
+
+function guideBuddyToCoordinates() {
+    return guideBuddyTo(
+        new THREE.Vector3(
+            Number(buddySettings.guideX),
+            playerMesh.position.y,
+            Number(buddySettings.guideZ),
+        ),
+        `X ${Number(buddySettings.guideX).toFixed(1)}, Z ${Number(buddySettings.guideZ).toFixed(1)}`,
+    );
+}
+
+function discoverBuddyGuidePoints(root) {
+    buddyGuidePoints.clear();
+    root?.traverse((object) => {
+        if (!object.name.startsWith('BUDDY_GUIDE_')) return;
+        object.updateWorldMatrix(true, false);
+        const label = object.name.slice('BUDDY_GUIDE_'.length).replaceAll('_', ' ') || object.name;
+        buddyGuidePoints.set(label, object.getWorldPosition(new THREE.Vector3()));
+    });
+}
+
+window.getBuddyState = () => buddyController.getDebugState();
+window.getBuddyGuidePoints = () => Object.fromEntries(
+    [...buddyGuidePoints].map(([name, position]) => [name, position.toArray()]),
+);
+window.buddyFollow = () => setBuddyFollow();
+window.buddyWait = () => setBuddyWait();
+window.buddyGuideTo = (x, z, label = 'Console destination') => guideBuddyTo(
+    new THREE.Vector3(Number(x), playerMesh.position.y, Number(z)),
+    label,
+);
+window.buddyGuideToMarker = (name) => {
+    const point = buddyGuidePoints.get(String(name));
+    return point ? guideBuddyTo(point, name) : false;
+};
+
+window.addEventListener('keydown', (event) => {
+    if (sceneEditor?.capturesInput()) return;
+    switch (event.key.toLowerCase()) {
+        case 'w': keys.w = true; break;
+        case 'a': keys.a = true; break;
+        case 's': keys.s = true; break;
+        case 'd': keys.d = true; break;
+        case ' ': keys.space = true; break;
+        case 'shift': keys.shift = true; break;
+    }
+});
+
+window.addEventListener('keyup', (event) => {
+    switch (event.key.toLowerCase()) {
+        case 'w': keys.w = false; break;
+        case 'a': keys.a = false; break;
+        case 's': keys.s = false; break;
+        case 'd': keys.d = false; break;
+        case ' ': keys.space = false; break;
+        case 'shift': keys.shift = false; break;
+    }
+});
+
+// Look at the player initially
+controls.target.copy(playerMesh.position);
+
+// Debug Mode & GUI
+let isDebugMode = false;
+let gui = null;
+let stats = null;
+let sceneEditor = null;
+let touchControls = null;
+let activeRiver = null;
+let sunflowerField = null;
+let pumpkinField = null;
+let windmillSystem = null;
+let activeTornado = null;
+let vfxFireflies = null;
+let vfxDandelions = null;
+let vfxBirds = null;
+let vfxRainbow = null;
+const cameraSettings = {
+    distance: 5,
+    targetHeight: 1.1,
+    lookAheadTime: 0.18,
+    maxLookAhead: 2.4,
+    followSharpness: 6.5,
+    collisionInSharpness: 24,
+    collisionOutSharpness: 4,
+    collisionMargin: 0.25,
+    minDistance: 1.2,
+    // Indoors the camera has to tuck in far tighter than outdoors or it sits
+    // inside a wall whenever the player stands near one. Applied while a
+    // facility interior is active.
+    interiorMinDistance: 0.55,
+    interiorCollisionMargin: 0.12,
+    interiorDistance: 2.6,
+    headingFollow: true,
+    headingSharpness: 1.45,
+    headingMinSpeed: 0.75,
+    headingFullSpeed: 7,
+    manualOrbitDelay: 1.35,
+};
+
+const timeSettings = {
+    timeOfDay: 12.0,
+    realtimeSync: true,
+    timeMultiplier: 120.0 // readable twelve-minute day/night cycle when realtime sync is off
+};
+const envSettings = { sceneFile: DEFAULT_SCENE };
+const sunflowerSettings = { spacing: 1.4, jitter: 0.248, windStrength: 0.06, windSpeed: 1.4, offsetY: 0.0, posX: 220, posZ: -134.5 };
+const pumpkinSettings = { spacing: 1.4, jitter: 0.4, offsetY: 0.81, posX: 219, posZ: -115 };
+const windmillSettings = { scale: 0.125, offsetY: 0.0, posX: 214.5, posZ: -139.5 };
+const riverSettings = { waveHeight: 0.35, flowSpeed: 0.5, baseHeight: 0.45 };
+const vfxSettings = { fireflyCount: 50, fireflyIntensity: 1.0 };
+const perfStats = {
+    draws: 0,
+    triangles: 0,
+    geometries: 0,
+    textures: 0,
+};
+
+function toggleDebugMode() {
+    isDebugMode = !isDebugMode;
+    window.__farmIsDebug = isDebugMode;
+    touchControls?.setDebugActive(isDebugMode);
+    sceneEditor?.setDebugEnabled(isDebugMode);
+
+    if (isDebugMode) {
+        if (!stats) {
+            stats = new Stats();
+            stats.dom.style.position = 'absolute';
+            stats.dom.style.top = '0px';
+            document.body.appendChild(stats.dom);
+            if (IS_TOUCH) { stats.dom.style.transformOrigin = 'top left'; stats.dom.style.transform = 'scale(1.6)'; }
+        } else {
+            stats.dom.style.display = 'block';
+        }
+
+        if (!gui) {
+            gui = new GUI();
+
+            const timeFolder = gui.addFolder('Time & Day/Night');
+            timeFolder.add(timeSettings, 'timeOfDay', 0.0, 24.0).name('Time of Day').listen();
+            timeFolder.add(timeSettings, 'realtimeSync').name('Realtime Sync');
+            timeFolder.add(timeSettings, 'timeMultiplier', 1.0, 5000.0).name('Time Multiplier');
+
+            const sunflowerFolder = gui.addFolder('Sunflowers');
+            sunflowerFolder.add(sunflowerSettings, 'spacing', 0.2, 2.0).name('Spacing').onChange(updateSunflowers);
+            sunflowerFolder.add(sunflowerSettings, 'jitter', 0.0, 1.0).name('Jitter').onChange(updateSunflowers);
+            sunflowerFolder.add(sunflowerSettings, 'posX', 100.0, 300.0).name('Position X').onChange(updateSunflowers);
+            sunflowerFolder.add(sunflowerSettings, 'offsetY', -1.0, 2.0).name('Pivot Height').onChange(updateSunflowers);
+            sunflowerFolder.add(sunflowerSettings, 'posZ', -300.0, 0.0).name('Position Z').onChange(updateSunflowers);
+            sunflowerFolder.add(sunflowerSettings, 'windStrength', 0.0, 0.2).name('Wind Strength').onChange(updateWind);
+            sunflowerFolder.add(sunflowerSettings, 'windSpeed', 0.0, 5.0).name('Wind Speed').onChange(updateWind);
+
+            function updateSunflowers() {
+                if (!sunflowerField) return;
+                const sunflowerStartX = sunflowerSettings.posX - (8 * sunflowerSettings.spacing) / 2;
+                const sunflowerStartZ = sunflowerSettings.posZ - (5 * sunflowerSettings.spacing) / 2;
+                sunflowerField.scatter(sunflowerStartX, sunflowerStartZ, {
+                    rows: 5, cols: 8,
+                    spacing: sunflowerSettings.spacing,
+                    jitter: sunflowerSettings.jitter,
+                    offsetY: sunflowerSettings.offsetY
+                });
+            }
+
+            const pumpkinFolder = gui.addFolder('Pumpkins');
+            pumpkinFolder.add(pumpkinSettings, 'spacing', 0.2, 2.0).name('Spacing').onChange(updatePumpkins);
+            pumpkinFolder.add(pumpkinSettings, 'jitter', 0.0, 1.0).name('Jitter').onChange(updatePumpkins);
+            pumpkinFolder.add(pumpkinSettings, 'posX', 100.0, 300.0).name('Position X').onChange(updatePumpkins);
+            pumpkinFolder.add(pumpkinSettings, 'offsetY', -1.0, 2.0).name('Pivot Height').onChange(updatePumpkins);
+            pumpkinFolder.add(pumpkinSettings, 'posZ', -300.0, 0.0).name('Position Z').onChange(updatePumpkins);
+
+            function updatePumpkins() {
+                if (!pumpkinField) return;
+                const pumpkinStartX = pumpkinSettings.posX - (8 * pumpkinSettings.spacing) / 2;
+                const pumpkinStartZ = pumpkinSettings.posZ - (5 * pumpkinSettings.spacing) / 2;
+                pumpkinField.scatter(pumpkinStartX, pumpkinStartZ, {
+                    rows: 5, cols: 8,
+                    spacing: pumpkinSettings.spacing,
+                    jitter: pumpkinSettings.jitter,
+                    offsetY: pumpkinSettings.offsetY
+                });
+            }
+
+            const windmillFolder = gui.addFolder('Windmill');
+            windmillFolder.add(windmillSettings, 'scale', 0.01, 2.0).name('Scale').onChange(updateWindmills);
+            windmillFolder.add(windmillSettings, 'posX', 100.0, 300.0).name('Position X').onChange(updateWindmills);
+            windmillFolder.add(windmillSettings, 'offsetY', -50.0, 50.0).name('Height Offset').onChange(updateWindmills);
+            windmillFolder.add(windmillSettings, 'posZ', -300.0, 0.0).name('Position Z').onChange(updateWindmills);
+
+            function updateWindmills() {
+                if (!windmillSystem || windmillSystem.instances.length === 0) return;
+                const inst = windmillSystem.instances[0]; // assuming 1 windmill for now
+                inst.root.scale.setScalar(windmillSettings.scale);
+                inst.root.position.set(windmillSettings.posX, windmillSettings.offsetY, windmillSettings.posZ);
+            }
+
+            function updateWind() {
+                if (!sunflowerField) return;
+                for (const mat of [sunflowerField.stemMat, sunflowerField.headMat, sunflowerField.petalMat]) {
+                    const shader = mat.userData.shader;
+                    if (shader) {
+                        shader.uniforms.uWindStrength.value = sunflowerSettings.windStrength;
+                        shader.uniforms.uWindSpeed.value = sunflowerSettings.windSpeed;
+                    }
+                }
+            }
+
+            const envFolder = gui.addFolder('Environment');
+            envFolder.add(envSettings, 'sceneFile', SCENE_OPTIONS).name('Scene').onChange((val) => {
+                loadScene(val);
+            });
+
+            const exportData = {
+                exportCurrentScene: function () {
+                    if (currentBgScene) {
+                        const restoreEditorMaterials = sceneEditor?.beginExport() ?? (() => {});
+                        exportGLTF(currentBgScene, sceneEditor?.exportFilename() ?? 'scene-edited.glb', restoreEditorMaterials);
+                    } else {
+                        alert("No scene to export.");
+                    }
+                }
+            };
+            envFolder.add(exportData, 'exportCurrentScene').name('Download Edited GLB');
+
+            const editorFolder = gui.addFolder('World, Road & River Editor');
+            sceneEditor?.installGui(editorFolder);
+            
+            const vfxFolder = gui.addFolder('VFX (Fireflies)');
+            vfxFolder.add(vfxSettings, 'fireflyCount', 0, 150).step(1).name('Count').onChange(val => {
+                if (vfxFireflies) {
+                    vfxFireflies.mesh.material.uniforms.uCount.value = Math.round(
+                        val * activeGraphicsProfile.fireflyScale,
+                    );
+                }
+            });
+            vfxFolder.add(vfxSettings, 'fireflyIntensity', 0, 1).name('Intensity').onChange(val => {
+                if (vfxFireflies) {
+                    vfxFireflies.mesh.material.uniforms.uIntensity.value = val;
+                }
+            });
+
+            const camFolder = gui.addFolder('Camera & Player');
+            camFolder.add(cameraSettings, 'distance', 3, 30, 0.25).name('Camera Distance');
+            camFolder.add(cameraSettings, 'followSharpness', 2, 15, 0.25).name('Camera Follow');
+            camFolder.add(cameraSettings, 'lookAheadTime', 0, 0.45, 0.01).name('Camera Look Ahead');
+            camFolder.add(cameraSettings, 'headingFollow').name('Follow Move Heading');
+            camFolder.add(cameraSettings, 'headingSharpness', 0.25, 4, 0.05).name('Heading Smoothness');
+            camFolder.add(cameraSettings, 'manualOrbitDelay', 0, 3, 0.05).name('Manual Orbit Hold');
+            camFolder.add(cameraSettings, 'collisionOutSharpness', 1, 12, 0.25).name('Collision Recovery');
+            camFolder.add(playerSettings, 'speed', 1, 30, 0.5).name('Walk Speed');
+            camFolder.add(playerSettings, 'runMultiplier', 1, 2.5, 0.05).name('Run Multiplier');
+            camFolder.add(playerSettings, 'acceleration', 5, 80, 1).name('Acceleration');
+            camFolder.add(playerSettings, 'braking', 5, 100, 1).name('Braking');
+            camFolder.add(playerSettings, 'turnResponsiveness', 2, 20, 0.5).name('Turn Response');
+            camFolder.add(playerSettings, 'jumpVelocity', 5, 30).name('Jump Power');
+            camFolder.add(playerSettings, 'character', CHARACTER_MODELS).name('Character Model').onChange(applyCharacterSelection);
+
+            const buddyFolder = gui.addFolder('Buddy Companion');
+            buddyFolder.add(buddySettings, 'enabled').name('Enabled').onChange((enabled) => {
+                buddyController.setEnabled(enabled);
+            });
+            buddyFolder.add(buddySettings, 'mode', ['Follow', 'Wait']).name('Behavior').onChange((mode) => {
+                if (mode === 'Wait') setBuddyWait();
+                else setBuddyFollow();
+            });
+            buddyFolder.add(buddySettings, 'followDistance', 1.25, 6, 0.1).name('Follow Distance').onChange((value) => {
+                buddyController.configure({ followDistance: value });
+            });
+            buddyFolder.add(buddySettings, 'sideOffset', -3, 3, 0.1).name('Side Offset').onChange((value) => {
+                buddyController.configure({ sideOffset: value });
+            });
+            buddyFolder.add(buddySettings, 'walkSpeed', 1, 10, 0.25).name('Walk Speed').onChange((value) => {
+                buddyController.configure({ walkSpeed: value });
+            });
+            buddyFolder.add(buddySettings, 'runSpeed', 3, 16, 0.25).name('Catch-up Speed').onChange((value) => {
+                buddyController.configure({ runSpeed: value });
+            });
+            buddyFolder.add(buddySettings, 'guideX', -1000, 1000, 0.5).name('Guide X');
+            buddyFolder.add(buddySettings, 'guideZ', -1000, 1000, 0.5).name('Guide Z');
+            const buddyActionsGui = {
+                followMe: () => setBuddyFollow(),
+                waitHere: () => setBuddyWait(),
+                copyPlayerPosition: () => {
+                    buddySettings.guideX = playerMesh.position.x;
+                    buddySettings.guideZ = playerMesh.position.z;
+                },
+                guideToXZ: () => guideBuddyToCoordinates(),
+            };
+            buddyFolder.add(buddyActionsGui, 'followMe').name('Follow Me');
+            buddyFolder.add(buddyActionsGui, 'waitHere').name('Wait Here');
+            buddyFolder.add(buddyActionsGui, 'copyPlayerPosition').name('Copy Player X/Z');
+            buddyFolder.add(buddyActionsGui, 'guideToXZ').name('Guide to X/Z');
+            const buddyStatusController = buddyFolder.add(buddySettings, 'status').name('Status').listen();
+            if (buddyStatusController.disable) buddyStatusController.disable();
+
+            const graphicsFolder = gui.addFolder('Graphics Quality');
+            graphicsFolder.add(graphicsSettings, 'preset', GRAPHICS_PRESET_OPTIONS)
+                .name('Device Preset')
+                .onChange((value) => applyGraphicsQuality(value));
+            graphicsFolder.add(graphicsSettings, 'resolutionScale', 0.5, 1.25, 0.05)
+                .name('Resolution Scale')
+                .onChange(() => applyGraphicsPixelRatio());
+            const graphicsActiveController = graphicsFolder
+                .add(graphicsSettings, 'active')
+                .name('Active Profile')
+                .listen();
+            const graphicsRendererController = graphicsFolder
+                .add(graphicsSettings, 'renderer')
+                .name('Detected Renderer');
+            if (graphicsActiveController.disable) graphicsActiveController.disable();
+            if (graphicsRendererController.disable) graphicsRendererController.disable();
+
+            const perfFolder = gui.addFolder('Performance Stats');
+            perfFolder.add(perfStats, 'draws').name('Draw Calls').listen();
+            perfFolder.add(perfStats, 'triangles').name('Triangles').listen();
+            perfFolder.add(perfStats, 'geometries').name('Geometries').listen();
+            perfFolder.add(perfStats, 'textures').name('Textures').listen();
+
+            const lightFolder = gui.addFolder('Lighting');
+            lightFolder.add(ambientLight, 'intensity', 0, 5).name('Ambient Intensity');
+            lightFolder.add(dirLight, 'intensity', 0, 5).name('Directional Intensity');
+            lightFolder.add(dirLight.position, 'x', -50, 50).name('Dir Light X');
+            lightFolder.add(dirLight.position, 'y', -50, 50).name('Dir Light Y');
+            lightFolder.add(dirLight.position, 'z', -50, 50).name('Dir Light Z');
+
+            const riverFolder = gui.addFolder('River System');
+            function applyRiverSettings() {
+                if (!activeRiver) return;
+                activeRiver.river.material.uniforms.uWaveHeight.value = riverSettings.waveHeight;
+                activeRiver.river.material.uniforms.uFlowSpeed.value = riverSettings.flowSpeed;
+                activeRiver.river.material.uniforms.uBaseHeight.value = riverSettings.baseHeight;
+            }
+            riverFolder.add(riverSettings, 'waveHeight', 0.0, 2.0).name('Wave Height').onChange(applyRiverSettings);
+            riverFolder.add(riverSettings, 'flowSpeed', 0.0, 5.0).name('Flow Speed').onChange(applyRiverSettings);
+            riverFolder.add(riverSettings, 'baseHeight', -2.0, 2.0).name('Water Level').onChange(applyRiverSettings);
+
+            const wxFolder = gui.addFolder('Weather');
+            const wxSettings = { condition: 'clear', status: 'Idle' };
+            wxFolder.add(wxSettings, 'condition', Object.keys(CONDITIONS)).name('Condition').onChange(val => {
+                weatherSystem.setCondition(val);
+            });
+
+            const wxActions = {
+                fetchLive: () => {
+                    wxSettings.status = 'Fetching...';
+                    weatherSystem.fetchLive();
+                }
+            };
+            wxFolder.add(wxActions, 'fetchLive').name('Live Weather (Geo)');
+            wxFolder.add(wxSettings, 'status').name('Debug').listen().disable();
+            weatherSystem.onStatusChange = (msg) => {
+                wxSettings.status = msg;
+                const hud = document.getElementById('weather-hud');
+                if (hud) {
+                    hud.innerText = msg;
+                    hud.style.display = 'block';
+                }
+                console.log('[Weather]', msg);
+            };
+
+            window.animalEditParams = {
+                enableEdit: false,
+                freezeChickens: false,
+                loadChickenSliders: () => {
+                    if (window.chickenGUIFolder) {
+                        window.chickenGUIFolder.destroy();
+                    }
+                    window.chickenGUIFolder = gui.addFolder('Chicken Layout');
+                    let cIndex = 1;
+                    activeAnimals.forEach(a => {
+                        if (a.mesh.userData.isChicken) {
+                            const folder = window.chickenGUIFolder.addFolder('Chicken ' + cIndex++);
+                            folder.add(a.mesh.position, 'x', -500, 500).name('Pos X').listen();
+                            folder.add(a.mesh.position, 'y', -10, 50).name('Pos Y').listen();
+                            folder.add(a.mesh.position, 'z', -500, 500).name('Pos Z').listen();
+                            folder.add(a.mesh.rotation, 'x', -Math.PI, Math.PI).name('Rotation X').listen();
+                            folder.add(a.mesh.rotation, 'y', -Math.PI, Math.PI).name('Rotation Y').listen();
+                            folder.add(a.mesh.rotation, 'z', -Math.PI, Math.PI).name('Rotation Z').listen();
+
+                            a.mesh.userData.guiScale = a.mesh.scale.x / 0.01;
+                            folder.add(a.mesh.userData, 'guiScale', 0.1, 10).name('Scale (Normalized)').listen().onChange(v => {
+                                a.mesh.scale.setScalar(0.01 * v);
+                            });
+                        }
+                    });
+                    window.chickenGUIFolder.open();
+                }
+            };
+            gui.add(window.animalEditParams, 'enableEdit').name('Enable Animal Edit (Double Click)');
+            gui.add(window.animalEditParams, 'freezeChickens').name('Freeze Chickens (Stop Wandering)');
+            gui.add(window.animalEditParams, 'loadChickenSliders').name('Load Chicken Sliders');
+
+            const farmFolder = gui.addFolder('Farm Boundaries');
+            window.farmGUIParams = {
+                f3W: 1.9, f3D: 1.9, f3X: 0, f3Z: 0, f3Den: 15,
+                f4wW: 1.8, f4wD: 1.9, f4wX: 0, f4wZ: 0, f4wDen: 12,
+                f4cW: 1.75, f4cD: 1.9, f4cX: 0, f4cZ: 0, f4cDen: 1
+            };
+            const updateFarms = () => {
+                if (window.farmBounds) {
+                    if (window.farmBounds['Farm 3 (Rice)']) window.farmBounds['Farm 3 (Rice)'].updateLayout(window.farmGUIParams.f3W, window.farmGUIParams.f3D, window.farmGUIParams.f3X, window.farmGUIParams.f3Z, window.farmGUIParams.f3Den);
+                    if (window.farmBounds['Farm 4 (Wheat)']) window.farmBounds['Farm 4 (Wheat)'].updateLayout(window.farmGUIParams.f4wW, window.farmGUIParams.f4wD, window.farmGUIParams.f4wX, window.farmGUIParams.f4wZ, window.farmGUIParams.f4wDen);
+                    if (window.farmBounds['Farm 4 (Sugarcane)']) window.farmBounds['Farm 4 (Sugarcane)'].updateLayout(window.farmGUIParams.f4cW, window.farmGUIParams.f4cD, window.farmGUIParams.f4cX, window.farmGUIParams.f4cZ, window.farmGUIParams.f4cDen);
+
+                    const boundsDiv = document.getElementById('farm-bounds-debug');
+                    if (boundsDiv) {
+                        let html = '<b>Farm Boundaries:</b><br/>';
+                        for (let key in window.farmBounds) {
+                            const b = window.farmBounds[key];
+                            let activeW = b.width;
+                            let activeD = b.depth;
+                            if (key.includes('3')) { activeW *= window.farmGUIParams.f3W; activeD *= window.farmGUIParams.f3D; }
+                            if (key.includes('Wheat')) { activeW *= window.farmGUIParams.f4wW; activeD *= window.farmGUIParams.f4wD; }
+                            if (key.includes('Sugarcane')) { activeW *= window.farmGUIParams.f4cW; activeD *= window.farmGUIParams.f4cD; }
+                            html += `${key}: Width ${activeW.toFixed(2)} x Length ${activeD.toFixed(2)}<br/>`;
+                        }
+                        boundsDiv.innerHTML = html;
+                    }
+                }
+            };
+            farmFolder.add(window.farmGUIParams, 'f3W', 0.1, 3.0).name('Rice Width').onChange(updateFarms);
+            farmFolder.add(window.farmGUIParams, 'f3D', 0.1, 3.0).name('Rice Depth').onChange(updateFarms);
+            farmFolder.add(window.farmGUIParams, 'f3X', -50, 50).name('Rice Offset X').onChange(updateFarms);
+            farmFolder.add(window.farmGUIParams, 'f3Z', -50, 50).name('Rice Offset Z').onChange(updateFarms);
+            farmFolder.add(window.farmGUIParams, 'f3Den', 0.1, 15.0).name('Rice Density').onChange(updateFarms);
+            farmFolder.add(window.farmGUIParams, 'f4wW', 0.1, 3.0).name('Wheat Width').onChange(updateFarms);
+            farmFolder.add(window.farmGUIParams, 'f4wD', 0.1, 3.0).name('Wheat Depth').onChange(updateFarms);
+            farmFolder.add(window.farmGUIParams, 'f4wX', -50, 50).name('Wheat Offset X').onChange(updateFarms);
+            farmFolder.add(window.farmGUIParams, 'f4wZ', -50, 50).name('Wheat Offset Z').onChange(updateFarms);
+            farmFolder.add(window.farmGUIParams, 'f4wDen', 0.1, 15.0).name('Wheat Density').onChange(updateFarms);
+            farmFolder.add(window.farmGUIParams, 'f4cW', 0.1, 3.0).name('Sugarcane Width').onChange(updateFarms);
+            farmFolder.add(window.farmGUIParams, 'f4cD', 0.1, 3.0).name('Sugarcane Depth').onChange(updateFarms);
+            farmFolder.add(window.farmGUIParams, 'f4cX', -50, 50).name('Sugarcane Offset X').onChange(updateFarms);
+            farmFolder.add(window.farmGUIParams, 'f4cZ', -50, 50).name('Sugarcane Offset Z').onChange(updateFarms);
+            farmFolder.add(window.farmGUIParams, 'f4cDen', 0.1, 15.0).name('Sugarcane Density').onChange(updateFarms);
+        }
+        gui.show();
+
+        let boundsDiv = document.getElementById('farm-bounds-debug');
+        if (!boundsDiv) {
+            boundsDiv = document.createElement('div');
+            boundsDiv.id = 'farm-bounds-debug';
+            boundsDiv.style.position = 'absolute';
+            boundsDiv.style.bottom = '20px';
+            boundsDiv.style.left = '20px';
+            boundsDiv.style.color = 'white';
+            boundsDiv.style.backgroundColor = 'rgba(0,0,0,0.7)';
+            boundsDiv.style.padding = '10px';
+            boundsDiv.style.fontFamily = 'monospace';
+            boundsDiv.style.pointerEvents = 'none';
+            boundsDiv.style.zIndex = '9999';
+            document.body.appendChild(boundsDiv);
+        }
+        boundsDiv.style.display = 'block';
+
+        let html = '<b>Farm Boundaries:</b><br/>';
+        if (window.farmBounds && Object.keys(window.farmBounds).length > 0) {
+            for (let key in window.farmBounds) {
+                const b = window.farmBounds[key];
+                html += `${key}: Width ${b.width.toFixed(2)} x Length ${b.depth.toFixed(2)}<br/>`;
+            }
+        } else {
+            html += 'No farms loaded.';
+        }
+        boundsDiv.innerHTML = html;
+
+    } else {
+        if (gui) gui.hide();
+        if (stats) stats.dom.style.display = 'none';
+
+        const boundsDiv = document.getElementById('farm-bounds-debug');
+        if (boundsDiv) boundsDiv.style.display = 'none';
+
+        transformControl.detach();
+    }
+}
+controls.target.copy(playerMesh.position);
+
+// Add some lighting
+const ambientLight = new THREE.AmbientLight(0xffffff, 1.2);
+scene.add(ambientLight);
+const dirLight = new THREE.DirectionalLight(0xffffff, 1.5);
+dirLight.position.set(10, 10, 10);
+dirLight.castShadow = true;
+dirLight.shadow.mapSize.width = 2048;
+dirLight.shadow.mapSize.height = 2048;
+dirLight.shadow.camera.near = 0.5;
+dirLight.shadow.camera.far = 1000;
+dirLight.shadow.camera.left = -300;
+dirLight.shadow.camera.right = 300;
+dirLight.shadow.camera.top = 300;
+dirLight.shadow.camera.bottom = -300;
+scene.add(dirLight);
+
+// Need to enable shadow map on renderer
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const weatherSystem = new WeatherSystem(scene, dirLight, ambientLight);
+
+let baseCowLODs = null;
+const pendingChickens = [];
+const activeAnimals = [];
+
+const COW_LOD_DISTANCES = Object.freeze([0, 20, 45]);
+const COW_MAX_ANIMATION_DISTANCE = 120;
+const COW_DEVICE_MEMORY = Number(navigator.deviceMemory) || 8;
+const COW_DEVICE_MIN_LOD = IS_TOUCH && COW_DEVICE_MEMORY <= 2
+    ? 2
+    : (IS_TOUCH && COW_DEVICE_MEMORY <= 4 ? 1 : 0);
+const currentAnimalMinimumLOD = () => Math.max(
+    COW_DEVICE_MIN_LOD,
+    activeGraphicsProfile.animalMinimumLOD,
+);
+
+// A hen is 0.74 m long against the cow's 2.84 m, so it reaches any given
+// apparent size roughly 4x closer and needs correspondingly shorter tiers.
+// Not scaled all the way down by that ratio though: aggressive tiers on a small
+// animated silhouette read as a pop, which is the same mistake the vegetation
+// LOD distances made before they were re-derived.
+const HEN_LOD_DISTANCES = Object.freeze([0, 15, 32]);
+const HEN_MAX_ANIMATION_DISTANCE = 60;
+
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath('https://unpkg.com/three@0.160.0/examples/jsm/libs/draco/gltf/');
+
+const loader = new GLTFLoader();
+loader.setDRACOLoader(dracoLoader);
+
+const facilityAssets = ASSETS.models.facilities;
+const MAIN_MAP_FACILITIES = Object.freeze([
+    Object.freeze({
+        id: 'COLD_STORAGE',
+        markerName: 'COLD_STATIC_SITE_01_COLD_MAT_ConcreteYard',
+        sourceMarkerPosition: [0, -0.12, 0],
+        core: facilityAssets.coldStorageExterior.core,
+        lods: Object.freeze({
+            0: facilityAssets.coldStorageExterior.lod0,
+            1: facilityAssets.coldStorageExterior.lod1,
+            2: facilityAssets.coldStorageExterior.lod2,
+        }),
+        loadRadius: 240,
+        lod1LoadDistance: 180,
+        lod0LoadDistance: 80,
+        unloadRadius: 360,
+        unloadDelay: 15,
+    }),
+    Object.freeze({
+        id: 'MCC',
+        markerName: 'MCC_STATIC_SITE_05_MCC_MAT_WashableYard',
+        markerAliases: Object.freeze([
+            'MCC_LOD1_09_MCC_MAT_WashableYard',
+            'MCC_LOD2_09_MCC_MAT_WashableYard',
+        ]),
+        sourceMarkerPosition: [0, -0.11, 0],
+        core: facilityAssets.mccExteriorIndustrial.core,
+        lods: Object.freeze({
+            0: facilityAssets.mccExteriorIndustrial.lod0,
+            1: facilityAssets.mccExteriorIndustrial.lod1,
+            2: facilityAssets.mccExteriorIndustrial.lod2,
+        }),
+        loadRadius: 220,
+        lod1LoadDistance: 170,
+        lod0LoadDistance: 75,
+        unloadRadius: 340,
+        unloadDelay: 15,
+    }),
+    Object.freeze({
+        id: 'MPP',
+        markerName: 'MPP_STATIC_SITE_05_MPP_MAT_YardConcrete',
+        sourceMarkerPosition: [0, -0.11, 0],
+        core: facilityAssets.mppExterior.core,
+        vehicles: facilityAssets.mppExterior.vehicles,
+        lods: Object.freeze({
+            0: facilityAssets.mppExterior.lod0,
+            1: facilityAssets.mppExterior.lod1,
+            2: facilityAssets.mppExterior.lod2,
+        }),
+        loadRadius: 240,
+        lod1LoadDistance: 180,
+        lod0LoadDistance: 85,
+        vehicleLoadDistance: 120,
+        unloadRadius: 380,
+        unloadDelay: 15,
+    }),
+]);
+
+const pendingCows = [];
+
+// Load one shared template for each authored cow LOD. SkeletonUtils clones the
+// rigs per animal while geometry, materials and textures remain shared.
+const cowLODUrls = [
+    ASSETS.models.animals.cow.lod0,
+    ASSETS.models.animals.cow.lod1,
+    ASSETS.models.animals.cow.lod2,
+];
+
+Promise.all(cowLODUrls.map((url, lodIndex) => loader.loadAsync(url).then((gltf) => {
+    gltf.scene.traverse((child) => {
+        if (child.isMesh) {
+            child.castShadow = lodIndex === 0;
+            child.receiveShadow = lodIndex < 2;
+            child.userData.ignoreCollision = true;
+        }
+    });
+
+    return { scene: gltf.scene, animations: gltf.animations };
+}))).then((templates) => {
+    baseCowLODs = templates;
+
+    const queuedCows = pendingCows.splice(0);
+    queuedCows.forEach((cow) => spawnCow(
+        cow.parent,
+        cow.position,
+        cow.rotationY,
+        cow.rotationX,
+        cow.rotationZ,
+    ));
+}).catch((error) => {
+    console.error('[animals] failed to load refined dairy-cow LODs', error);
+});
+
+let baseHenLODs = null;
+
+// One shared template per authored hen LOD, mirroring the dairy-cow loader
+// above. SkeletonUtils clones the rig per bird while geometry, materials and
+// textures stay shared.
+const henLODUrls = [
+    ASSETS.models.animals.hen.lod0,
+    ASSETS.models.animals.hen.lod1,
+    ASSETS.models.animals.hen.lod2,
+];
+
+Promise.all(henLODUrls.map((url, lodIndex) => loader.loadAsync(url).then((gltf) => {
+    gltf.scene.traverse((child) => {
+        if (child.isMesh) {
+            child.castShadow = lodIndex === 0;
+            child.receiveShadow = lodIndex < 2;
+            child.userData.ignoreCollision = true;
+        }
+    });
+
+    return { scene: gltf.scene, animations: gltf.animations };
+}))).then((templates) => {
+    baseHenLODs = templates;
+
+    const queued = pendingChickens.splice(0);
+    queued.forEach((c) => spawnChicken(c.parent, c.position, c.rotationY, c.rotationX, c.rotationZ, c.scale));
+}).catch((error) => {
+    console.error('[animals] failed to load refined farm-hen LODs', error);
+});
+
+// Load the farm scene background
+let currentBgScene = null;
+let sceneLoadToken = 0;
+let facilitySystem = null;
+let interiorTransition = null;
+// Fires once after the next loadScene() finishes building its collider. Used by
+// the interior exit path to place the player only after the exterior world is
+// actually ready.
+let onSceneReadyOnce = null;
+window.getFacilityLODState = () => facilitySystem?.getDebugState() ?? null;
+window.getFacilityInteriorState = () => interiorTransition?.getDebugState() ?? null;
+const grassUniforms = { uTime: { value: 0 } };
+const waterUniforms = {
+    uTime: { value: 0 },
+    uPlayerPos: { value: new THREE.Vector3() },
+    uPlayerMoving: { value: 0 }
+};
+const MOUNTAIN_RIVER_SPAWN = new THREE.Vector3(3.2, 0.60, 1.35);
+let mountainRiverRuntime = null;
+let mountainRiverInteraction = null;
+let playerWaterSubmerge = 0;
+let lastGraphicsRenderTime = -Infinity;
+
+function applyGraphicsQualityToEffects() {
+    const profile = activeGraphicsProfile;
+    if (vfxFireflies) {
+        const count = Math.round(vfxSettings.fireflyCount * profile.fireflyScale);
+        vfxFireflies.mesh.visible = count > 0;
+        vfxFireflies.mesh.material.uniforms.uCount.value = count;
+    }
+    if (vfxDandelions) vfxDandelions.mesh.visible = profile.dandelions;
+    if (vfxBirds) vfxBirds.mesh.visible = profile.birds;
+    if (vfxRainbow) vfxRainbow.mesh.visible = profile.rainbow;
+    if (activeTornado?.mesh) activeTornado.mesh.visible = profile.tornado;
+}
+
+function getGraphicsState() {
+    return {
+        requested: graphicsSettings.preset,
+        active: activeGraphicsProfile.id,
+        activeLabel: activeGraphicsProfile.label,
+        detected: activeGraphicsProfile.detected,
+        renderer: graphicsCapabilities.rendererName,
+        deviceMemory: graphicsCapabilities.deviceMemory ?? null,
+        hardwareConcurrency: graphicsCapabilities.hardwareConcurrency ?? null,
+        touchDevice: graphicsCapabilities.isTouch,
+        pixelRatio: renderer.getPixelRatio(),
+        targetFps: activeGraphicsProfile.targetFps || 'display',
+        shadows: renderer.shadowMap.enabled,
+        shadowMapSize: activeGraphicsProfile.shadowMapSize,
+        simpleSky: activeGraphicsProfile.simpleSky,
+        precipitationScale: activeGraphicsProfile.precipitationScale,
+        animalMinimumLOD: activeGraphicsProfile.animalMinimumLOD,
+        facilityMinimumLOD: activeGraphicsProfile.facilityMinimumLOD,
+    };
+}
+
+function applyGraphicsQuality(choice, { persist = true } = {}) {
+    const requested = normalizeGraphicsChoice(choice);
+    activeGraphicsProfile = resolveGraphicsPreset(requested, graphicsCapabilities);
+    graphicsSettings.preset = requested;
+    graphicsSettings.active = requested === 'auto'
+        ? `${activeGraphicsProfile.label} (auto)`
+        : activeGraphicsProfile.label;
+
+    applyGraphicsPixelRatio();
+    camera.far = activeGraphicsProfile.farPlane;
+    camera.updateProjectionMatrix();
+
+    renderer.shadowMap.enabled = activeGraphicsProfile.shadows;
+    renderer.shadowMap.type = activeGraphicsProfile.softShadows
+        ? THREE.PCFSoftShadowMap
+        : THREE.PCFShadowMap;
+    dirLight.castShadow = activeGraphicsProfile.shadows;
+    if (activeGraphicsProfile.shadows) {
+        const shadowSize = activeGraphicsProfile.shadowMapSize;
+        if (
+            dirLight.shadow.mapSize.width !== shadowSize ||
+            dirLight.shadow.mapSize.height !== shadowSize
+        ) {
+            dirLight.shadow.map?.dispose();
+            dirLight.shadow.map = null;
+            dirLight.shadow.mapSize.set(shadowSize, shadowSize);
+        }
+    }
+
+    weatherSystem.setQuality(activeGraphicsProfile);
+    facilitySystem?.setMinimumLOD(Math.max(
+        selectFacilityMinimumLOD(),
+        activeGraphicsProfile.facilityMinimumLOD,
+    ));
+    applyGraphicsQualityToEffects();
+    lastGraphicsRenderTime = -Infinity;
+    if (persist) localStorage.setItem(GRAPHICS_STORAGE_KEY, requested);
+    return getGraphicsState();
+}
+
+window.setGraphicsQuality = (choice) => applyGraphicsQuality(choice);
+window.getGraphicsState = () => getGraphicsState();
+
+// The environment the player currently occupies: a facility interior when one
+// is active, otherwise the loaded background scene. Both the world collider and
+// the follow camera's obstacle raycast read this, so any interior gets player
+// collision AND camera avoidance for free — which is what the MPP and Cold
+// Storage interiors will need too.
+//
+// Interiors deliberately do NOT use `scene`: the player's own body meshes, the
+// worker, the river character and the editor gizmo are all children of it, and
+// feeding those to buildWorldCollider makes the player collide with itself.
+function getActiveEnvironmentRoot() {
+    return interiorTransition?.interior?.group ?? currentBgScene ?? null;
+}
+
+function rebuildActiveWorldCollider() {
+    const root = getActiveEnvironmentRoot();
+    worldCollider = root
+        ? buildWorldCollider(root, { exclusionCorridors: sceneEditor?.getCollisionExclusions() ?? [] })
+        : null;
+    return worldCollider;
+}
+
+function isCameraBlockingHit(hit) {
+    const object = hit.object;
+    return object.visible &&
+        !object.isInstancedMesh &&
+        !object.userData.ignoreCollision &&
+        !object.name.toLowerCase().includes('sky');
+}
+
+const followCamera = new FollowCamera({
+    camera,
+    controls,
+    target: playerMesh,
+    settings: cameraSettings,
+    getCollisionRoots: () => {
+        const root = getActiveEnvironmentRoot();
+        return root ? [root] : [];
+    },
+    isBlockingHit: isCameraBlockingHit,
+});
+
+function resetMountainRiverRuntime() {
+    if (mountainRiverInteraction) mountainRiverInteraction.dispose();
+    if (mountainRiverRuntime) mountainRiverRuntime.dispose();
+    mountainRiverInteraction = null;
+    mountainRiverRuntime = null;
+    playerWaterSubmerge = 0;
+    originalPlayerVisual.position.y = 0;
+}
+
+// Same camera/controller bookkeeping as the mountain-river spawn, for any
+// arbitrary world position (interior spawn, exterior return anchor).
+function placePlayerAtWorldPosition(position) {
+    const sceneDelta = position.clone().sub(playerMesh.position);
+    playerMesh.position.copy(position);
+    playerCollider.position.copy(position);
+    controller.reset();
+    camera.position.add(sceneDelta);
+    controls.target.add(sceneDelta);
+    playerMotion.reset();
+    followCamera.syncFromCurrent();
+    buddyController.relocateNearTarget();
+}
+
+function placePlayerAtMountainRiverSpawn() {
+    const sceneDelta = MOUNTAIN_RIVER_SPAWN.clone().sub(playerMesh.position);
+    playerMesh.position.copy(MOUNTAIN_RIVER_SPAWN);
+    playerCollider.position.copy(MOUNTAIN_RIVER_SPAWN);
+    controller.reset();
+    camera.position.add(sceneDelta);
+    controls.target.add(sceneDelta);
+    playerMotion.reset();
+    followCamera.syncFromCurrent();
+    buddyController.relocateNearTarget();
+}
+
+function attachSceneEditor(sceneId, root) {
+    discoverBuddyGuidePoints(root);
+    buddyController.onEnvironmentChanged(sceneId);
+    buddyGuideMarker.visible = false;
+    buddySettings.mode = 'Follow';
+    sceneEditor?.attachScene(sceneId, root).catch((error) => {
+        console.error('[scene-editor] failed to attach scene edits', error);
+    });
+}
+
+// Teardown shared by loadScene() and the facility-interior transition, so the
+// two can never drift apart. GLB geometry is intentionally NOT disposed here —
+// the loader caches source scenes and they are reused across loads.
+function disposeCurrentEnvironment() {
+    playerMotion.reset();
+    sceneEditor?.detachScene();
+    resetMountainRiverRuntime();
+    facilitySystem?.dispose();
+    facilitySystem = null;
+    if (!currentBgScene) return;
+    scene.remove(currentBgScene);
+    activeAnimals.length = 0; // stop animating old animals
+    pendingCows.length = 0; // cancel any loading cows for old scene
+    pendingChickens.length = 0;
+
+    if (activeTornado) {
+        activeTornado.destroy();
+        activeTornado = null;
+    }
+
+    // Let JS garbage collect the VFX since they are attached to currentBgScene
+    vfxFireflies = null;
+    vfxDandelions = null;
+    vfxBirds = null;
+    vfxRainbow = null;
+}
+
+function loadScene(filename) {
+    const requestedLoad = ++sceneLoadToken;
+    disposeCurrentEnvironment();
+
+    if (filename === SCENES.GRASS_TEST) {
+        currentBgScene = new THREE.Group();
+        const groundGeo = new THREE.PlaneGeometry(100, 100);
+        const groundMat = new THREE.MeshStandardMaterial({ color: 0x3d8c40 });
+        const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+        groundMesh.rotation.x = -Math.PI / 2;
+        currentBgScene.add(groundMesh);
+        scene.add(currentBgScene);
+
+        // Better canvas texture for grass fallback with individual blades
+        const canvas = document.createElement('canvas');
+        canvas.width = 128; canvas.height = 128;
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, 128, 128);
+        for (let i = 0; i < 20; i++) {
+            ctx.beginPath();
+            let bx = Math.random() * 120 + 4;
+            let by = 128;
+            let h = 40 + Math.random() * 80;
+            let tx = bx + (Math.random() - 0.5) * 50;
+            let ty = 128 - h;
+            ctx.moveTo(bx, by);
+            ctx.quadraticCurveTo(bx, ty + 20, tx, ty);
+            ctx.quadraticCurveTo(bx + 12, ty + 20, bx + 12, by);
+            ctx.fillStyle = i % 2 === 0 ? '#3a7d3a' : '#5ba85b';
+            ctx.fill();
+        }
+        const grassTexture = new THREE.CanvasTexture(canvas);
+        grassTexture.colorSpace = THREE.SRGBColorSpace;
+
+        spawnOptimizedGrass(
+            currentBgScene,
+            grassTexture,
+            Math.max(500, Math.round(5000 * activeGraphicsProfile.vegetationScale)),
+        );
+        worldCollider = buildWorldCollider(currentBgScene);
+        attachSceneEditor(filename, currentBgScene);
+    } else if (filename === SCENES.LOW_POLY_HILL) {
+        currentBgScene = new THREE.Group();
+        scene.add(currentBgScene);
+        spawnLowPolyHill(currentBgScene);
+        worldCollider = buildWorldCollider(currentBgScene);
+        attachSceneEditor(filename, currentBgScene);
+    } else if (filename === SCENES.SMALL_HILL_BASE) {
+        currentBgScene = new THREE.Group();
+        scene.add(currentBgScene);
+        spawnSmallHillBase(currentBgScene);
+        worldCollider = buildWorldCollider(currentBgScene);
+        attachSceneEditor(filename, currentBgScene);
+    } else if (filename === SCENES.WATER_POND_TEST) {
+        currentBgScene = new THREE.Group();
+        scene.add(currentBgScene);
+        spawnWaterPondTest(currentBgScene);
+        worldCollider = buildWorldCollider(currentBgScene);
+        attachSceneEditor(filename, currentBgScene);
+    } else if (filename === SCENES.CROP_FARM_TEST) {
+        currentBgScene = new THREE.Group();
+        scene.add(currentBgScene);
+        spawnCropFarmTest(currentBgScene);
+        worldCollider = buildWorldCollider(currentBgScene);
+        attachSceneEditor(filename, currentBgScene);
+    } else {
+        loader.load(filename, (gltf) => {
+            if (requestedLoad !== sceneLoadToken) return;
+            currentBgScene = gltf.scene;
+
+            // Fix texture filtering on the floor (and other meshes) so they don't blur at grazing angles
+            const maxAnisotropy = Math.min(
+                renderer.capabilities.getMaxAnisotropy(),
+                activeGraphicsProfile.maxAnisotropy,
+            );
+            currentBgScene.traverse((child) => {
+                if (child.isMesh && child.material) {
+                    const materials = Array.isArray(child.material) ? child.material : [child.material];
+                    materials.forEach(mat => {
+                        if (mat.map) {
+                            mat.map.anisotropy = maxAnisotropy;
+                            mat.map.needsUpdate = true; // Crucial for updating texture parameters
+                        }
+                        // Fix for GLTF models exporting with metallic materials rendering black without an env map
+                        if (mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial) {
+                            mat.metalness = 0.0;
+                        }
+                    });
+                }
+            });
+
+            // Support both the standalone waterfall scene and a Mountain River
+            // hierarchy embedded in any combined GLB. The exact parent name is
+            // the scene-authoring contract used by the Blender export.
+            let mountainRiverRoot = currentBgScene.getObjectByName('MountainRiver_Runtime') ??
+                (filename === SCENES.MOUNTAIN_RIVER ? currentBgScene : null);
+            // A re-export/merge of a combined map can flatten the hierarchy,
+            // reparenting the RT_* water meshes onto the scene root and leaving
+            // MountainRiver_Runtime as an empty node. Detect that and fall back to
+            // the whole scene so the runtime water materials still bind by mesh
+            // name; otherwise the falls/pool keep their white RTM_ placeholders.
+            if (
+                mountainRiverRoot &&
+                !mountainRiverRoot.getObjectByName('RT_Fall_Main_A') &&
+                currentBgScene.getObjectByName('RT_Fall_Main_A')
+            ) {
+                mountainRiverRoot = currentBgScene;
+            }
+            if (mountainRiverRoot) {
+                mountainRiverRuntime = prepareMountainRiverScene(mountainRiverRoot);
+                mountainRiverInteraction = new WaterInteraction(mountainRiverRoot, mountainRiverRuntime.volumes);
+            }
+
+            scene.add(currentBgScene);
+            if (filename === SCENES.ORIGINAL_MAIN_MAP || filename === SCENES.OPTIMIZED_MAIN_MAP) {
+                spawnOriginalSceneWater(currentBgScene);
+                spawnOriginalSceneCrops(currentBgScene);
+
+                // Initialize the dynamic river system on the main scene so it doesn't get baked into the collision Octree!
+                // You can change the shape of the river by modifying these points:
+                const riverPoints = [
+                    new THREE.Vector3(-325, 0, 28.6),
+                    new THREE.Vector3(-263, 0, 70),
+                    new THREE.Vector3(-196, 0, 61),
+                    new THREE.Vector3(-184.7, 0, 119),
+                    new THREE.Vector3(-280, 0, 157.9),
+                ];
+                // activeRiver = setupRiverScene(scene, riverPoints);
+
+                // Add Sunflower field (coordinates derived from the original scene's Cube001)
+                if (!sunflowerField) {
+                    sunflowerField = new Sunflowers({ count: 40, windStrength: sunflowerSettings.windStrength, windSpeed: sunflowerSettings.windSpeed });
+                } else {
+                    currentBgScene.remove(sunflowerField.group);
+                }
+                const sunflowerStartX = sunflowerSettings.posX - (8 * sunflowerSettings.spacing) / 2;
+                const sunflowerStartZ = sunflowerSettings.posZ - (5 * sunflowerSettings.spacing) / 2;
+                sunflowerField.scatter(sunflowerStartX, sunflowerStartZ, { rows: 5, cols: 8, spacing: sunflowerSettings.spacing, jitter: sunflowerSettings.jitter, offsetY: sunflowerSettings.offsetY });
+                currentBgScene.add(sunflowerField.group);
+
+                // Add Pumpkin field (Coordinates derived from original scene's Cube003)
+                if (!pumpkinField) {
+                    pumpkinField = new Pumpkins({ count: 40 });
+                } else {
+                    currentBgScene.remove(pumpkinField.group);
+                }
+                const pumpkinStartX = pumpkinSettings.posX - (8 * pumpkinSettings.spacing) / 2;
+                const pumpkinStartZ = pumpkinSettings.posZ - (5 * pumpkinSettings.spacing) / 2;
+                pumpkinField.scatter(pumpkinStartX, pumpkinStartZ, { rows: 5, cols: 8, spacing: pumpkinSettings.spacing, jitter: pumpkinSettings.jitter, offsetY: pumpkinSettings.offsetY });
+                currentBgScene.add(pumpkinField.group);
+
+                // Add Windmills based on GUI coordinates
+                const placeWindmills = () => {
+                    // clear existing windmills if we are re-placing
+                    while (windmillSystem.instances.length > 0) {
+                        windmillSystem.remove(windmillSystem.instances[0]);
+                    }
+                    windmillSystem.place({
+                        position: [windmillSettings.posX, windmillSettings.offsetY, windmillSettings.posZ],
+                        rotationY: Math.PI / 4,
+                        scale: windmillSettings.scale
+                    });
+                };
+
+                if (!windmillSystem) {
+                    windmillSystem = new Windmills(scene);
+                    windmillSystem.load(ASSETS.models.props.windmill).then(() => {
+                        if (currentBgScene) placeWindmills();
+                    });
+                } else {
+                    for (const inst of [...windmillSystem.instances]) windmillSystem.remove(inst);
+                    placeWindmills();
+                }
+
+                // The 4 hens, bounded within the cylindrical pen (centre
+                // 214.686, -294.042). The Y passed here is only a fallback:
+                // spawnChicken samples the ground under each bird, which is what
+                // stops them hovering. The old call sites carried Y=1.6,
+                // RotX=-1.545, RotZ=-0.358 and Scale=0.3 purely to compensate
+                // for the previous asset being Z-up, 100x oversized and pivoted
+                // 118 units below its own feet; the refined hen is authored in
+                // metres with minY=0, so all of that is gone.
+                spawnChicken(currentBgScene, new THREE.Vector3(216.686, 0, -292.042), 1.427);
+                spawnChicken(currentBgScene, new THREE.Vector3(212.686, 0, -292.042), -0.665);
+                spawnChicken(currentBgScene, new THREE.Vector3(216.686, 0, -296.042), 1.105);
+                spawnChicken(currentBgScene, new THREE.Vector3(212.686, 0, -296.042), -0.035);
+
+                if (filename === SCENES.OPTIMIZED_MAIN_MAP) {
+                    if (!activeTornado) {
+                        activeTornado = new Tornado(currentBgScene, new THREE.Vector3(-100, 0, 100));
+                    }
+                }
+                
+                // --- Initialize VFX ---
+                vfxFireflies = new Fireflies(currentBgScene, 150, 400); // We allocate 150 but control active ones via uCount
+                vfxFireflies.mesh.material.uniforms.uCount.value = vfxSettings.fireflyCount;
+                vfxFireflies.mesh.material.uniforms.uIntensity.value = vfxSettings.fireflyIntensity;
+                
+                vfxDandelions = new Dandelions(currentBgScene, 32, 400);
+                vfxBirds = new BirdFlock(currentBgScene, 15);
+                vfxRainbow = new Rainbow(currentBgScene);
+                applyGraphicsQualityToEffects();
+
+                if (filename === SCENES.ORIGINAL_MAIN_MAP || filename === SCENES.OPTIMIZED_MAIN_MAP) {
+                    const texLoader = new THREE.TextureLoader();
+                    const diffMap = texLoader.load(ASSETS.textures.terrain.diffuse);
+                    const roughMap = texLoader.load(ASSETS.textures.terrain.roughness);
+                    const dispMap = texLoader.load(ASSETS.textures.terrain.displacement);
+
+                    const texs = [diffMap, roughMap, dispMap];
+                    texs.forEach(tex => {
+                        tex.wrapS = THREE.RepeatWrapping;
+                        tex.wrapT = THREE.RepeatWrapping;
+                        tex.repeat.set(50, 50); // Scale the texture so it's not pixelated across a huge map
+                        tex.anisotropy = Math.min(
+                            renderer.capabilities.getMaxAnisotropy(),
+                            activeGraphicsProfile.maxAnisotropy,
+                        );
+                    });
+                    diffMap.colorSpace = THREE.SRGBColorSpace;
+
+                    const applyPBR = (normalMap) => {
+                        const createNewMat = (oldMat) => {
+                            if (!oldMat) return null;
+                            const newMat = new THREE.MeshStandardMaterial({
+                                map: diffMap,
+                                roughnessMap: roughMap,
+                                normalMap: normalMap || null,
+                                roughness: 1.0,
+                                color: 0xffffff,
+                            });
+                            // Crucial: Copy over properties so it doesn't disappear if it was double-sided or transparent!
+                            if (oldMat.side !== undefined) newMat.side = oldMat.side;
+                            if (oldMat.transparent !== undefined) newMat.transparent = oldMat.transparent;
+                            if (oldMat.opacity !== undefined) newMat.opacity = oldMat.opacity;
+                            if (oldMat.alphaTest !== undefined) newMat.alphaTest = oldMat.alphaTest;
+
+                            return newMat;
+                        };
+
+                        currentBgScene.traverse((child) => {
+                            if (child.isMesh) {
+                                const name = child.name.toLowerCase();
+                                const matName = child.material && child.material.name ? child.material.name.toLowerCase() : '';
+
+                                // The user's invisible plane (Plane.001) is blocking movement/causing weird collision
+                                if (matName.includes('plane.001') || name === 'plane.001' || name === 'plane01' || name.includes('groundplane_plane_0')) {
+                                    child.userData.ignoreCollision = true;
+                                    child.visible = false;
+                                }
+
+                                // Exclude specific hand-painted patches AND GrassALPHA materials from getting PBR mud
+                                const isExcluded =
+                                    name.includes('ground.001') ||
+                                    name.includes('plane.001') ||
+                                    name.includes('ground01') ||
+                                    name.includes('plane01') ||
+                                    matName.includes('ground.001') ||
+                                    matName.includes('plane.001') ||
+                                    matName.includes('ground01') ||
+                                    matName.includes('plane01') ||
+                                    matName.includes('alpha'); // EXCLUDE GrassALPHA!
+
+                                // Broaden the filter to catch the green hills (often named Plane or Grass) 
+                                // while avoiding roofs, water, tall grass sprigs, and the excluded patches
+                                const isGroundMesh = !isExcluded && (
+                                    name.includes('ground') ||
+                                    name.includes('dirt') ||
+                                    (name.includes('plane') && !name.includes('water')) ||
+                                    (name.includes('grass') && !name.includes('roof') && !name.includes('tall')) ||
+                                    matName.includes('ground') ||
+                                    matName.includes('dirt') ||
+                                    matName.includes('grass')
+                                );
+
+                                if (name.includes('plane.008') || name.includes('plane.014') || matName.includes('material.002') || matName === 'material.002') {
+                                    // This is the road mesh, apply the road texture
+                                    if (!window.roadTexture) {
+                                        window.roadTexture = texLoader.load(ASSETS.textures.road);
+                                        window.roadTexture.wrapS = THREE.RepeatWrapping;
+                                        window.roadTexture.wrapT = THREE.RepeatWrapping;
+                                        // Removed the custom scale/offset here because it shifted the yellow lines
+                                        // completely off the road on certain segments of the map!
+                                        window.roadTexture.colorSpace = THREE.SRGBColorSpace;
+                                    }
+
+                                    const applyRoadMat = (oldMat) => {
+                                        if (!oldMat) return null;
+                                        const newMat = new THREE.MeshStandardMaterial({
+                                            map: window.roadTexture,
+                                            roughness: 0.8,
+                                            color: 0xffffff,
+                                        });
+                                        if (oldMat.side !== undefined) newMat.side = oldMat.side;
+                                        if (oldMat.transparent !== undefined) newMat.transparent = oldMat.transparent;
+                                        if (oldMat.opacity !== undefined) newMat.opacity = oldMat.opacity;
+                                        return newMat;
+                                    };
+
+                                    if (Array.isArray(child.material)) {
+                                        child.material = child.material.map(m => applyRoadMat(m) || m);
+                                    } else {
+                                        child.material = applyRoadMat(child.material) || child.material;
+                                    }
+                                } else if (isGroundMesh) {
+                                    if (Array.isArray(child.material)) {
+                                        child.material = child.material.map(m => {
+                                            const mName = m.name ? m.name.toLowerCase() : '';
+                                            if (mName.includes('alpha') || mName.includes('ground.001') || mName.includes('plane.001')) return m;
+                                            return createNewMat(m) || m;
+                                        });
+                                    } else {
+                                        child.material = createNewMat(child.material) || child.material;
+                                    }
+                                }
+                            }
+                        });
+                    };
+
+                    const exrLoader = new EXRLoader();
+                    exrLoader.load(ASSETS.textures.terrain.normal, (norMap) => {
+                        norMap.wrapS = THREE.RepeatWrapping;
+                        norMap.wrapT = THREE.RepeatWrapping;
+                        norMap.repeat.set(50, 50);
+                        applyPBR(norMap);
+                    }, undefined, (err) => {
+                        console.warn('Failed to load EXR normal map', err);
+                        applyPBR(null);
+                    });
+                }
+            }
+
+            if (filename === SCENES.ORIGINAL_MAIN_MAP) {
+                const facilityRoot = currentBgScene;
+                facilitySystem = new MainMapFacilitySystem({
+                    root: facilityRoot,
+                    camera,
+                    player: playerMesh,
+                    loader,
+                    facilities: MAIN_MAP_FACILITIES,
+                    maxAnisotropy: Math.min(
+                        renderer.capabilities.getMaxAnisotropy(),
+                        activeGraphicsProfile.maxAnisotropy,
+                    ),
+                    minimumLOD: Math.max(
+                        selectFacilityMinimumLOD(),
+                        activeGraphicsProfile.facilityMinimumLOD,
+                    ),
+                    onCollidersChanged: () => {
+                        if (currentBgScene !== facilityRoot) return;
+                        worldCollider = buildWorldCollider(facilityRoot, {
+                            exclusionCorridors: sceneEditor?.getCollisionExclusions() ?? [],
+                        });
+                        // The MCC entry trigger lives in the exterior core, which
+                        // streams in asynchronously. This fires when it lands.
+                        // Merely watching it never loads the interior.
+                        const gate = facilityRoot.getObjectByName('MCC_GATE_ENTRY_TRIGGER');
+                        const back = facilityRoot.getObjectByName('MCC_EXTERIOR_RETURN_MAIN');
+                        if (gate) interiorTransition?.watchEntryTrigger('mccInterior', gate, back);
+                    },
+                });
+            }
+
+            // Rebuild the world collider for the newly loaded GLTF scene. Water visuals and triggers are excluded.
+            worldCollider = buildWorldCollider(currentBgScene);
+            controller.reset();
+            if (controller.recoverToSurface(playerCollider, worldCollider, { onlyIfBelow: true })) {
+                playerMesh.position.copy(playerCollider.position);
+            }
+        attachSceneEditor(filename, currentBgScene);
+            if (filename === SCENES.MOUNTAIN_RIVER) placePlayerAtMountainRiverSpawn();
+            if (onSceneReadyOnce) {
+                const ready = onSceneReadyOnce;
+                onSceneReadyOnce = null;
+                ready(currentBgScene);
+            }
+        });
+    }
+}
+
+sceneEditor = new SceneEditor({
+    viewport: editorViewport,
+    domElement: renderer.domElement,
+    transformControl: editorTransformControl,
+    onGeometryChanged: (root) => {
+        if (root === currentBgScene) worldCollider = buildWorldCollider(root, { exclusionCorridors: sceneEditor?.getCollisionExclusions() ?? [] });
+    },
+    onRequestReload: () => {
+        const sceneId = sceneEditor?.sceneId ?? envSettings.sceneFile;
+        envSettings.sceneFile = sceneId;
+        loadScene(sceneId);
+    },
+    onCaptureChange: (capturing) => {
+        controls.enabled = !capturing && !transformControl.dragging;
+        if (capturing) {
+            keys.w = keys.a = keys.s = keys.d = keys.space = keys.shift = false;
+        }
+    },
+});
+sceneEditor.setDebugEnabled(isDebugMode);
+window.__farmEditorViewport = editorViewport;
+
+// --- facility interiors -------------------------------------------------
+// A separate environment, never a child of the exterior facility root and never
+// streamed by proximity. Entry and exit both swap the whole environment, which
+// is the brief's preferred path on constrained Android devices and makes "the
+// main map is not visible behind the interior" true by construction.
+const OUTDOOR_CAMERA = Object.freeze({
+    distance: cameraSettings.distance,
+    minDistance: cameraSettings.minDistance,
+    collisionMargin: cameraSettings.collisionMargin,
+});
+
+applyGraphicsQuality(initialGraphicsChoice, { persist: false });
+
+interiorTransition = new FacilityInteriorTransition({
+    scene,
+    loader,
+    maxAnisotropy: Math.min(
+        renderer.capabilities.getMaxAnisotropy(),
+        activeGraphicsProfile.maxAnisotropy,
+    ),
+    getQualityTier: () => activeGraphicsProfile.facilityMinimumLOD,
+    interiors: ASSETS.models.facilities,
+    enterEnvironment: async () => {
+        disposeCurrentEnvironment();
+        currentBgScene = null;
+        worldCollider = null;
+    },
+    exitEnvironment: (returnState) => new Promise((resolve) => {
+        onSceneReadyOnce = (root) => {
+            // The facility system has already been recreated by loadScene and
+            // rediscovers the unchanged MCC placement anchor on its own.
+            //
+            // The return position was captured on the way IN, while the exterior
+            // core was still loaded. It cannot be looked up here: FacilitySite
+            // streams that core asynchronously and it has not landed yet at this
+            // point, which previously dropped the player at the map's default
+            // spawn instead of outside the MCC.
+            const saved = returnState?.worldPosition;
+            const anchor = saved
+                ? new THREE.Vector3(saved.x, saved.y, saved.z)
+                : root?.getObjectByName(returnState?.anchorName ?? 'MCC_EXTERIOR_RETURN_MAIN')
+                    ?.getWorldPosition(new THREE.Vector3());
+            if (anchor) {
+                placePlayerAtWorldPosition(anchor);
+                rebuildActiveWorldCollider();
+                if (controller.recoverToSurface(playerCollider, worldCollider, { onlyIfBelow: true })) {
+                    playerMesh.position.copy(playerCollider.position);
+                }
+            } else {
+                console.warn('[interior] no return position available; player left where the map placed them');
+            }
+            resolve();
+        };
+        envSettings.sceneFile = SCENES.ORIGINAL_MAIN_MAP;
+        loadScene(SCENES.ORIGINAL_MAIN_MAP);
+    }),
+    placePlayer: (position) => {
+        placePlayerAtWorldPosition(position);
+        // The interior's COLLIDER_* volumes are the only walkable surface here.
+        rebuildActiveWorldCollider();
+        controller.reset();
+    },
+    onStateChange: (state) => {
+        buddyController.setTransitionState(state);
+        if (state === 'entering' || state === 'exiting') {
+            buddyGuideMarker.visible = false;
+            buddySettings.mode = 'Follow';
+        }
+        if (state === 'interior') discoverBuddyGuidePoints(getActiveEnvironmentRoot());
+        // Pull the camera boom in while indoors and restore it on the way out.
+        const inside = state === 'interior' || state === 'interior-colliders';
+        cameraSettings.distance = inside ? cameraSettings.interiorDistance : OUTDOOR_CAMERA.distance;
+        cameraSettings.minDistance = inside ? cameraSettings.interiorMinDistance : OUTDOOR_CAMERA.minDistance;
+        cameraSettings.collisionMargin = inside ? cameraSettings.interiorCollisionMargin : OUTDOOR_CAMERA.collisionMargin;
+    },
+});
+
+loadScene(envSettings.sceneFile);
+
+
+// 2. Function to generate an independently animated, distance-LOD cow.
+function spawnCow(parent, position, rotationY = null, rotationX = 0, rotationZ = 0) {
+    if (!baseCowLODs) {
+        pendingCows.push({ parent, position, rotationY, rotationX, rotationZ });
+        return;
+    }
+
+    const cowRoot = new THREE.Group();
+    cowRoot.name = 'DairyCow';
+    cowRoot.position.copy(position);
+
+    if (rotationY !== null) {
+        cowRoot.rotation.set(rotationX, rotationY, rotationZ);
+    } else {
+        cowRoot.rotation.y = Math.random() * Math.PI * 2;
+    }
+
+    // The replacement cow is authored in metres, so the old 1.8 scale
+    // multiplier must not be applied.
+    cowRoot.scale.setScalar(1);
+
+    const cowLOD = new THREE.LOD();
+    cowLOD.name = 'DairyCow_LOD';
+    cowLOD.autoUpdate = false;
+    cowRoot.add(cowLOD);
+
+    const idlePhase = Math.random();
+    const mixers = [];
+    const actionSets = [];
+
+    baseCowLODs.forEach((template, lodIndex) => {
+        const level = SkeletonUtils.clone(template.scene);
+        level.name = `DairyCow_LOD${lodIndex}`;
+        cowLOD.addLevel(level, COW_LOD_DISTANCES[lodIndex]);
+
+        const mixer = new THREE.AnimationMixer(level);
+        const idleClip = template.animations.find((clip) => clip.name === 'Idle') || template.animations[0];
+        const walkClip = template.animations.find((clip) => clip.name === 'Walk') || idleClip;
+        const eatClip = template.animations.find((clip) => clip.name === 'Eat') || idleClip;
+        const lookClip = template.animations.find((clip) => clip.name === 'Look') || idleClip;
+        const tailSwishClip = template.animations.find((clip) => clip.name === 'TailSwish') || null;
+        const actions = {
+            idleAction: mixer.clipAction(idleClip),
+            walkAction: mixer.clipAction(walkClip),
+            eatAction: mixer.clipAction(eatClip),
+            lookAction: mixer.clipAction(lookClip),
+            tailSwishAction: tailSwishClip ? mixer.clipAction(tailSwishClip) : null,
+        };
+
+        actions.idleAction.play();
+        actions.idleAction.time = idlePhase * idleClip.duration;
+        mixers.push(mixer);
+        actionSets.push(actions);
+    });
+
+    const initialLOD = currentAnimalMinimumLOD();
+    cowLOD.levels.forEach((entry, lodIndex) => {
+        entry.object.visible = lodIndex === initialLOD;
+    });
+
+    const primaryActions = actionSets[0];
+    cowRoot.userData = {
+        state: 'idle',
+        stateTimer: Math.random() * 5 + 2,
+        idleAction: primaryActions.idleAction,
+        walkAction: primaryActions.walkAction,
+        eatAction: primaryActions.eatAction,
+        lookAction: primaryActions.lookAction,
+        actionSets,
+        baseMoveSpeed: 0.5 + Math.random() * 0.5,
+        moveSpeed: 0,
+        targetRotation: cowRoot.rotation.y,
+        origin: position.clone(),
+        currentLOD: initialLOD,
+        isCow: true,
+    };
+
+    parent.add(cowRoot);
+
+    activeAnimals.push({
+        mesh: cowRoot,
+        lod: cowLOD,
+        mixers,
+        mixerAccumulators: mixers.map(() => 0),
+    });
+}
+
+const groundRay = new THREE.Raycaster();
+const GROUND_DOWN = new THREE.Vector3(0, -1, 0);
+const groundProbe = new THREE.Vector3();
+
+// Surface height under a point expressed in `parent`'s local space, returned in
+// that same local space. Drops a ray from well overhead rather than trusting an
+// authored Y — that hardcoded Y is what left the old hens hovering.
+//
+// Skips anything flagged ignoreCollision, which covers the animals themselves,
+// editor gizmos and instanced vegetation, so a bird cannot land on its own back
+// or on a bush.
+function groundYUnder(parent, localX, localZ, fallbackY = 0) {
+    if (!parent) return fallbackY;
+    groundProbe.set(localX, 0, localZ);
+    parent.localToWorld(groundProbe);
+    groundRay.set(new THREE.Vector3(groundProbe.x, groundProbe.y + 400, groundProbe.z), GROUND_DOWN);
+    groundRay.far = 2000;
+    const hits = groundRay.intersectObject(parent, true);
+    for (const hit of hits) {
+        const object = hit.object;
+        if (!object.isMesh || !object.visible) continue;
+        if (object.userData.ignoreCollision) continue;
+        return parent.worldToLocal(hit.point.clone()).y;
+    }
+    return fallbackY;
+}
+
+function spawnChicken(parent, position, rotationY = 0, rotationX = 0, rotationZ = 0, scale = 1.0) {
+    if (!baseHenLODs) {
+        pendingChickens.push({ parent, position, rotationY, rotationX, rotationZ, scale });
+        return;
+    }
+
+    const henRoot = new THREE.Group();
+    henRoot.name = 'FarmHen';
+    // The refined hen is authored in metres with minY = 0, so the root sits
+    // exactly at foot level: sampling the ground and using it directly is all
+    // the grounding required. `rotationX`/`rotationZ` are deliberately ignored —
+    // they only ever existed to stand the old Z-up asset upright, and applying
+    // them here would tip the bird onto its side.
+    henRoot.position.set(
+        position.x,
+        groundYUnder(parent, position.x, position.z, position.y),
+        position.z,
+    );
+    henRoot.rotation.y = rotationY;
+    henRoot.scale.setScalar(scale);
+
+    const henLOD = new THREE.LOD();
+    henLOD.name = 'FarmHen_LOD';
+    henLOD.autoUpdate = false;
+    henRoot.add(henLOD);
+
+    const idlePhase = Math.random();
+    const mixers = [];
+    const actionSets = [];
+
+    baseHenLODs.forEach((template, lodIndex) => {
+        const level = SkeletonUtils.clone(template.scene);
+        level.name = `FarmHen_LOD${lodIndex}`;
+        henLOD.addLevel(level, HEN_LOD_DISTANCES[lodIndex]);
+
+        const mixer = new THREE.AnimationMixer(level);
+        const pick = (name) => template.animations.find((clip) => clip.name === name);
+        const idleClip = pick('Idle') || template.animations[0];
+        const actions = {
+            idleAction: mixer.clipAction(idleClip),
+            walkAction: mixer.clipAction(pick('Walk') || idleClip),
+            eatAction: mixer.clipAction(pick('Eat') || idleClip),
+            lookAction: mixer.clipAction(pick('Look') || idleClip),
+        };
+
+        actions.idleAction.play();
+        actions.idleAction.time = idlePhase * idleClip.duration;
+        mixers.push(mixer);
+        actionSets.push(actions);
+    });
+
+    const initialLOD = currentAnimalMinimumLOD();
+    henLOD.levels.forEach((entry, lodIndex) => {
+        entry.object.visible = lodIndex === initialLOD;
+    });
+
+    const primaryActions = actionSets[0];
+    henRoot.userData = {
+        state: 'idle',
+        stateTimer: Math.random() * 5 + 2,
+        idleAction: primaryActions.idleAction,
+        walkAction: primaryActions.walkAction,
+        eatAction: primaryActions.eatAction,
+        lookAction: primaryActions.lookAction,
+        actionSets,
+        baseMoveSpeed: 0.25 + Math.random() * 0.25,
+        moveSpeed: 0,
+        targetRotation: henRoot.rotation.y,
+        origin: henRoot.position.clone(),
+        currentLOD: initialLOD,
+        // Re-sampled while walking so the bird follows terrain instead of
+        // sliding along the plane it spawned on.
+        groundTimer: Math.random() * 0.2,
+        groundY: henRoot.position.y,
+        isChicken: true,
+    };
+
+    parent.add(henRoot);
+
+    activeAnimals.push({
+        mesh: henRoot,
+        lod: henLOD,
+        lodDistances: HEN_LOD_DISTANCES,
+        maxAnimationDistance: HEN_MAX_ANIMATION_DISTANCE,
+        mixers,
+        mixerAccumulators: mixers.map(() => 0),
+    });
+}
+
+function actionForAnimalState(actionSet, state) {
+    if (state === 'walk') return actionSet.walkAction;
+    if (state === 'eat') return actionSet.eatAction;
+    if (state === 'look') return actionSet.lookAction;
+    return actionSet.idleAction;
+}
+
+function transitionAnimalActions(data, previousState, nextState) {
+    const actionSets = data.actionSets || [data];
+
+    actionSets.forEach((actionSet) => {
+        const previousAction = actionForAnimalState(actionSet, previousState);
+        const nextAction = actionForAnimalState(actionSet, nextState);
+        if (!nextAction) return;
+
+        nextAction.reset().play();
+        if (previousAction && previousAction !== nextAction) {
+            nextAction.crossFadeFrom(previousAction, 0.5, false);
+        }
+    });
+}
+
+const animalWorldPosition = new THREE.Vector3();
+
+function updateAnimalMixers(animal, delta, viewCamera = camera) {
+    if (!animal.lod) {
+        animal.mixer.update(delta);
+        return;
+    }
+
+    animal.mesh.getWorldPosition(animalWorldPosition);
+    const distance = viewCamera.position.distanceTo(animalWorldPosition);
+    // Per-animal tiers: a hen reaches a given apparent size ~4x closer than a
+    // cow, so they cannot share one distance table. Defaults to the cow's for
+    // entries registered before this was parameterised.
+    const lodDistances = animal.lodDistances || COW_LOD_DISTANCES;
+    let targetLOD = distance < lodDistances[1] ? 0 : (distance < lodDistances[2] ? 1 : 2);
+    targetLOD = Math.max(targetLOD, currentAnimalMinimumLOD());
+
+    const data = animal.mesh.userData;
+    if (targetLOD !== data.currentLOD) {
+        animal.lod.levels.forEach((entry, lodIndex) => {
+            entry.object.visible = lodIndex === targetLOD;
+        });
+        data.currentLOD = targetLOD;
+    }
+
+    const animationDistance = Math.min(
+        animal.maxAnimationDistance || COW_MAX_ANIMATION_DISTANCE,
+        activeGraphicsProfile.animalAnimationDistance,
+    );
+    if (distance > animationDistance) return;
+
+    animal.mixers.forEach((mixer, lodIndex) => {
+        if (lodIndex === targetLOD) {
+            mixer.update(delta);
+            return;
+        }
+
+        animal.mixerAccumulators[lodIndex] += delta;
+        if (animal.mixerAccumulators[lodIndex] >= (1 / 15)) {
+            mixer.update(animal.mixerAccumulators[lodIndex]);
+            animal.mixerAccumulators[lodIndex] = 0;
+        }
+    });
+}
+
+// Grounding check for the hens: reports each bird's Y alongside the surface
+// height sampled directly beneath it, so `groundDelta` near 0 means it is
+// standing on the terrain rather than hovering. The refined hen has minY = 0,
+// so a correct bird reads ~0 with no offset to subtract.
+window.getHenState = () => activeAnimals
+    .filter((animal) => animal.mesh.userData.isChicken)
+    .map((animal) => {
+        const mesh = animal.mesh;
+        const ground = groundYUnder(mesh.parent, mesh.position.x, mesh.position.z, NaN);
+        const groundDelta = Number.isNaN(ground) ? null : Number((mesh.position.y - ground).toFixed(4));
+        return {
+            position: mesh.position.toArray().map((v) => Number(v.toFixed(3))),
+            groundY: Number.isNaN(ground) ? null : Number(ground.toFixed(3)),
+            groundDelta,
+            lod: mesh.userData.currentLOD,
+            state: mesh.userData.state,
+            scale: Number(mesh.scale.x.toFixed(3)),
+        };
+    });
+
+// Exposed for headless verification and perf probing, alongside the debug
+// hooks above.
+window.__loadScene = (filename) => loadScene(filename);
+window.__scene = scene;
+window.__renderer = renderer;
+
+window.getCowLODState = () => activeAnimals
+    .filter((animal) => animal.mesh.userData.isCow)
+    .map((animal) => ({
+        position: animal.mesh.position.toArray(),
+        lod: animal.mesh.userData.currentLOD,
+        state: animal.mesh.userData.state,
+        scale: animal.mesh.scale.x,
+    }));
+
+// 3. Update them all in your render loop
+const playerForward = new THREE.Vector3();
+const playerRight = new THREE.Vector3();
+const inputDirection = new THREE.Vector3();
+const movementDelta = new THREE.Vector3();
+
+let lastRealTime = Date.now();
+
+function animate() {
+    requestAnimationFrame(animate);
+    const delta = clock.getDelta();
+    const elapsedTime = clock.getElapsedTime();
+    const editorCapturesInput = sceneEditor?.capturesInput() ?? false;
+    const renderCamera = sceneEditor?.getRenderCamera(camera) ?? camera;
+    
+    // --- Day / Night Logic ---
+    const now = Date.now();
+    if (timeSettings.realtimeSync) {
+        const d = new Date();
+        timeSettings.timeOfDay = d.getHours() + (d.getMinutes() / 60) + (d.getSeconds() / 3600);
+    } else {
+        const realDeltaSec = (now - lastRealTime) / 1000;
+        const inGameHoursPassed = (realDeltaSec * timeSettings.timeMultiplier) / 3600;
+        timeSettings.timeOfDay = (timeSettings.timeOfDay + inGameHoursPassed) % 24;
+    }
+    lastRealTime = now;
+
+    // Orbit the sun: 6:00 (Dawn) = East (x>0, y=0), 12:00 (Noon) = Zenith (x=0, y>0), 18:00 (Dusk) = West (x<0, y=0)
+    const sunAngle = ((timeSettings.timeOfDay - 6) / 12) * Math.PI; 
+    const sunDistance = 200;
+    // Keeping z slightly offset so shadows cast diagonally across the farm
+    const solarElevation = Math.sin(sunAngle);
+    // At night the same directional light becomes soft moonlight. Keeping it
+    // above the ground lets it illuminate top-facing terrain instead of shining
+    // upward from beneath the world.
+    const lightElevation = solarElevation >= 0 ? solarElevation : Math.abs(solarElevation) * 0.45;
+    dirLight.position.set(Math.cos(sunAngle) * sunDistance, Math.max(lightElevation, 0.06) * sunDistance, 100);
+
+    weatherSystem.update(elapsedTime, delta, playerMesh.position, timeSettings.timeOfDay);
+
+    if (activeGraphicsProfile.animatedEnvironment) {
+        grassUniforms.uTime.value = elapsedTime;
+        waterUniforms.uTime.value = elapsedTime;
+    }
+    waterUniforms.uPlayerPos.value.copy(playerMesh.position);
+
+    if (activeGraphicsProfile.animatedEnvironment) {
+        if (activeRiver) activeRiver.update(delta);
+        if (mountainRiverRuntime) mountainRiverRuntime.update(elapsedTime, renderCamera);
+        if (sunflowerField) sunflowerField.update(elapsedTime);
+        if (windmillSystem) windmillSystem.update(delta);
+    }
+    if (activeTornado && activeGraphicsProfile.tornado) activeTornado.update(delta);
+    // Main-world facility streaming is paused while an interior is active or a
+    // transition is running.
+    if (facilitySystem && interiorTransition?.state === 'exterior') {
+        facilitySystem.setCamera(renderCamera);
+        facilitySystem.update(delta);
+    }
+    interiorTransition?.update(playerMesh.position);
+    
+    // --- Update VFX ---
+    if (vfxFireflies && activeGraphicsProfile.fireflyScale > 0) {
+        vfxFireflies.update(elapsedTime, timeSettings.timeOfDay);
+    }
+    // Dandelions use the global wind strength/speed from sunflowers for now
+    if (vfxDandelions && activeGraphicsProfile.dandelions) vfxDandelions.update(
+        elapsedTime, sunflowerSettings.windSpeed, sunflowerSettings.windStrength, timeSettings.timeOfDay,
+    );
+    if (vfxBirds && activeGraphicsProfile.birds) vfxBirds.update(elapsedTime, delta);
+    if (!activeGraphicsProfile.rainbow && weatherSystem.justStoppedRaining) {
+        weatherSystem.justStoppedRaining = false;
+    }
+    if (vfxRainbow && activeGraphicsProfile.rainbow) {
+        // Trigger rainbow logic
+        if (weatherSystem.justStoppedRaining) {
+            weatherSystem.justStoppedRaining = false;
+            vfxRainbow.show();
+            // Rainbow lasts for 4 in-game hours
+            vfxRainbow.fadeTime = timeSettings.timeOfDay + 4.0;
+        }
+        
+        // Check if rainbow should hide
+        if (vfxRainbow.fadeTime) {
+            let currentT = timeSettings.timeOfDay;
+            // Handle day wrap around
+            if (currentT < vfxRainbow.fadeTime - 12) currentT += 24; 
+            if (currentT >= vfxRainbow.fadeTime) {
+                vfxRainbow.hide();
+                vfxRainbow.fadeTime = null;
+            }
+        }
+        
+        vfxRainbow.update(delta);
+    }
+
+    // Convert raw input to a normalized desired direction, then let PlayerMotion
+    // accelerate/brake toward it instead of applying full speed in one frame.
+    camera.getWorldDirection(playerForward);
+    playerForward.y = 0;
+    if (playerForward.lengthSq() < 1e-6) playerForward.set(0, 0, -1);
+    else playerForward.normalize();
+    playerRight.crossVectors(playerForward, camera.up).normalize();
+    inputDirection.set(0, 0, 0);
+    if (!editorCapturesInput) {
+        if (touchControls && touchControls.input.magnitude > 0.001) {
+            inputDirection.addScaledVector(playerForward, touchControls.input.moveY);
+            inputDirection.addScaledVector(playerRight, touchControls.input.moveX);
+        } else {
+            if (keys.w) inputDirection.add(playerForward);
+            if (keys.s) inputDirection.sub(playerForward);
+            if (keys.a) inputDirection.sub(playerRight);
+            if (keys.d) inputDirection.add(playerRight);
+        }
+    }
+    const touchRun = touchControls ? touchControls.input.run : false;
+    const requestedSpeed = playerSettings.speed * ((keys.shift || touchRun) ? playerSettings.runMultiplier : 1);
+    playerMotion.update(inputDirection, requestedSpeed, delta, {
+        enabled: !editorCapturesInput,
+        grounded: isGrounded,
+        acceleration: playerSettings.acceleration,
+        braking: playerSettings.braking,
+        airAcceleration: playerSettings.airAcceleration,
+        airDrag: playerSettings.airDrag,
+    });
+    playerMotion.writeMovementDelta(movementDelta, delta);
+    const horizontalSpeed = playerMotion.speed;
+    const isMoving = horizontalSpeed > 0.15 && isGrounded;
+    const isRunning = isMoving && horizontalSpeed > playerSettings.speed * 1.08;
+    // Smoothly fade player moving state for ripple dissipation
+    waterUniforms.uPlayerMoving.value = THREE.MathUtils.lerp(waterUniforms.uPlayerMoving.value, isMoving ? 1.0 : 0.0, delta * 5);
+
+    // --- Player Animation ---
+    if (!playerMesh.userData.walkCycle) playerMesh.userData.walkCycle = 0;
+
+    if (isMoving) {
+        // Increment walk cycle based on speed
+        playerMesh.userData.walkCycle += delta * horizontalSpeed * 1.65;
+        const targetAngle = Math.atan2(playerMotion.velocity.x, playerMotion.velocity.z);
+        let diff = targetAngle - playerMesh.rotation.y;
+        diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+        const turnAlpha = 1 - Math.exp(-playerSettings.turnResponsiveness * delta);
+        playerMesh.rotation.y += diff * turnAlpha;
+    }
+
+    const targetMoveBlend = isMoving ? THREE.MathUtils.clamp(horizontalSpeed / playerSettings.speed, 0, 1) : 0;
+    playerMesh.userData.moveBlend = THREE.MathUtils.damp(playerMesh.userData.moveBlend ?? 0, targetMoveBlend, 10, delta);
+    const moveBlend = playerMesh.userData.moveBlend;
+    const walk = playerMesh.userData.walkCycle;
+    const { leftArm, rightArm, leftLeg, rightLeg, head, torso } = playerMesh.userData;
+
+    // Swing limbs
+    leftArm.rotation.x = Math.sin(walk) * 0.8 * moveBlend;
+    rightArm.rotation.x = Math.sin(walk + Math.PI) * 0.8 * moveBlend;
+    leftLeg.rotation.x = Math.sin(walk + Math.PI) * 0.8 * moveBlend;
+    rightLeg.rotation.x = Math.sin(walk) * 0.8 * moveBlend;
+
+    // Fade the gait amplitude in and out so stopping does not snap the limbs.
+    const bob = Math.abs(Math.sin(walk * 2)) * 0.1 * moveBlend;
+    torso.position.y = 0.15 + bob;
+    head.position.y = 0.65 + bob;
+    leftArm.position.y = 0.5 + bob;
+    rightArm.position.y = 0.5 + bob;
+
+    for (let animal of activeAnimals) {
+        updateAnimalMixers(animal, delta, renderCamera);
+
+        const data = animal.mesh.userData;
+        data.stateTimer -= delta;
+
+        // State transitions
+        if (data.stateTimer <= 0) {
+            const prevState = data.state;
+
+            if (prevState !== 'walk') {
+                data.state = 'walk';
+            } else { // was walking
+                const nextStateRoll = Math.random();
+                if (data.eatAction && nextStateRoll < 0.4) {
+                    data.state = 'eat';
+                } else if (data.lookAction && nextStateRoll < 0.65) {
+                    data.state = 'look';
+                } else {
+                    data.state = 'idle';
+                }
+            }
+
+            if (data.state === 'walk') {
+                data.stateTimer = Math.random() * 5 + 3; // walk for 3-8 seconds
+                data.moveSpeed = data.baseMoveSpeed;
+
+                // Pick a new direction to walk towards
+                data.targetRotation += (Math.random() - 0.5) * Math.PI;
+
+                // Steer back if too far
+                const dist = animal.mesh.position.distanceTo(data.origin);
+                if (dist > 12) {
+                    // Turn towards origin. Since animal's forward is -X, an angle of 0 (facing +X) 
+                    // means its rotation.y should be PI.
+                    const angleToOrigin = Math.atan2(
+                        data.origin.z - animal.mesh.position.z,
+                        data.origin.x - animal.mesh.position.x
+                    );
+                    data.targetRotation = -angleToOrigin + Math.PI;
+                }
+            } else if (data.state === 'eat') {
+                data.stateTimer = Math.random() * 4 + 2; // eat for 2-6 seconds
+                data.moveSpeed = 0;
+            } else if (data.state === 'look') {
+                data.stateTimer = Math.random() * 2 + 2; // look around for 2-4 seconds
+                data.moveSpeed = 0;
+            } else { // idle
+                data.stateTimer = Math.random() * 6 + 2; // idle for 2-8 seconds
+                data.moveSpeed = 0;
+            }
+
+            transitionAnimalActions(data, prevState, data.state);
+        }
+
+        // Apply movement
+        if (data.state === 'walk') {
+            if (!(window.animalEditParams && window.animalEditParams.freezeChickens && data.isChicken)) {
+
+                let canMove = true;
+
+                if (data.isChicken) {
+                    // Pen boundary: Center X: 214.686, Z: -294.042, Radius: 5.0
+                    const nextPos = animal.mesh.position.clone();
+                    const localForward = new THREE.Vector3(-1, 0, 0).applyEuler(animal.mesh.rotation);
+                    nextPos.addScaledVector(localForward, data.moveSpeed * delta);
+
+                    const distToCenter = Math.hypot(nextPos.x - 214.686, nextPos.z - (-294.042));
+                    if (distToCenter > 4.6) {
+                        canMove = false;
+                        if (!data.isTurningAround) {
+                            data.targetRotation += Math.PI; // Turn 180
+                            data.isTurningAround = true;
+                        }
+                    } else {
+                        data.isTurningAround = false;
+                    }
+                }
+
+                if (canMove) {
+                    animal.mesh.translateX(-data.moveSpeed * delta);
+                }
+
+                // Follow the terrain while walking, rather than sliding along
+                // whatever plane the bird spawned on. Throttled to ~5 Hz because
+                // each sample is a scene raycast, and eased between samples so
+                // the step is not visible.
+                if (data.isChicken && canMove) {
+                    data.groundTimer -= delta;
+                    if (data.groundTimer <= 0) {
+                        data.groundTimer = 0.2;
+                        data.groundY = groundYUnder(
+                            animal.mesh.parent,
+                            animal.mesh.position.x,
+                            animal.mesh.position.z,
+                            data.groundY,
+                        );
+                    }
+                    animal.mesh.position.y = THREE.MathUtils.lerp(
+                        animal.mesh.position.y,
+                        data.groundY,
+                        1 - Math.exp(-10 * delta),
+                    );
+                }
+
+                // Smoothly rotate towards targetRotation using shortest path
+                let diff = data.targetRotation - animal.mesh.rotation.y;
+                diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+                animal.mesh.rotation.y += diff * 1.5 * delta; // Turn gently at max 1.5 rad/s
+            }
+        }
+    }
+
+    // --- Player Movement ---
+    // movementDelta was prepared above from the smoothed horizontal velocity.
+    // CapsuleController continues to own gravity, jumping, slopes, and collision.
+    movementDelta.y = 0;
+
+    // Move the player using the controller
+    controller.jumpVelocity = playerSettings.jumpVelocity;
+    if (worldCollider) {
+        const wantsJump = keys.space || (touchControls ? touchControls.consumeJump() : false);
+        isGrounded = controller.update(playerCollider, worldCollider, movementDelta, delta, wantsJump);
+    } else {
+        // Keep collider at the saved position until the collision world loads
+        playerCollider.position.copy(playerMesh.position);
+    }
+
+    // Sync visual player mesh horizontally immediately, but smoothly interpolate Y to avoid jitter
+    playerMesh.position.x = playerCollider.position.x;
+    playerMesh.position.z = playerCollider.position.z;
+    playerMesh.position.y = THREE.MathUtils.lerp(playerMesh.position.y, playerCollider.position.y, 1.0 - Math.exp(-15.0 * delta));
+
+    const buddyFrame = buddyController.update(delta, {
+        paused: editorCapturesInput || interiorTransition?.locked,
+    });
+    buddyMixer.update(delta);
+    playBuddyAction(buddyFrame.animation);
+    if (buddyGuideMarker.visible) {
+        const markerPulse = 1 + Math.sin(elapsedTime * 4) * 0.1;
+        buddyGuideMarker.scale.setScalar(markerPulse);
+        buddyGuideMarker.rotation.y += delta * 0.7;
+    }
+
+    // Water feedback is visual-only: the collider and logical player root remain unchanged.
+    let authoredWaterActive = false;
+    if (mountainRiverInteraction) {
+        const waterState = mountainRiverInteraction.update(delta, elapsedTime, playerMesh.position, isMoving);
+        playerWaterSubmerge = waterState.visualOffset;
+        authoredWaterActive = waterState.inWater;
+    }
+    sceneEditor?.update({
+        time: elapsedTime,
+        delta,
+        camera: renderCamera,
+        playerPosition: playerMesh.position,
+        moving: isMoving,
+        authoredWaterActive,
+    });
+    originalPlayerVisual.position.y = -playerWaterSubmerge;
+
+    // Sync alternate character visuals to the original player root.
+    workerMesh.position.copy(playerMesh.position);
+    workerMesh.position.y -= 1.0 + playerWaterSubmerge; // Alternate visual origins are at the feet.
+    workerMesh.rotation.y = playerMesh.rotation.y + Math.PI / 2;
+
+    mountainRiverCharacterMesh.position.copy(playerMesh.position);
+    mountainRiverCharacterMesh.position.y -= 1.0 + playerWaterSubmerge;
+    mountainRiverCharacterMesh.rotation.y = playerMesh.rotation.y;
+    mountainRiverCharacter.update(elapsedTime, isMoving, isRunning);
+
+    // Update worker animation
+    workerMixer.update(delta);
+    if (isMoving) {
+        playWorkerAction(isRunning ? 'Run' : 'Walk');
+    } else {
+        playWorkerAction('Idle');
+    }
+
+    // The editor rig is updated by SceneEditor. Gameplay's follow camera and
+    // OrbitControls remain dormant and unchanged for the whole edit session.
+    if (!editorCapturesInput) {
+        followCamera.update(delta, playerMotion.velocity);
+        controls.update();
+    }
+
+    if (touchControls) touchControls.setItemMode(isDebugMode && !!sceneEditor?.isItemMode());
+
+    const renderInterval = activeGraphicsProfile.targetFps > 0
+        ? 1 / activeGraphicsProfile.targetFps
+        : 0;
+    const shouldRender = renderInterval === 0 ||
+        elapsedTime - lastGraphicsRenderTime >= renderInterval * 0.9;
+    if (shouldRender) {
+        renderer.render(scene, renderCamera);
+        lastGraphicsRenderTime = elapsedTime;
+    }
+
+    if (isDebugMode && shouldRender) {
+        if (stats) stats.update();
+        perfStats.draws = renderer.info.render.calls;
+        perfStats.triangles = renderer.info.render.triangles;
+        perfStats.geometries = renderer.info.memory.geometries;
+        perfStats.textures = renderer.info.memory.textures;
+    }
+}
+
+if (IS_TOUCH) {
+    touchControls = createTouchControls({
+        onDebugToggle: () => toggleDebugMode(),
+        onTransformMode: (mode) => {
+            if (sceneEditor?.isItemMode()) sceneEditor.setTransformMode(mode);
+            else transformControl.setMode(mode);
+        },
+        onPrintPosition: () => printPlayerPosition(),
+    });
+    window.__farmTouch = touchControls;
+}
+
+// Start the animation loop
+animate();
+
+// Handle window resize (and mobile orientation / browser-chrome changes)
+function handleViewportResize() {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    editorViewport.resize(window.innerWidth, window.innerHeight);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    applyGraphicsPixelRatio();
+}
+if (IS_TOUCH) {
+    onViewportChange(handleViewportResize);
+} else {
+    window.addEventListener('resize', handleViewportResize);
+}
+
+// Debug Mode Selection & Transform
+window.addEventListener('dblclick', (event) => {
+    if (sceneEditor?.capturesInput()) return;
+    if (!window.animalEditParams || !window.animalEditParams.enableEdit) return;
+
+    mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+    mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+    raycaster.setFromCamera(mouse, camera);
+
+    // Only allow editing chickens as requested
+    const animalMeshes = activeAnimals.filter(a => a.mesh.userData.isChicken).map(a => a.mesh);
+    // recursive=true to detect clicks on animal sub-meshes
+    const intersects = raycaster.intersectObjects(animalMeshes, true);
+
+    if (intersects.length > 0) {
+        let object = intersects[0].object;
+        // Find the root of the cow instance
+        while (object.parent && object.parent !== scene) {
+            object = object.parent;
+        }
+        transformControl.attach(object);
+    } else {
+        transformControl.detach();
+    }
+});
+
+function printPlayerPosition() {
+    const pos = playerMesh.position;
+    const posString = `new THREE.Vector3(${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}, ${pos.z.toFixed(1)}),`;
+    console.log(posString);
+    const hud = document.getElementById('weather-hud');
+    if (hud) {
+        const oldText = hud.innerText;
+        hud.style.display = 'block';
+        hud.innerText = `Copied to console: ${posString}`;
+        setTimeout(() => { hud.innerText = oldText; }, 2000);
+    }
+}
+
+window.addEventListener('keydown', (event) => {
+    // Debug toggle: Shift + G
+    if (event.shiftKey && event.key.toLowerCase() === 'g') {
+        toggleDebugMode();
+        return;
+    }
+
+    switch (event.key.toLowerCase()) {
+        case 't':
+            if (sceneEditor?.isItemMode()) sceneEditor.setTransformMode('translate');
+            else transformControl.setMode('translate');
+            break;
+        case 'r':
+            if (sceneEditor?.isItemMode()) sceneEditor.setTransformMode('rotate');
+            else transformControl.setMode('rotate');
+            break;
+        case 's':
+            if (sceneEditor?.isItemMode()) sceneEditor.setTransformMode('scale');
+            else transformControl.setMode('scale');
+            break;
+        case 'p':
+            printPlayerPosition();
+            break;
+        case 'b':
+            if (event.repeat || sceneEditor?.capturesInput()) break;
+            if (buddyController.mode === BUDDY_MODES.WAIT) setBuddyFollow();
+            else setBuddyWait();
+            break;
+    }
+});
+
+function spawnOptimizedGrass(parent, grassTexture, totalTufts = 2000) {
+    // 1. Create a more detailed cross-plane geometry with height segments for bending
+    const p1 = new THREE.PlaneGeometry(0.5, 0.5, 1, 4);
+    p1.translate(0, 0.25, 0); // Shift pivot so base is at y=0
+    const p2 = p1.clone().rotateY(Math.PI / 2);
+    const p3 = p1.clone().rotateY(Math.PI / 4);
+    const p4 = p1.clone().rotateY(-Math.PI / 4);
+    const grassGeometry = BufferGeometryUtils.mergeGeometries([p1, p2, p3, p4]);
+
+    // 2. Create a standard material with lighting support and wind animation
+    const grassMaterial = new THREE.MeshStandardMaterial({
+        map: grassTexture,
+        alphaTest: 0.5, // Cuts out transparent edges cleanly
+        side: THREE.DoubleSide,
+        roughness: 0.8,
+        metalness: 0.1
+    });
+
+    // Inject wind animation into the vertex shader
+    grassMaterial.onBeforeCompile = (shader) => {
+        shader.uniforms.uTime = grassUniforms.uTime;
+        shader.vertexShader = `
+            uniform float uTime;
+            ${shader.vertexShader}
+        `.replace(
+            `#include <begin_vertex>`,
+            `
+            #include <begin_vertex>
+            // Wind sway effect based on position
+            float sway = sin(uTime * 2.0 + instanceMatrix[3][0] * 0.5 + instanceMatrix[3][2] * 0.5) * 0.1;
+            // The higher the vertex (position.y), the more it sways
+            transformed.x += sway * pow(position.y, 1.5) * 4.0;
+            transformed.z += sway * pow(position.y, 1.5) * 4.0;
+            `
+        );
+    };
+
+    // 3. Create the Instanced Mesh container (Geometry, Material, Max Count)
+    const grassInstance = new THREE.InstancedMesh(grassGeometry, grassMaterial, totalTufts);
+    grassInstance.castShadow = true;
+    grassInstance.receiveShadow = true;
+
+    // Dummy object used to calculate positions mathematically
+    const dummy = new THREE.Object3D();
+
+    for (let i = 0; i < totalTufts; i++) {
+        // Distribute within your farm's boundary coordinates (e.g., -25 to 25)
+        const x = (Math.random() - 0.5) * 50;
+        const z = (Math.random() - 0.5) * 50;
+        const y = 0.0; // on the flat terrain floor mesh
+
+        dummy.position.set(x, y, z);
+
+        // Give each grass tuft a slightly randomized height scale so it looks natural
+        const randomScale = 0.7 + Math.random() * 0.6;
+        dummy.scale.set(randomScale, randomScale, randomScale);
+
+        // Randomly rotate around the Y axis so they don't look perfectly uniform
+        dummy.rotation.y = Math.random() * Math.PI;
+
+        // Save the mathematical matrix to the GPU instance array
+        dummy.updateMatrix();
+        grassInstance.setMatrixAt(i, dummy.matrix);
+    }
+
+    // Tell the GPU the matrices are ready to be uploaded to VRAM
+    grassInstance.instanceMatrix.needsUpdate = true;
+
+    parent.add(grassInstance);
+}
+
+function spawnLowPolyHill(parent) {
+    // 1. Procedural Low-Poly Terrain
+    // We use a relatively low segment count (40x40 = 1600 polys) to keep it light for Android
+    const terrainGeo = new THREE.PlaneGeometry(120, 120, 40, 40);
+    terrainGeo.rotateX(-Math.PI / 2);
+
+    const posAttribute = terrainGeo.attributes.position;
+    for (let i = 0; i < posAttribute.count; i++) {
+        const x = posAttribute.getX(i);
+        const z = posAttribute.getZ(i);
+
+        const distFromCenter = Math.abs(x);
+
+        // Leave the center flat for the road
+        if (distFromCenter > 6) {
+            // Math-based procedural hills
+            let height = (distFromCenter - 6) * 0.4;
+            height += Math.sin(x * 0.15) * 3;
+            height += Math.cos(z * 0.15) * 3;
+            height += (Math.random() - 0.5) * 1.5; // Adding roughness
+            posAttribute.setY(i, Math.max(0, height));
+        } else {
+            // Very slight noise for the road itself so it isn't perfectly flat
+            posAttribute.setY(i, (Math.random() - 0.5) * 0.2);
+        }
+    }
+
+    // Crucial for flat shading lighting to work properly
+    terrainGeo.computeVertexNormals();
+
+    const terrainMat = new THREE.MeshStandardMaterial({
+        color: 0x5a8a5a,
+        flatShading: true,
+        roughness: 0.9,
+        metalness: 0.0
+    });
+    const terrain = new THREE.Mesh(terrainGeo, terrainMat);
+    terrain.receiveShadow = true;
+    parent.add(terrain);
+
+    // 2. The Road
+    // Very lightweight 2-polygon plane
+    const roadGeo = new THREE.PlaneGeometry(12, 120);
+    roadGeo.rotateX(-Math.PI / 2);
+    roadGeo.translate(0, 0.2, 0); // Lift slightly to avoid z-fighting
+
+    const roadMat = new THREE.MeshStandardMaterial({
+        color: 0x444444,
+        roughness: 0.8,
+        metalness: 0.1
+    });
+    const road = new THREE.Mesh(roadGeo, roadMat);
+    road.receiveShadow = true;
+    parent.add(road);
+
+    // 3. Side Rocks (InstancedMesh for single draw call on Android)
+    const rockGeo = new THREE.DodecahedronGeometry(1, 0);
+    const rockMat = new THREE.MeshStandardMaterial({
+        color: 0x777777,
+        flatShading: true,
+        roughness: 0.9
+    });
+
+    const numRocks = 150;
+    const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, numRocks);
+    rockInst.castShadow = true;
+    rockInst.receiveShadow = true;
+
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < numRocks; i++) {
+        // Spawn rocks on either side of the road
+        const side = Math.random() > 0.5 ? 1 : -1;
+        const rx = (7 + Math.random() * 50) * side;
+        const rz = (Math.random() - 0.5) * 120;
+
+        // Approximate the height of the terrain at this point
+        const distFromCenter = Math.abs(rx);
+        let ry = (distFromCenter - 6) * 0.4 + Math.sin(rx * 0.15) * 3 + Math.cos(rz * 0.15) * 3;
+        ry = Math.max(0, ry) - 0.5; // sink into ground slightly
+
+        dummy.position.set(rx, ry, rz);
+
+        const scale = 0.5 + Math.random() * 2.5;
+        dummy.scale.set(scale, scale, scale);
+
+        dummy.rotation.set(
+            Math.random() * Math.PI,
+            Math.random() * Math.PI,
+            Math.random() * Math.PI
+        );
+
+        dummy.updateMatrix();
+        rockInst.setMatrixAt(i, dummy.matrix);
+    }
+
+    rockInst.instanceMatrix.needsUpdate = true;
+    parent.add(rockInst);
+}
+
+function spawnSmallHillBase(parent) {
+    // 1. The Hill (Mound)
+    // Tapered cylinder for the base. Top radius=5 for the house, bottom radius=12, height=6.
+    const hillGeo = new THREE.CylinderGeometry(5, 12, 6, 16, 4);
+    hillGeo.translate(0, 3, 0); // Base at y=0, top plateau at y=6
+
+    // Displace vertices for organic low-poly look
+    const posAttribute = hillGeo.attributes.position;
+    for (let i = 0; i < posAttribute.count; i++) {
+        const x = posAttribute.getX(i);
+        const y = posAttribute.getY(i);
+        const z = posAttribute.getZ(i);
+
+        // Keep the top plateau mostly flat for the house
+        if (y > 5.5) {
+            posAttribute.setY(i, y + (Math.random() - 0.5) * 0.2);
+        } else if (y > 0.5) {
+            // Displace the sides
+            posAttribute.setX(i, x + (Math.random() - 0.5) * 1.5);
+            posAttribute.setZ(i, z + (Math.random() - 0.5) * 1.5);
+            posAttribute.setY(i, y + (Math.random() - 0.5) * 0.8);
+        }
+    }
+    hillGeo.computeVertexNormals();
+
+    const hillMat = new THREE.MeshStandardMaterial({
+        color: 0x5a8a5a,
+        flatShading: true,
+        roughness: 0.9,
+        metalness: 0.0
+    });
+    const hill = new THREE.Mesh(hillGeo, hillMat);
+    hill.receiveShadow = true;
+    hill.castShadow = true;
+    parent.add(hill);
+
+    // 2. The Stone Steps (Path winding up)
+    // 6-sided cylinder looks like a nice low-poly stone
+    const stepGeo = new THREE.CylinderGeometry(1.2, 1.2, 0.4, 6);
+    const stepMat = new THREE.MeshStandardMaterial({
+        color: 0x88929e,
+        flatShading: true,
+        roughness: 0.8,
+        metalness: 0.1
+    });
+
+    const numSteps = 15;
+    const stepInst = new THREE.InstancedMesh(stepGeo, stepMat, numSteps);
+    stepInst.castShadow = true;
+    stepInst.receiveShadow = true;
+
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < numSteps; i++) {
+        const t = i / (numSteps - 1); // 0 to 1 (bottom to top)
+
+        // Winding path math: Angle goes from -PI/2 to PI/2 wrapping around the front
+        const angle = -Math.PI / 2 + t * Math.PI;
+        // Radius decreases as it goes up the hill
+        const radius = 12 * (1 - t) + 5 * t + 0.5;
+
+        const sx = Math.cos(angle) * radius;
+        const sz = Math.sin(angle) * radius;
+        const sy = t * 6 + 0.2; // Height goes from 0 to 6
+
+        dummy.position.set(sx, sy, sz);
+
+        // Flatten the steps a bit for walking
+        dummy.scale.set(1.5, 0.5, 1.2);
+
+        // Rotate steps to follow the path and sit flat
+        dummy.rotation.set(
+            (Math.random() - 0.5) * 0.2, // slight tilt
+            -angle, // point towards center
+            (Math.random() - 0.5) * 0.2
+        );
+
+        dummy.updateMatrix();
+        stepInst.setMatrixAt(i, dummy.matrix);
+    }
+    stepInst.instanceMatrix.needsUpdate = true;
+    parent.add(stepInst);
+
+    // 3. Large Rocks Around the Hill (Like the reference image)
+    const rockGeo = new THREE.DodecahedronGeometry(1, 0);
+    const rockMat = new THREE.MeshStandardMaterial({
+        color: 0x6a707a,
+        flatShading: true,
+        roughness: 0.9,
+        metalness: 0.1
+    });
+
+    const numRocks = 25;
+    const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, numRocks);
+    rockInst.castShadow = true;
+    rockInst.receiveShadow = true;
+
+    for (let i = 0; i < numRocks; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        // Cluster some rocks at the base, some halfway up
+        const isBase = Math.random() > 0.4;
+        const radius = isBase ? 11 + Math.random() * 3 : 7 + Math.random() * 3;
+        const ry = isBase ? (Math.random() - 0.5) * 1.5 : 2 + Math.random() * 2.5;
+
+        const rx = Math.cos(angle) * radius;
+        const rz = Math.sin(angle) * radius;
+
+        dummy.position.set(rx, ry, rz);
+
+        // Make them chunky and irregular
+        const s = isBase ? 1.5 + Math.random() * 2.5 : 1 + Math.random() * 1.5;
+        dummy.scale.set(s, s + Math.random(), s);
+
+        dummy.rotation.set(
+            Math.random() * Math.PI,
+            Math.random() * Math.PI,
+            Math.random() * Math.PI
+        );
+
+        dummy.updateMatrix();
+        rockInst.setMatrixAt(i, dummy.matrix);
+    }
+    rockInst.instanceMatrix.needsUpdate = true;
+    parent.add(rockInst);
+
+    // 4. A larger base ground platform so it's not floating in nothing
+    const groundGeo = new THREE.CylinderGeometry(22, 22, 0.5, 16);
+    groundGeo.translate(0, -0.25, 0);
+    const groundMat = new THREE.MeshStandardMaterial({ color: 0x4a7c59, flatShading: true });
+    const ground = new THREE.Mesh(groundGeo, groundMat);
+    ground.receiveShadow = true;
+    parent.add(ground);
+}
+
+// --- GLTF EXPORT LOGIC ---
+function exportGLTF(input, filename = 'scene-edited.glb', onComplete = () => {}) {
+    const gltfExporter = new GLTFExporter();
+    let finished = false;
+    const finish = () => {
+        if (finished) return;
+        finished = true;
+        onComplete();
+    };
+
+    try {
+        gltfExporter.parse(
+            input,
+            function (result) {
+                try {
+                    if (result instanceof ArrayBuffer) {
+                        saveArrayBuffer(result, filename);
+                    } else {
+                        const output = JSON.stringify(result, null, 2);
+                        saveString(output, filename.replace(/\.glb$/i, '.gltf'));
+                    }
+                } finally {
+                    finish();
+                }
+            },
+            function (error) {
+                console.error('An error happened during parsing', error);
+                alert('Error exporting scene. See console.');
+                finish();
+            },
+            { binary: true },
+        );
+    } catch (error) {
+        console.error('An error happened while starting the export', error);
+        alert('Error exporting scene. See console.');
+        finish();
+    }
+}
+
+function save(blob, filename) {
+    const link = document.createElement('a');
+    link.style.display = 'none';
+    link.href = URL.createObjectURL(blob);
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+}
+
+function saveArrayBuffer(buffer, filename) {
+    save(new Blob([buffer], { type: 'application/octet-stream' }), filename);
+}
+
+function saveString(text, filename) {
+    save(new Blob([text], { type: 'text/plain' }), filename);
+}
+
+function spawnWaterPondTest(parent) {
+    // 1. Basin Terrain (Sandy/Rocky Lake Bed)
+    // We use a decent segment count for procedural hills
+    const terrainGeo = new THREE.PlaneGeometry(100, 100, 40, 40);
+    terrainGeo.rotateX(-Math.PI / 2);
+    const posAttr = terrainGeo.attributes.position;
+    for (let i = 0; i < posAttr.count; i++) {
+        const x = posAttr.getX(i);
+        const z = posAttr.getZ(i);
+        const dist = Math.sqrt(x * x + z * z);
+
+        // Basin shape: deeper in the center, rising at the edges
+        let y = (dist - 20) * 0.3;
+        y += Math.sin(x * 0.2) * 2.0 + Math.cos(z * 0.2) * 2.0;
+        y += (Math.random() - 0.5) * 1.5; // low poly crunch
+        // Cap the bottom depth
+        y = Math.max(-4, y);
+        posAttr.setY(i, y);
+    }
+    terrainGeo.computeVertexNormals();
+
+    const terrainMat = new THREE.MeshStandardMaterial({
+        color: 0xc2a672, // Sandy beach color
+        flatShading: true,
+        roughness: 0.9,
+    });
+    const terrain = new THREE.Mesh(terrainGeo, terrainMat);
+    terrain.receiveShadow = true;
+    terrain.castShadow = true;
+    parent.add(terrain);
+
+    // 2. Dynamic Low-Poly Water Surface
+    // Enough segments to show wave displacement
+    const waterGeo = new THREE.PlaneGeometry(100, 100, 50, 50);
+    waterGeo.rotateX(-Math.PI / 2);
+
+    const waterMat = new THREE.MeshStandardMaterial({
+        color: 0x1da2d8,
+        transparent: true,
+        opacity: 0.8,
+        flatShading: true, // Crucial! Gives the faceted low-poly water look automatically
+        roughness: 0.1,
+        metalness: 0.4
+    });
+
+    waterMat.onBeforeCompile = (shader) => {
+        shader.uniforms.uTime = waterUniforms.uTime;
+        shader.vertexShader = `
+            uniform float uTime;
+            ${shader.vertexShader}
+        `.replace(
+            `#include <begin_vertex>`,
+            `
+            #include <begin_vertex>
+            // Generate chunky, rolling waves
+            float wave = sin(position.x * 0.3 + uTime * 2.0) * 0.6;
+            wave += cos(position.z * 0.4 - uTime * 1.5) * 0.6;
+            // Add some erratic secondary noise
+            wave += sin((position.x + position.z) * 0.8 + uTime) * 0.3;
+            transformed.y += wave;
+            `
+        );
+    };
+
+    const water = new THREE.Mesh(waterGeo, waterMat);
+    water.position.y = -1.0; // Water level slightly below the outer terrain rim
+    water.receiveShadow = true;
+    water.userData.ignoreCollision = true; // Ignore raycaster collision so we walk on the lake bed
+    parent.add(water);
+
+    // 3. Scattered Low-Poly Rocks
+    const rockGeo = new THREE.DodecahedronGeometry(1, 0);
+    const rockMat = new THREE.MeshStandardMaterial({
+        color: 0x6a707a,
+        flatShading: true,
+        roughness: 0.8
+    });
+
+    const numRocks = 60;
+    const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, numRocks);
+    rockInst.castShadow = true;
+    rockInst.receiveShadow = true;
+
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < numRocks; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = Math.random() * 45;
+        const rx = Math.cos(angle) * radius;
+        const rz = Math.sin(angle) * radius;
+
+        // Find terrain height at this rough point to place rock
+        const dist = Math.sqrt(rx * rx + rz * rz);
+        let ry = (dist - 20) * 0.3 + Math.sin(rx * 0.2) * 2.0 + Math.cos(rz * 0.2) * 2.0;
+        ry = Math.max(-4, ry);
+
+        dummy.position.set(rx, ry - 0.5, rz);
+
+        const scale = 1.5 + Math.random() * 3.5;
+        dummy.scale.set(scale, scale * (1 + Math.random()), scale);
+
+        dummy.rotation.set(
+            Math.random() * Math.PI,
+            Math.random() * Math.PI,
+            Math.random() * Math.PI
+        );
+
+        dummy.updateMatrix();
+        rockInst.setMatrixAt(i, dummy.matrix);
+    }
+    rockInst.instanceMatrix.needsUpdate = true;
+    parent.add(rockInst);
+}
+
+function spawnOriginalSceneWater(parent) {
+    // Hide the static blue cylinder from the original map
+    parent.traverse((child) => {
+        if (child.isMesh && child.name === 'Cylinder') {
+            child.visible = false;
+        }
+    });
+
+    // Create a 140x140 plane (diameter needed for scale 68.13)
+    const waterGeo = new THREE.PlaneGeometry(140, 140, 60, 60);
+    waterGeo.rotateX(-Math.PI / 2);
+
+    const waterMat = new THREE.MeshStandardMaterial({
+        color: 0x1da2d8,
+        transparent: true,
+        opacity: 0.8,
+        flatShading: true,
+        roughness: 0.1,
+        metalness: 0.4
+    });
+
+    waterMat.onBeforeCompile = (shader) => {
+        shader.uniforms.uTime = waterUniforms.uTime;
+        shader.vertexShader = `
+            uniform float uTime;
+            varying vec3 vLocalPos;
+            ${shader.vertexShader}
+        `.replace(
+            `#include <begin_vertex>`,
+            `
+            #include <begin_vertex>
+            vLocalPos = position;
+            
+            float w = sin(position.x * 0.3 + uTime * 2.0);
+            w += cos(position.z * 0.4 - uTime * 1.5);
+            w += sin((position.x + position.z) * 0.8 + uTime);
+            
+            // Keep water completely flat at the base, only rise up for the wave peaks
+            float wave = max(0.0, w - 1.0) * 0.8;
+            
+            // Taper the waves at the edges of the cylinder radius (~68.13)
+            float dist = length(position.xz);
+            float mask = 1.0 - smoothstep(60.0, 68.13, dist);
+            
+            transformed.y += wave * mask;
+            `
+        );
+
+        shader.fragmentShader = `
+            varying vec3 vLocalPos;
+            ${shader.fragmentShader}
+        `.replace(
+            `#include <map_fragment>`,
+            `
+            #include <map_fragment>
+            // Mask into a perfect circle matching the cylinder radius
+            float distCenter = length(vLocalPos.xz);
+            if (distCenter > 68.13) discard;
+            `
+        );
+    };
+
+    const water = new THREE.Mesh(waterGeo, waterMat);
+    // Position it at 5cm exactly at the cylinder's world coordinates
+    water.position.set(201.811, 0.05, 127.134);
+    water.receiveShadow = true;
+    water.userData.ignoreCollision = true; // Walk on the real floor
+    parent.add(water);
+}
+
+function spawnOriginalSceneCrops(parent) {
+    const findCropPlane = (name) => {
+        const exact = parent.getObjectByName(name);
+        if (exact?.isMesh) return exact;
+        let fallback = null;
+        parent.traverse((child) => {
+            if (
+                !fallback &&
+                child.isMesh &&
+                child.name.includes(name) &&
+                !child.name.toLowerCase().includes('grassalpha')
+            ) {
+                fallback = child;
+            }
+        });
+        return fallback;
+    };
+
+    let wheatPlane = findCropPlane('Plane012');
+    let canePlane = findCropPlane('Plane013');
+    let farm3Plane = findCropPlane('Plane011');
+    const cylinder = parent.getObjectByName('Cylinder001') ?? null;
+
+    // Fallback if planes not found by name
+    if (!wheatPlane || !canePlane || !farm3Plane) {
+        parent.traverse((child) => {
+            if (!child.isMesh) return;
+            const wPos = new THREE.Vector3();
+            child.getWorldPosition(wPos);
+            if (!wheatPlane && wPos.distanceTo(new THREE.Vector3(336, 0.162, -292)) < 10) {
+                wheatPlane = child;
+            }
+            if (!canePlane && wPos.distanceTo(new THREE.Vector3(336, 0.162, -212)) < 5) {
+                canePlane = child;
+            }
+            if (!farm3Plane && wPos.distanceTo(new THREE.Vector3(230, 0.162, -217)) < 5) {
+                farm3Plane = child;
+            }
+        });
+    }
+
+    // Replace the GLB's bright flat field colors with crop-specific tilled
+    // ground. These are deterministic CanvasTextures, so they add no network
+    // request and remain portable when the edited scene is exported.
+    const maxAnisotropy = Math.min(
+        renderer.capabilities.getMaxAnisotropy(),
+        activeGraphicsProfile.maxAnisotropy,
+    );
+    applyCropGroundMaterial(farm3Plane, 'rice', maxAnisotropy);
+    applyCropGroundMaterial(wheatPlane, 'wheat', maxAnisotropy);
+    applyCropGroundMaterial(canePlane, 'sugarcane', maxAnisotropy);
+
+    // Helper to generate the crop InstancedMesh
+    function buildFarmOnPlane(type, color1, color2, baseCount, planeMesh, heightScale, excludeObj) {
+        if (!planeMesh) return;
+
+        // --- 1. Canvas Texture Generation ---
+        const canvas = document.createElement('canvas');
+        canvas.width = 128; canvas.height = 128;
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, 128, 128);
+
+        for (let i = 0; i < 15; i++) {
+            let bx = type === 'wheat' ? 64 : Math.random() * 120 + 4;
+            let by = 128;
+            let h = 40 + Math.random() * 80;
+            let tx = type === 'wheat' ? 64 + (Math.random() - 0.5) * 80 : bx + (Math.random() - 0.5) * 30;
+            let ty = 128 - h;
+
+            if (type === 'wheat') {
+                ctx.beginPath();
+                ctx.moveTo(bx, by);
+                ctx.quadraticCurveTo(bx, ty, tx, ty); // simple stalk
+                ctx.lineWidth = 3;
+                ctx.strokeStyle = i % 2 === 0 ? color1 : color2;
+                ctx.stroke();
+
+                // Ear of wheat (grain heads)
+                ctx.fillStyle = i % 2 === 0 ? color1 : color2;
+                for (let e = 0; e < 6; e++) {
+                    let ey = ty + e * 4;
+                    let ex = tx + (bx - tx) * (e * 4 / h);
+                    ctx.beginPath();
+                    ctx.ellipse(ex - 3, ey, 2, 4, Math.PI / 4, 0, Math.PI * 2);
+                    ctx.ellipse(ex + 3, ey, 2, 4, -Math.PI / 4, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            } else if (type === 'sugarcane') {
+                // Thick straight stalks (Yellowish green base)
+                ctx.beginPath();
+                ctx.moveTo(bx, by);
+                ctx.lineTo(bx, ty);
+                ctx.lineWidth = 6;
+                ctx.strokeStyle = '#b5d342';
+                ctx.stroke();
+
+                // Joints (bamboo-like)
+                ctx.strokeStyle = color2;
+                ctx.lineWidth = 2;
+                for (let j = 1; j < 5; j++) {
+                    let jy = by - j * (h / 5);
+                    ctx.beginPath(); ctx.moveTo(bx - 4, jy); ctx.lineTo(bx + 4, jy); ctx.stroke();
+                }
+
+                // Long, thin, broad leaves at top (Green)
+                ctx.fillStyle = color1;
+                ctx.beginPath(); ctx.moveTo(bx, ty);
+                ctx.quadraticCurveTo(bx - 30, ty - 30, bx - 45, ty + 5);
+                ctx.quadraticCurveTo(bx - 20, ty - 10, bx, ty);
+                ctx.fill();
+                ctx.beginPath(); ctx.moveTo(bx, ty);
+                ctx.quadraticCurveTo(bx + 30, ty - 30, bx + 45, ty + 5);
+                ctx.quadraticCurveTo(bx + 20, ty - 10, bx, ty);
+                ctx.fill();
+            } else {
+                // Generic Grass / Basic Crop
+                ctx.beginPath();
+                ctx.moveTo(bx, by);
+                ctx.quadraticCurveTo(bx, ty + 20, tx, ty);
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = i % 2 === 0 ? color1 : color2;
+                ctx.stroke();
+            }
+        }
+
+        const cropTexture = new THREE.CanvasTexture(canvas);
+        cropTexture.colorSpace = THREE.SRGBColorSpace;
+
+        // --- 2. Geometry and Material ---
+        const p1 = new THREE.PlaneGeometry(1.0, 1.0, 1, 4);
+        p1.translate(0, 0.5, 0); // pivot at base
+        const p2 = p1.clone().rotateY(Math.PI / 2);
+        const cropGeo = BufferGeometryUtils.mergeGeometries([p1, p2]);
+
+        const cropMat = new THREE.MeshStandardMaterial({
+            map: cropTexture,
+            alphaTest: 0.5,
+            side: THREE.DoubleSide,
+            roughness: 0.8
+        });
+
+        cropMat.onBeforeCompile = (shader) => {
+            shader.uniforms.uTime = grassUniforms.uTime;
+            shader.vertexShader = `
+                uniform float uTime;
+                ${shader.vertexShader}
+            `.replace(
+                `#include <begin_vertex>`,
+                `
+                #include <begin_vertex>
+                float sway = sin(uTime * 2.0 + instanceMatrix[3][0] * 0.5 + instanceMatrix[3][2] * 0.5) * 0.1;
+                transformed.x += sway * pow(position.y, 1.5) * 0.25;
+                transformed.z += sway * pow(position.y, 1.5) * 0.25;
+                `
+            );
+        };
+
+        const maxCount = Math.floor(baseCount * 15); // Support up to 5x density
+        const cropInstance = new THREE.InstancedMesh(cropGeo, cropMat, maxCount);
+        cropInstance.castShadow = true;
+        cropInstance.receiveShadow = true;
+
+        const dummy = new THREE.Object3D();
+
+        // Extract plane size and position
+        const planePos = new THREE.Vector3();
+        planeMesh.getWorldPosition(planePos);
+        const planeScale = new THREE.Vector3();
+        planeMesh.getWorldScale(planeScale);
+
+        // Some planes use scale.z for depth, some use scale.y if rotated
+        const width = planeScale.x;
+        const depth = planeScale.z === 1.0 ? planeScale.y : planeScale.z;
+
+        // Get exclusion zone if any
+        let exPos = null;
+        let exRad = 0;
+        if (excludeObj) {
+            exPos = new THREE.Vector3();
+            excludeObj.getWorldPosition(exPos);
+            const exScale = new THREE.Vector3();
+            excludeObj.getWorldScale(exScale);
+            exRad = Math.max(exScale.x, exScale.z) * 1.1; // 10% safety margin
+        }
+
+        const count = baseCount;
+        const cols = Math.ceil(Math.sqrt(count * (width / depth)));
+        const rows = Math.ceil(count / cols);
+
+        let validIdx = 0;
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+                if (validIdx >= count) break;
+
+                // -0.5 to 0.5 based on grid
+                const normX = (c / Math.max(1, cols - 1)) - 0.5;
+                const normZ = (r / Math.max(1, rows - 1)) - 0.5;
+
+                const lx = normX * width;
+                const lz = normZ * depth;
+
+                const jx = (Math.random() - 0.5) * 0.4;
+                const jz = (Math.random() - 0.5) * 0.4;
+
+                const finalX = planePos.x + lx + jx;
+                const finalZ = planePos.z + lz + jz;
+
+                // Exclusion check for cylinder
+                if (exPos && Math.hypot(finalX - exPos.x, finalZ - exPos.z) < exRad) {
+                    continue; // Skip this spot
+                }
+
+                dummy.position.set(finalX, planePos.y, finalZ);
+                const randomScale = 0.7 + Math.random() * 0.5;
+                dummy.scale.set(randomScale, randomScale * heightScale, randomScale);
+                dummy.rotation.y = (Math.random() - 0.5) * Math.PI * 0.4;
+                dummy.updateMatrix();
+                cropInstance.setMatrixAt(validIdx, dummy.matrix);
+                validIdx++;
+            }
+        }
+
+        // Truncate unused instances (if exclusion skipped some)
+        cropInstance.count = validIdx;
+        cropInstance.instanceMatrix.needsUpdate = true;
+        parent.add(cropInstance);
+
+        const updateLayout = (wScale, dScale, offX, offZ, denScale = 1.0) => {
+            let vIdx = 0;
+            const activeWidth = width * wScale;
+            const activeDepth = depth * dScale;
+            const activeCount = Math.min(maxCount, Math.floor(baseCount * denScale));
+
+            const activeCols = Math.max(1, Math.ceil(Math.sqrt(activeCount * (activeWidth / activeDepth))));
+            const activeRows = Math.max(1, Math.ceil(activeCount / activeCols));
+
+            for (let r = 0; r < activeRows; r++) {
+                for (let c = 0; c < activeCols; c++) {
+                    if (vIdx >= activeCount) break;
+
+                    const normX = (c / Math.max(1, activeCols - 1)) - 0.5;
+                    const normZ = (r / Math.max(1, activeRows - 1)) - 0.5;
+
+                    const lx = normX * activeWidth;
+                    const lz = normZ * activeDepth;
+
+                    // Simple stable pseudo-random for jitter based on cell indices
+                    const pRnd = Math.sin(r * 12.9898 + c * 78.233) * 43758.5453;
+                    const jx = (pRnd - Math.floor(pRnd) - 0.5) * 0.4;
+                    const pRnd2 = Math.cos(r * 12.9898 + c * 78.233) * 43758.5453;
+                    const jz = (pRnd2 - Math.floor(pRnd2) - 0.5) * 0.4;
+
+                    const finalX = planePos.x + lx + jx + offX;
+                    const finalZ = planePos.z + lz + jz + offZ;
+
+                    if (exPos && Math.hypot(finalX - exPos.x, finalZ - exPos.z) < exRad) {
+                        continue;
+                    }
+
+                    dummy.position.set(finalX, planePos.y, finalZ);
+                    const randomScale = 0.7 + (pRnd - Math.floor(pRnd)) * 0.5;
+                    dummy.scale.set(randomScale, randomScale * heightScale, randomScale);
+                    dummy.rotation.y = (pRnd2 - Math.floor(pRnd2) - 0.5) * Math.PI * 0.4;
+                    dummy.updateMatrix();
+                    cropInstance.setMatrixAt(vIdx, dummy.matrix);
+                    vIdx++;
+                }
+            }
+            cropInstance.count = vIdx;
+            cropInstance.instanceMatrix.needsUpdate = true;
+        };
+
+        const groundMap = planeMesh.material?.map;
+        return {
+            planePos,
+            width,
+            depth,
+            updateLayout,
+            ground: {
+                kind: planeMesh.userData.cropGroundType ?? null,
+                material: planeMesh.material?.name ?? null,
+                texture: groundMap?.name ?? null,
+                repeat: groundMap?.repeat?.toArray() ?? null,
+            },
+        }; // Return bounds for cow spawning, adjustments, and debug inspection.
+    }
+
+    window.farmBounds = {};
+
+    // Build Farm 3 rice crop on Plane011.
+    const farm3Bounds = buildFarmOnPlane('rice', '#7db543', '#c1ad45', 2500, farm3Plane, 1.0, null);
+    if (farm3Bounds) {
+        farm3Bounds.updateLayout(1.9, 1.9, 0, 0, 15);
+        window.farmBounds['Farm 3 (Rice)'] = farm3Bounds;
+    }
+
+    // Build Wheat on Plane012 (Exclude Cylinder001)
+    const wheatBounds = buildFarmOnPlane('wheat', '#e8ca46', '#c9a320', 3000, wheatPlane, 1.0, cylinder);
+    if (wheatBounds) {
+        wheatBounds.updateLayout(1.8, 1.9, 0, 0, 12);
+        window.farmBounds['Farm 4 (Wheat)'] = wheatBounds;
+    }
+
+    // Build Sugarcane on Plane013
+    const caneBounds = buildFarmOnPlane('sugarcane', '#2d5e23', '#47823b', 2000, canePlane, 2.5, null);
+    if (caneBounds) {
+        caneBounds.updateLayout(1.75, 1.9, 0, 0, 1.0);
+        window.farmBounds['Farm 4 (Sugarcane)'] = caneBounds;
+    }
+
+    // Update debug div if it exists and debug mode is active
+    const boundsDiv = document.getElementById('farm-bounds-debug');
+    if (boundsDiv && isDebugMode) {
+        let html = '<b>Farm Boundaries:</b><br/>';
+        for (let key in window.farmBounds) {
+            const b = window.farmBounds[key];
+            let activeW = b.width;
+            let activeD = b.depth;
+            if (key.includes('3')) { activeW *= 1.9; activeD *= 1.9; }
+            if (key.includes('Wheat')) { activeW *= 1.8; activeD *= 1.9; }
+            if (key.includes('Sugarcane')) { activeW *= 1.75; activeD *= 1.9; }
+            html += `${key}: Width ${activeW.toFixed(2)} x Length ${activeD.toFixed(2)}<br/>`;
+        }
+        boundsDiv.innerHTML = html;
+    }
+
+    // --- 4. Spawn Cows in Farm 3 ---
+    if (farm3Bounds) {
+        const cowPositions = [];
+        for (let i = 0; i < 7; i++) {
+            let cx, cz;
+            let valid = false;
+            // Try up to 20 times to find a non-overlapping position
+            for (let attempt = 0; attempt < 20; attempt++) {
+                cx = farm3Bounds.planePos.x + (Math.random() - 0.5) * farm3Bounds.width * 1.9 * 0.8;
+                cz = farm3Bounds.planePos.z + (Math.random() - 0.5) * farm3Bounds.depth * 1.9 * 0.8;
+                valid = true;
+
+                if (valid) {
+                    for (let prev of cowPositions) {
+                        if (Math.hypot(cx - prev.x, cz - prev.z) < 6.0) { // 6m minimum distance
+                            valid = false;
+                            break;
+                        }
+                    }
+                }
+
+                if (valid) break;
+            }
+
+            if (valid) {
+                cowPositions.push({ x: cx, z: cz });
+                spawnCow(parent, new THREE.Vector3(cx, farm3Bounds.planePos.y, cz));
+            }
+        }
+    }
+}
+
+function spawnCropFarmTest(parent) {
+    // 1. Dirt Ground Plane
+    const groundGeo = new THREE.PlaneGeometry(100, 100);
+    const groundMat = new THREE.MeshStandardMaterial({ color: 0x4a3b2c, roughness: 0.9 });
+    const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+    groundMesh.rotation.x = -Math.PI / 2;
+    groundMesh.receiveShadow = true;
+    parent.add(groundMesh);
+
+    // 2. Helper function to create an InstancedMesh for a specific crop type
+    function createCropField(type, color1, color2, xOffset, zOffset, count, heightScale = 1.0) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 128; canvas.height = 128;
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, 128, 128);
+
+        // Draw customized stalks for this crop type
+        for (let i = 0; i < 15; i++) {
+            // For wheat, they all diverge from the exact center (64)
+            let bx = type === 'wheat' ? 64 : Math.random() * 120 + 4;
+            let by = 128;
+            let h = 40 + Math.random() * 80;
+            // Wheat fans out widely since they start from one point
+            let tx = type === 'wheat' ? 64 + (Math.random() - 0.5) * 80 : bx + (Math.random() - 0.5) * 30;
+            let ty = 128 - h;
+
+            if (type === 'wheat') {
+                ctx.beginPath();
+                ctx.moveTo(bx, by);
+                ctx.quadraticCurveTo(bx, ty, tx, ty); // simple stalk
+                ctx.lineWidth = 3;
+                ctx.strokeStyle = i % 2 === 0 ? color1 : color2;
+                ctx.stroke();
+
+                // Ear of wheat (grain heads)
+                ctx.fillStyle = i % 2 === 0 ? color1 : color2;
+                for (let e = 0; e < 6; e++) {
+                    let ey = ty + e * 4;
+                    let ex = tx + (bx - tx) * (e * 4 / h);
+                    ctx.beginPath();
+                    ctx.ellipse(ex - 3, ey, 2, 4, Math.PI / 4, 0, Math.PI * 2);
+                    ctx.ellipse(ex + 3, ey, 2, 4, -Math.PI / 4, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            } else if (type === 'sugarcane') {
+                // Thick straight stalks (Yellowish green base)
+                ctx.beginPath();
+                ctx.moveTo(bx, by);
+                ctx.lineTo(bx, ty);
+                ctx.lineWidth = 6;
+                ctx.strokeStyle = '#b5d342';
+                ctx.stroke();
+
+                // Joints (bamboo-like)
+                ctx.strokeStyle = color2;
+                ctx.lineWidth = 2;
+                for (let j = 1; j < 5; j++) {
+                    let jy = by - j * (h / 5);
+                    ctx.beginPath(); ctx.moveTo(bx - 4, jy); ctx.lineTo(bx + 4, jy); ctx.stroke();
+                }
+
+                // Long, thin, broad leaves at top (Green)
+                ctx.fillStyle = color1;
+                // Left leaf
+                ctx.beginPath(); ctx.moveTo(bx, ty);
+                ctx.quadraticCurveTo(bx - 30, ty - 30, bx - 45, ty + 5);
+                ctx.quadraticCurveTo(bx - 20, ty - 10, bx, ty);
+                ctx.fill();
+                // Right leaf
+                ctx.beginPath(); ctx.moveTo(bx, ty);
+                ctx.quadraticCurveTo(bx + 30, ty - 30, bx + 45, ty + 5);
+                ctx.quadraticCurveTo(bx + 20, ty - 10, bx, ty);
+                ctx.fill();
+            } else if (type === 'maize') {
+                // Stalk
+                ctx.beginPath();
+                ctx.moveTo(bx, by);
+                ctx.lineTo(bx, ty);
+                ctx.lineWidth = 5;
+                ctx.strokeStyle = color1;
+                ctx.stroke();
+
+                // Leaves branching out all the way up
+                ctx.fillStyle = color1;
+                for (let l = 1; l < 4; l++) {
+                    let ly = by - l * (h / 4);
+                    let dir = l % 2 === 0 ? 1 : -1;
+                    ctx.beginPath();
+                    ctx.moveTo(bx, ly);
+                    ctx.quadraticCurveTo(bx + 15 * dir, ly - 10, bx + 20 * dir, ly + 5);
+                    ctx.lineTo(bx, ly);
+                    ctx.fill();
+                }
+
+                // Corn cob in the middle
+                ctx.fillStyle = '#ebd834'; // Bright Yellow
+                let cobY = by - (h / 2);
+                ctx.beginPath();
+                ctx.ellipse(bx + 3, cobY, 4, 10, Math.PI / 8, 0, Math.PI * 2);
+                ctx.fill();
+            } else {
+                // Rice / Generic grass
+                ctx.beginPath();
+                ctx.moveTo(bx, by);
+                ctx.quadraticCurveTo(bx, ty + 20, tx, ty);
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = color1;
+                ctx.stroke();
+
+                // Drooping seed clusters for rice
+                ctx.fillStyle = color2;
+                for (let s = 0; s < 5; s++) {
+                    let sy = ty + s * 5;
+                    let sx = tx + (bx - tx) * (s * 5 / h) + 3; // hanging to the side
+                    ctx.beginPath();
+                    ctx.arc(sx, sy, 2, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+        }
+
+        const cropTexture = new THREE.CanvasTexture(canvas);
+        cropTexture.colorSpace = THREE.SRGBColorSpace;
+
+        // Cross-plane geometry
+        const p1 = new THREE.PlaneGeometry(1.0, 1.0, 1, 4);
+        p1.translate(0, 0.5, 0); // pivot at base
+        const p2 = p1.clone().rotateY(Math.PI / 2);
+        const cropGeo = BufferGeometryUtils.mergeGeometries([p1, p2]);
+
+        const cropMat = new THREE.MeshStandardMaterial({
+            map: cropTexture,
+            alphaTest: 0.5,
+            side: THREE.DoubleSide,
+            roughness: 0.8
+        });
+
+        // Add wind swaying shader
+        cropMat.onBeforeCompile = (shader) => {
+            shader.uniforms.uTime = grassUniforms.uTime;
+            shader.vertexShader = `
+                uniform float uTime;
+                ${shader.vertexShader}
+            `.replace(
+                `#include <begin_vertex>`,
+                `
+                #include <begin_vertex>
+                float sway = sin(uTime * 2.0 + instanceMatrix[3][0] * 0.5 + instanceMatrix[3][2] * 0.5) * 0.1;
+                transformed.x += sway * pow(position.y, 1.5) * 0.25;
+                transformed.z += sway * pow(position.y, 1.5) * 0.25;
+                `
+            );
+        };
+
+        const cropInstance = new THREE.InstancedMesh(cropGeo, cropMat, count);
+        cropInstance.castShadow = true;
+        cropInstance.receiveShadow = true;
+
+        const dummy = new THREE.Object3D();
+
+        // Spawn them in a grid-like patch
+        if (type === 'wheat' || type === 'sugarcane') {
+            const cols = Math.ceil(Math.sqrt(count));
+            const rows = Math.ceil(count / cols);
+            let i = 0;
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    if (i >= count) break;
+                    // Grid spanning -10 to +10 (a 20x20 patch)
+                    const lx = -10 + (c / (cols - 1)) * 20;
+                    const lz = -10 + (r / (rows - 1)) * 20;
+
+                    // Add minor jitter so rows don't look perfectly robotic
+                    const jx = (Math.random() - 0.5) * 0.01;
+                    const jz = (Math.random() - 0.5) * 0.01;
+
+                    dummy.position.set(xOffset + lx + jx, 0, zOffset + lz + jz);
+                    const randomScale = 0.7 + Math.random() * 0.5;
+                    dummy.scale.set(randomScale, randomScale * heightScale, randomScale);
+
+                    // For crops in rows, align them slightly but with some random variance
+                    dummy.rotation.y = (Math.random() - 0.5) * Math.PI * 0.4;
+                    dummy.updateMatrix();
+                    cropInstance.setMatrixAt(i, dummy.matrix);
+                    i++;
+                }
+            }
+        } else {
+            // Random scatter for others
+            for (let i = 0; i < count; i++) {
+                const lx = (Math.random() - 0.5) * 20;
+                const lz = (Math.random() - 0.5) * 20;
+                dummy.position.set(xOffset + lx, 0, zOffset + lz);
+
+                const randomScale = 0.7 + Math.random() * 0.5;
+                dummy.scale.set(randomScale, randomScale * heightScale, randomScale);
+                dummy.rotation.y = Math.random() * Math.PI;
+                dummy.updateMatrix();
+                cropInstance.setMatrixAt(i, dummy.matrix);
+            }
+        }
+
+        cropInstance.instanceMatrix.needsUpdate = true;
+        parent.add(cropInstance);
+    }
+
+    // 3. Spawn the specific requested crops!
+
+    //createCropField(type, color1, color2, xOffset, zOffset, count, heightScale = 1.0)
+
+
+    // Wheat (Golden, normal height)
+    createCropField('wheat', '#e8ca46', '#c9a320', -15, -15, 2500, 1.0);
+
+    // Rice (Vibrant watery green, slightly shorter)
+    createCropField('rice', '#7db543', '#5a8f27', 15, -15, 1000, 0.8);
+
+    // Sugarcane (Thick dark green, very tall)
+    createCropField('sugarcane', '#2d5e23', '#47823b', -15, 15, 500, 2.5);
+
+    // Maize / Corn (Bright green and yellow, tall)
+    createCropField('maize', '#32a852', '#ebd834', 15, 15, 1000, 1.8);
+}

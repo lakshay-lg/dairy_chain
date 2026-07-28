@@ -1,0 +1,54 @@
+// src/mobile/styles.js
+// CSS for the mobile touch overlay, shipped as a string because the project
+// has no bundler. Injected once by touch-controls.js via a <style> element.
+export const MOBILE_STYLES = `
+#mobile-ui {
+    position: fixed; inset: 0; z-index: 200;
+    pointer-events: none; touch-action: none; user-select: none;
+    -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+    font-family: sans-serif;
+}
+#mobile-ui * { -webkit-tap-highlight-color: transparent; }
+#mobile-move-zone {
+    position: absolute; left: 0; top: 0; width: 42%; height: 100%;
+    pointer-events: auto; touch-action: none;
+}
+#mobile-joystick {
+    position: absolute; width: 120px; height: 120px; margin: -60px 0 0 -60px;
+    border-radius: 50%; background: rgba(255,255,255,0.10);
+    border: 2px solid rgba(255,255,255,0.35); display: none;
+}
+#mobile-joystick-knob {
+    position: absolute; left: 50%; top: 50%; width: 54px; height: 54px;
+    margin: -27px 0 0 -27px; border-radius: 50%;
+    background: rgba(255,255,255,0.45); border: 2px solid rgba(255,255,255,0.7);
+}
+#mobile-actions {
+    position: absolute; pointer-events: none;
+    right: calc(env(safe-area-inset-right, 0px) + 24px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 32px);
+    display: flex; flex-direction: column-reverse; gap: 18px; align-items: center;
+}
+.mobile-btn {
+    pointer-events: auto; touch-action: none;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 50%; border: 2px solid rgba(255,255,255,0.6);
+    background: rgba(0,0,0,0.35); color: #fff; font-weight: 700;
+    font-size: 15px; letter-spacing: 0.5px;
+}
+.mobile-btn:active, .mobile-btn.active { background: rgba(255,255,255,0.35); }
+#mobile-run, #mobile-jump { width: 78px; height: 78px; }
+#mobile-debug {
+    position: absolute; width: 52px; height: 52px; font-size: 22px;
+    top: calc(env(safe-area-inset-top, 0px) + 16px);
+    right: calc(env(safe-area-inset-right, 0px) + 16px);
+}
+#mobile-transform {
+    position: absolute; display: none; flex-direction: column; gap: 12px;
+    top: calc(env(safe-area-inset-top, 0px) + 80px);
+    right: calc(env(safe-area-inset-right, 0px) + 16px);
+}
+#mobile-transform .mobile-btn { width: 48px; height: 48px; font-size: 18px; }
+/* Touch-friendly debug panels */
+.lil-gui.root { --width: 320px; --widget-height: 30px; font-size: 15px; }
+`;

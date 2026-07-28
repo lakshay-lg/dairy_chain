@@ -1,0 +1,121 @@
+# Three.js Farm Scene
+
+An interactive third-person farm sandbox built with Three.js. The current scene combines GLB environments with code-driven player movement, collision, weather, procedural water, animated animals, instanced crops, windmills, and ambient VFX.
+
+## Run locally
+
+```powershell
+npm install
+npm run dev
+```
+
+Open `http://127.0.0.1:4173`. The Three.js and lil-gui browser modules are currently loaded from unpkg, so the first page load requires internet access.
+
+Useful checks:
+
+```powershell
+npm run check
+npm run test:collision
+npm run test:buddy
+npm run test:graphics
+npm run test:road
+npm run test:river
+npm run test:smoke
+```
+
+## Controls
+
+- `W`, `A`, `S`, `D`: move relative to the camera
+- `Shift`: run
+- `Space`: jump
+- `B`: toggle the buddy between following and waiting
+- Mouse drag: orbit camera
+- `Shift+G`: toggle debug/edit mode
+- In **World, Road & River Editor**, choose item, road, or river authoring modes
+- Item edit: click a mesh; `T`, `R`, and `S` select translate, rotate, and scale
+- Placeable bridge: under **Placeable Arch Bridge**, use **Add at View Center**. It is selected automatically; `T` moves it, `R` rotates it, and `S` scales its span (X), height (Y), and width (Z). It is saved with the current scene and participates in collision/export.
+- Editor camera: a fully separate, per-scene remembered camera; left-drag orbits, right-drag pans, and the wheel performs stable target-centred zoom. Play mode's follow camera is never modified.
+- **Top View / Frame Scene**: fit the active world into an overhead road-building view
+- Road build: click terrain to place/connect nodes; use the GUI for style, surface, bridge, width, and snapping. Completed edits rebuild collision, so raised bridge decks and approaches are walkable immediately.
+- River build: successive terrain clicks draw a directed river; click an existing node to join it or start a tributary
+- River edit: move/delete nodes, select a branch to change Muddy/Terrain banks, or reverse that branch's visual flow direction
+- **Save This Scene** writes scene-specific JSON when running the local dev server; source GLBs are never overwritten
+- `P`: print the player position
+
+### Mobile / touch (Android)
+
+On a touch device the game auto-switches to touch controls (desktop keyboard/mouse is unchanged):
+
+- **Left thumb:** drag anywhere on the left ~40% of the screen for an analog movement joystick
+- **Right side:** drag to orbit the camera
+- **RUN** / **JUMP** buttons: bottom-right
+- **⚙ button** (top-right): toggle debug/edit mode
+- In item-edit mode, on-screen **T / R / S** set translate/rotate/scale and **P** prints the player position
+- Resolution is preset/DPI-capped for performance; **Graphics Quality** also exposes a manual Resolution Scale
+
+To open the scene on a phone, run `npm run dev` and browse to `http://<your-computer-LAN-IP>:4173` from a device on the same Wi-Fi.
+
+## Buddy companion
+
+The buddy walks and runs through the same world collision as the player, follows at a configurable distance and side offset, waits on command, and can lead the player to a destination without getting too far ahead. Open **Buddy Companion** in the `Shift+G` debug panel to enable/disable it, tune its speeds and follow slot, or enter a world `X/Z` destination.
+
+The movement controller is separate from the current code-built character, so an authored buddy GLB can replace the visual later without rewriting follow or guide behavior. Runtime helpers are also available for quests and scripted processes:
+
+```js
+buddyFollow();
+buddyWait();
+buddyGuideTo(x, z, 'Feed storage');
+buddyGuideToMarker('milking_station');
+getBuddyState();
+getBuddyGuidePoints();
+```
+
+For future interiors, add empty objects to the interior GLB with names beginning `BUDDY_GUIDE_`, for example `BUDDY_GUIDE_milking_station`. Guide points are rediscovered whenever an environment or interior becomes active. During an enter/exit transition the buddy is hidden and suspended; when the transition finishes it is placed beside the player on the active floor and resumes following. Interior process code can therefore call `buddyGuideToMarker('milking_station')` without depending on the exterior scene coordinates.
+
+## Graphics quality
+
+Open `Shift+G` → **Graphics Quality** and choose:
+
+- **Auto**: detects software rendering, approximate memory/CPU class, and touch devices.
+- **Compatibility**: intended for browser software rendering or computers without a dedicated GPU. It uses a low internal resolution, 30 FPS rendering, a flat-color sky, no shadows or decorative VFX, minimum precipitation, distant model LODs, and reduced vegetation.
+- **Low-end**: 30 FPS, low resolution, no shadows, sparse weather, cheaper LODs, and reduced effects.
+- **Mid-range**: 60 FPS, 1× resolution, 1024px hard shadows, medium weather/VFX, and middle LODs.
+- **High-end**: display-rate rendering, up to 2× device resolution, 2048px soft shadows, full weather/VFX, and the closest available LODs.
+
+The choice is stored in `localStorage`. A startup override is also available, for example `http://127.0.0.1:4173/?graphics=compatibility`. Runtime helpers are `setGraphicsQuality('low')` and `getGraphicsState()`.
+
+These presets do not require redesigning the current models. They primarily reduce pixels, shadows, effects, animation, and select existing LODs. For a large production world, separate low-poly LOD models and compressed/resized textures are still the next major memory and loading optimization. Three.js uses WebGL, so a machine with no hardware GPU can run only if its browser supplies software WebGL; if WebGL itself is unavailable, the 3D game cannot render and shows a compatibility message.
+
+## River builder
+
+Toggle debug mode with `Shift+G`, then use the editor mode menu:
+
+1. Choose **Build Rivers** and click the terrain to place controls. River ends and tributary junctions are exact anchors; ordinary interior controls guide a quadratic Bézier spline without forcing the channel through a sharp corner. Clicking an existing control joins the network, so a new chain can become a tributary.
+2. Use **Move River Nodes** or **Delete River Nodes** for topology edits.
+3. Use **Select River Branch** to highlight the maximal chain between endpoints/junctions. The River Builder panel can switch that branch between **Muddy** and **Terrain** banks or reverse its direction.
+4. Use **Save This Scene**. The editable graph is stored in the active scene's JSON; it never modifies the source GLB.
+
+Defaults are width `6`, bank width `1.25`, bank drop `0.5`, naturalness `0.5`, visible bed depth `0.75`, water lift `0.03`, knee-depth shelf `0.40`, curve smoothness `16`, and visual flow `0.09`. Flow accepts `-0.25` to `0.25`; negative values reverse the animation and zero is still water. Flow is visual and never pushes the character.
+
+**Naturalness** (`0`–`1`) drives procedural variation: the channel widens and narrows along its length, wanders around the Bézier base curve, and its shoreline breaks off a perfect parallel offset into small coves and points. Depth follows width inversely, so wide stretches read as shallow riffles and narrow ones as deeper pools. River ends and tributary junctions stay on the centreline; degree-two controls sit off the curve and pull it smoothly around corners. Set Naturalness to `0` for a uniform channel of constant width while retaining the Bézier smoothing.
+
+The variation is keyed to world position, so it is stable: dragging one node re-rolls only its own neighbourhood, and saving and reloading reproduces the same river exactly.
+
+Rivers are cut into the terrain rather than laid on top of it. **Bank Drop** sets how far the water surface sits below ground; the corridor is then subdivided out of the terrain's rendered geometry so the sunken water is visible, and the channel walls slope from the cut edge down to the bed. There is no raised mud shoulder — terrain runs straight into the water, and the walls take the terrain's own vertex colour, darkening with depth. Source GLB geometry is never modified: the carve swaps in a generated copy and restores the original when the river is cleared or the scene detaches.
+
+Carving is expensive, so it runs on the debounced change hook that also rebuilds the world collider — never per drag frame.
+
+Terrain banks clone the material slot from the exact mesh hit while drawing and use world-projected bank UVs. If that object path or slot changes after a GLB re-export, the branch falls back to Muddy with an editor warning. Collision cuts are likewise restricted to those recorded terrain objects and the river corridor; generated invisible shelves become the knee-deep walking surface while buildings and unrelated meshes keep their collision.
+
+**Download Edited GLB** includes visible water, banks, and bed, substitutes a portable standard water material during export, and omits node gizmos, ripple helpers, and collision shelves. Scene JSON remains the authoritative editable format.
+
+## Project layout
+
+- `src/`: active application source
+- `public/assets/`: models and textures used or retained by the active project
+- `scripts/`: local server and verification commands
+- `tools/`: standalone asset-authoring/viewer pages
+- `archive/`: preserved experiments and earlier prototypes
+- `implementation.md`: detailed architecture, runtime flow, coordinates, asset notes, and known limitations
+
+Read [implementation.md](./implementation.md) before adding a feature; it is the maintained project context checkpoint.

@@ -1,0 +1,115 @@
+const ASSET_ROOT = './public/assets';
+
+export const ASSETS = Object.freeze({
+    models: Object.freeze({
+        environments: Object.freeze({
+            lowPolyFarm: `${ASSET_ROOT}/models/environments/low-poly-farm-scene.glb`,
+            originalMainMap: `${ASSET_ROOT}/models/environments/original-main-map.glb`,
+            optimizedMainMap: `${ASSET_ROOT}/models/environments/optimized-main-map.glb`,
+            finalFarm: `${ASSET_ROOT}/models/environments/final-farm-scene.glb`,
+            finalFarmCopy: `${ASSET_ROOT}/models/environments/final-farm-scene-copy.glb`,
+            mountainRiver: `${ASSET_ROOT}/models/environments/mountain-river-runtime.glb`,
+        }),
+        facilities: Object.freeze({
+            coldStorageExterior: Object.freeze({
+                core: `${ASSET_ROOT}/models/facilities/cold_storage_core.glb`,
+                lod0: `${ASSET_ROOT}/models/facilities/cold_storage_exterior_lod0.glb`,
+                lod1: `${ASSET_ROOT}/models/facilities/cold_storage_exterior_lod1.glb`,
+                lod2: `${ASSET_ROOT}/models/facilities/cold_storage_exterior_lod2.glb`,
+            }),
+            mccExteriorIndustrial: Object.freeze({
+                core: `${ASSET_ROOT}/models/facilities/mcc_exterior_industrial_core.glb`,
+                lod0: `${ASSET_ROOT}/models/facilities/mcc_exterior_industrial_lod0.glb`,
+                lod1: `${ASSET_ROOT}/models/facilities/mcc_exterior_industrial_lod1.glb`,
+                lod2: `${ASSET_ROOT}/models/facilities/mcc_exterior_industrial_lod2.glb`,
+            }),
+            // The MCC interior is a separate ENVIRONMENT, not a facility LOD set.
+            // It is never streamed by proximity and is never parented to the
+            // exterior facility root or its THREE.LOD — entering is an explicit
+            // transition. `lod0/1/2` here are complete alternative interiors
+            // chosen once at load time by device tier, not distance.
+            mccInterior: Object.freeze({
+                core: `${ASSET_ROOT}/models/facilities/mcc_interior_core.glb`,
+                lod0: `${ASSET_ROOT}/models/facilities/mcc_interior_lod0.glb`,
+                lod1: `${ASSET_ROOT}/models/facilities/mcc_interior_lod1.glb`,
+                lod2: `${ASSET_ROOT}/models/facilities/mcc_interior_lod2.glb`,
+            }),
+            mppExterior: Object.freeze({
+                core: `${ASSET_ROOT}/models/facilities/mpp_exterior_core.glb`,
+                vehicles: `${ASSET_ROOT}/models/facilities/mpp_exterior_vehicles.glb`,
+                lod0: `${ASSET_ROOT}/models/facilities/mpp_exterior_lod0.glb`,
+                lod1: `${ASSET_ROOT}/models/facilities/mpp_exterior_lod1.glb`,
+                lod2: `${ASSET_ROOT}/models/facilities/mpp_exterior_lod2.glb`,
+            }),
+        }),
+        animals: Object.freeze({
+            cow: Object.freeze({
+                lod0: `${ASSET_ROOT}/models/animals/refined/dairy-cow-lod0.glb`,
+                lod1: `${ASSET_ROOT}/models/animals/refined/dairy-cow-lod1.glb`,
+                lod2: `${ASSET_ROOT}/models/animals/refined/dairy-cow-lod2.glb`,
+            }),
+            // Refined farm hen, same authoring convention as the dairy cow:
+            // metres, Y-up, feet on the origin plane (minY = 0), so it needs no
+            // scale multiplier and no corrective rotation. Replaces the old
+            // hen-rigged-animated.glb, which was 464x237x490 units with its
+            // origin 118 units below the feet and therefore needed a 0.01 scale
+            // hack, an -88.5 degree X rotation, and a hand-tuned Y offset.
+            // Carries 5 clips (Idle, Walk, Look, WingFlap, Eat) against the old
+            // model's 3 — the wander state machine already had a 'look' branch
+            // that the old asset could never satisfy.
+            hen: Object.freeze({
+                lod0: `${ASSET_ROOT}/models/animals/refined/farm-hen-lod0.glb`,
+                lod1: `${ASSET_ROOT}/models/animals/refined/farm-hen-lod1.glb`,
+                lod2: `${ASSET_ROOT}/models/animals/refined/farm-hen-lod2.glb`,
+            }),
+            milkRunChicken: `${ASSET_ROOT}/models/animals/milk-run-chicken.glb`,
+            highPolyHens: `${ASSET_ROOT}/models/animals/hens-high-poly.glb`,
+            skCow: `${ASSET_ROOT}/models/animals/sk-cow.glb`,
+        }),
+        props: Object.freeze({
+            windmill: `${ASSET_ROOT}/models/props/windmill-spinning.glb`,
+        }),
+    }),
+    textures: Object.freeze({
+        terrain: Object.freeze({
+            diffuse: `${ASSET_ROOT}/textures/terrain/aerial-grass-rock-diffuse-1k.jpg`,
+            displacement: `${ASSET_ROOT}/textures/terrain/aerial-grass-rock-displacement-1k.png`,
+            normal: `${ASSET_ROOT}/textures/terrain/aerial-grass-rock-normal-gl-1k.exr`,
+            roughness: `${ASSET_ROOT}/textures/terrain/aerial-grass-rock-roughness-1k.jpg`,
+        }),
+        road: `${ASSET_ROOT}/textures/road/road-3-5x9.png`,
+        cow: Object.freeze({
+            baseColor: `${ASSET_ROOT}/textures/animals/cow/base-color.jpg`,
+            normal: `${ASSET_ROOT}/textures/animals/cow/normal.jpg`,
+            roughness: `${ASSET_ROOT}/textures/animals/cow/roughness.jpg`,
+        }),
+    }),
+});
+
+export const SCENES = Object.freeze({
+    ORIGINAL_MAIN_MAP: ASSETS.models.environments.originalMainMap,
+    OPTIMIZED_MAIN_MAP: ASSETS.models.environments.optimizedMainMap,
+    LOW_POLY_FARM: ASSETS.models.environments.lowPolyFarm,
+    FINAL_FARM: ASSETS.models.environments.finalFarm,
+    MOUNTAIN_RIVER: ASSETS.models.environments.mountainRiver,
+    GRASS_TEST: 'procedural:grass-test',
+    LOW_POLY_HILL: 'procedural:low-poly-hill',
+    SMALL_HILL_BASE: 'procedural:small-hill-base',
+    WATER_POND_TEST: 'procedural:water-pond-test',
+    CROP_FARM_TEST: 'procedural:crop-farm-test',
+});
+
+export const SCENE_OPTIONS = Object.freeze({
+    'Original Main Map': SCENES.ORIGINAL_MAIN_MAP,
+    'Optimized Main Map': SCENES.OPTIMIZED_MAIN_MAP,
+    'Low-Poly Farm': SCENES.LOW_POLY_FARM,
+    'Final Farm': SCENES.FINAL_FARM,
+    'Mountain River Waterfall': SCENES.MOUNTAIN_RIVER,
+    'Grass Test': SCENES.GRASS_TEST,
+    'Low-Poly Hill': SCENES.LOW_POLY_HILL,
+    'Small Hill Base': SCENES.SMALL_HILL_BASE,
+    'Water Pond Test': SCENES.WATER_POND_TEST,
+    'Crop Farm Test': SCENES.CROP_FARM_TEST,
+});
+
+export const DEFAULT_SCENE = SCENES.LOW_POLY_FARM;

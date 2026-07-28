@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>River Scene Demo</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; }
+  #info {
+    position: absolute; top: 10px; left: 10px; color: #fff;
+    font-family: sans-serif; font-size: 13px; background: rgba(0,0,0,0.5);
+    padding: 8px 12px; border-radius: 6px; z-index: 10;
+  }
+</style>
+</head>
+<body>
+<div id="info">Drag to orbit &middot; Scroll to zoom &middot; Winding river + bridge, GPU wave shader</div>
+
+<script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
+<script src="https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="river.js"></script>
+<script>
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xbfd9e8);
+  scene.fog = new THREE.Fog(0xbfd9e8, 60, 180);
+
+  const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 500);
+  camera.position.set(0, 40, 60);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // cap for mobile perf
+  document.body.appendChild(renderer.domElement);
+
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.target.set(15, 0, 0);
+  controls.update();
+
+  // Lighting — simple, cheap
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x445566, 0.9);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+  sun.position.set(50, 80, 30);
+  sun.castShadow = false; // keep off for low/mid-end perf; enable selectively if needed
+  scene.add(sun);
+
+  // Ground / "city" placeholder
+  const groundGeo = new THREE.PlaneGeometry(300, 300);
+  const groundMat = new THREE.MeshStandardMaterial({ color: 0x9aa89a, roughness: 1 });
+  const ground = new THREE.Mesh(groundGeo, groundMat);
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.05;
+  scene.add(ground);
+
+  // A few placeholder "buildings" so the river reads as flowing through a city
+  const buildingMat = new THREE.MeshStandardMaterial({ color: 0xcfcfcf, roughness: 0.8 });
+  const buildingPositions = [
+    [-50, -30], [-45, 10], [-20, -35], [0, 25], [25, -25],
+    [45, 20], [70, -30], [80, 15], [-10, 30], [55, 5],
+  ];
+  buildingPositions.forEach(([x, z]) => {
+    const h = 4 + Math.random() * 10;
+    const geo = new THREE.BoxGeometry(6 + Math.random() * 4, h, 6 + Math.random() * 4);
+    const b = new THREE.Mesh(geo, buildingMat);
+    b.position.set(x, h / 2, z);
+    scene.add(b);
+  });
+
+  // --- River system ---
+  const riverSystem = setupRiverScene(scene);
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  const clock = new THREE.Clock();
+  function animate() {
+    requestAnimationFrame(animate);
+    const dt = clock.getDelta();
+    riverSystem.update(dt);
+    controls.update();
+    renderer.render(scene, camera);
+  }
+  animate();
+</script>
+</body>
+</html>

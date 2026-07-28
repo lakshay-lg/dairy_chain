@@ -1,0 +1,743 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Milk Run — supply chain mini-game</title>
+<style>
+  :root{ --ink:#2c3138; --panel:#f4f5f7e8; --line:#d4d8de; --accent:#2e5fa8; --gold:#b8860b; }
+  html,body{margin:0;height:100%;overflow:hidden;background:#dfe9f3;
+    font:14px/1.45 'Segoe UI',system-ui,Arial,sans-serif;color:var(--ink);}
+  canvas{display:block}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+    padding:10px 13px;backdrop-filter:blur(6px);box-shadow:0 2px 10px #0002;}
+  #hud{position:fixed;top:10px;left:10px;width:250px;}
+  #hud h1{font-size:15px;margin:0 0 6px;} #hud h1 span{color:var(--accent)}
+  #money{font-size:19px;font-weight:700;color:#2f7a3d;font-variant-numeric:tabular-nums;}
+  .inv{display:flex;justify-content:space-between;font-size:12.5px;margin-top:2px;
+    font-variant-numeric:tabular-nums;}
+  .inv b{color:#4d5a66;font-weight:600}
+  #objective{position:fixed;top:10px;right:10px;max-width:330px;font-size:13px;}
+  #objective b{color:var(--accent)}
+  #prompt{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);
+    font-weight:700;font-size:15px;display:none;border-color:var(--accent);}
+  #prompt kbd{background:var(--accent);color:#fff;border-radius:5px;padding:1px 7px;margin-right:6px;}
+  #toast{position:fixed;left:50%;top:64px;transform:translateX(-50%);font-weight:600;
+    display:none;border-color:#2f7a3d;color:#2f7a3d;}
+  #controls{position:fixed;left:10px;bottom:10px;font-size:12px;color:#5a6470;}
+  #controls kbd{background:#fff;border:1px solid var(--line);border-radius:4px;padding:0 5px;margin:0 2px;}
+  #speed{position:fixed;right:10px;bottom:10px;font-variant-numeric:tabular-nums;font-size:13px;}
+  #bar{position:fixed;left:50%;bottom:60px;transform:translateX(-50%);width:240px;height:12px;
+    display:none;padding:3px;}
+  #bar i{display:block;height:100%;width:0%;background:var(--accent);border-radius:6px;transition:width .1s linear;}
+  #fade{position:fixed;inset:0;background:#0e1320;opacity:0;pointer-events:none;transition:opacity .3s;}
+  #wxPanel{position:fixed;right:10px;bottom:56px;width:246px;display:none;}
+  #wxPanel h2{font-size:13px;margin:0 0 2px;}
+  #wxStatus{font-size:11.5px;color:#5a6470;display:block;margin-bottom:7px;min-height:14px;}
+  #wxBtns{display:flex;flex-wrap:wrap;gap:6px;}
+  #wxBtns button{font:600 12px 'Segoe UI',system-ui;color:var(--ink);background:#fff;
+    border:1px solid var(--line);border-radius:7px;padding:6px 9px;cursor:pointer;}
+  #wxBtns button[aria-pressed="true"]{background:#e3e9f4;border-color:var(--accent);color:var(--accent);}
+  #wxBtns button.live{width:100%;background:var(--accent);border-color:var(--accent);color:#fff;}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hud" class="panel">
+  <h1>MILK <span>RUN</span></h1>
+  <div id="money">$0</div>
+  <div class="inv"><b>Raw milk</b><span id="iRaw">0 L</span></div>
+  <div class="inv"><b>Collected</b><span id="iCol">0 L</span></div>
+  <div class="inv"><b>Processed</b><span id="iPro">0 L</span></div>
+  <div class="inv" id="qRow" style="display:none"><b>Quality</b><span style="color:var(--gold)">analyzed +20%</span></div>
+  <div class="inv"><b>Weather</b><span id="wxName">Clear</span></div>
+</div>
+<div id="objective" class="panel"><b>Objective:</b> <span id="objText"></span></div>
+<div id="prompt" class="panel"><kbd id="promptKey">E</kbd><span id="promptText"></span></div>
+<div id="toast" class="panel"></div>
+<div id="bar" class="panel"><i id="barFill"></i></div>
+<div id="controls" class="panel">
+  <kbd>W A S D</kbd>/<kbd>&#8593;&#8592;&#8595;&#8594;</kbd> move &nbsp; <kbd>Shift</kbd> run &nbsp; <kbd>E</kbd> interact &nbsp; <kbd>F</kbd> enter/exit tanker &nbsp; <kbd>L</kbd> labels &nbsp; <kbd>T</kbd> weather &nbsp; <kbd>R</kbd> reset truck
+</div>
+<div id="speed" class="panel"><span id="spdVal">0</span> km/h</div>
+<div id="wxPanel" class="panel">
+  <h2>Weather debug</h2>
+  <span id="wxStatus">debug override — press T to close</span>
+  <div id="wxBtns"></div>
+</div>
+<div id="fade"></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.185.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.185.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+/*__MODULES__*/
+
+// ================================================================ setup
+const canvas = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(1);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xdfe9f3);
+scene.fog = new THREE.Fog(0xdfe9f3, 120, 260);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
+
+const hemi = new THREE.HemisphereLight(0xdfe9ff, 0x8c9a7c, 0.95);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xfff1dd, 2.1);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60, near: 4, far: 160 });
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;
+scene.add(sun); scene.add(sun.target);
+function moveSunTo(x, z) { sun.position.set(x + 30, 40, z + 24); sun.target.position.set(x, 0, z); }
+
+// ================================================================ world
+const region = createMilkRegion({ seed: 7, labels: true, cows: false });
+scene.add(region);
+const ROAD = region.userData.road;
+
+// interiors parked far from the map; toggled visible per area
+const mppInt = createMilkPlantDiorama({ seed: 7, labels: true });
+mppInt.position.set(-500, 0, 0); mppInt.visible = false; scene.add(mppInt);
+const mccInt = createMilkCollectionCenter({ seed: 7, labels: true });
+mccInt.position.set(500, 0, 0); mccInt.visible = false; scene.add(mccInt);
+
+// compact custom cold-room interior (crates stack up as you deliver)
+function buildColdRoom() {
+  const g = new THREE.Group();
+  const std = (c, e = {}) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.85, metalness: 0.05, flatShading: true }, e));
+  const M = { floor: std(0xcfd3d8), wall: std(0xb6bac2), blue: std(0x3a6fc4),
+              steel: std(0x99a0a9, { metalness: 0.3 }), crate: std(0xc99e63), crateD: std(0xb2854e),
+              white: std(0xf2f3f5), dark: std(0x474d57) };
+  const bxg = new THREE.BoxGeometry(1, 1, 1);
+  function b(mat, w, h, d, x, y, z) {
+    const m = new THREE.Mesh(bxg, mat); m.scale.set(w, h, d); m.position.set(x, y, z);
+    m.castShadow = m.receiveShadow = true; g.add(m); return m;
+  }
+  b(M.floor, 20, 0.3, 15, 0, 0.15, 0);
+  b(M.wall, 20.6, 4, 0.35, 0, 2.3, -7.5); b(M.wall, 0.35, 4, 15, -10.1, 2.3, 0); b(M.wall, 0.35, 4, 15, 10.1, 2.3, 0);
+  b(M.wall, 7.6, 4, 0.35, -6.2, 2.3, 7.5); b(M.wall, 7.6, 4, 0.35, 6.2, 2.3, 7.5);
+  b(M.wall, 5, 1.6, 0.35, 0, 3.5, 7.5);
+  for (const [w, d, x, z] of [[20.8, 0.5, 0, -7.5], [0.5, 15.2, -10.1, 0], [0.5, 15.2, 10.1, 0]])
+    b(M.blue, w, 0.16, d, x, 4.38, z).castShadow = false;
+  b(M.white, 2.2, 0.7, 0.6, -5, 3.4, -7.1);  // evaporator
+  b(M.white, 2.2, 0.7, 0.6, 5, 3.4, -7.1);
+  for (const sx of [-7.5, 7.5]) {            // side racks
+    for (const sy of [0.9, 1.9, 2.9]) b(M.steel, 1.6, 0.08, 10, sx, sy, -1);
+    for (const pz of [-5.5, -1, 3.5]) for (const px of [sx - 0.7, sx + 0.7]) b(M.dark, 0.09, 3, 0.09, px, 1.65, pz);
+    for (let i = 0; i < 5; i++)
+      b(i % 2 ? M.crate : M.crateD, 0.9, 0.6, 0.9, sx, 1.28 + (i % 2) * 1.0, -5 + i * 1.9);
+  }
+  let n = 0;
+  const addCrates = (count) => {
+    for (let i = 0; i < count && n < 72; i++, n++) {
+      const col = n % 8, row = Math.floor(n / 8) % 3, lay = Math.floor(n / 24);
+      b(n % 2 ? M.crate : M.crateD, 0.82, 0.58, 0.82,
+        -3.2 + col * 0.92, 0.6 + lay * 0.62, -5.4 + row * 0.95);
+    }
+  };
+  return { group: g, addCrates };
+}
+const coldRoom = buildColdRoom();
+coldRoom.group.position.set(0, 0, 500); coldRoom.group.visible = false; scene.add(coldRoom.group);
+
+// ================================================================ actors
+const geoBox = new THREE.BoxGeometry(1, 1, 1);
+const geoCyl = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
+const geoIco = new THREE.IcosahedronGeometry(0.5, 1);
+const gm = (c, e = {}) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.8, metalness: 0.1, flatShading: true }, e));
+function part(parent, geo, mat, sx, sy, sz, x, y, z) {
+  const m = new THREE.Mesh(geo, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z);
+  m.castShadow = m.receiveShadow = true; parent.add(m); return m;
+}
+// player tanker (nose = local -x, matching the set's convention)
+const truck = new THREE.Group(); scene.add(truck);
+{
+  const M = { cab: gm(0x3a6fc4), dark: gm(0x3a3f47), win: gm(0xbfd7e8), tank: gm(0xd6dae0, { metalness: 0.5, roughness: 0.45 }), tire: gm(0x2e3238), st: gm(0x878d96) };
+  part(truck, geoBox, M.dark, 4.4, 0.24, 1.25, 0.15, 0.5, 0);
+  part(truck, geoBox, M.cab, 1.25, 1.25, 1.55, -1.95, 1.1, 0);
+  part(truck, geoBox, M.win, 0.1, 0.5, 1.3, -2.56, 1.42, 0);
+  const bl = part(truck, geoCyl, M.tank, 1.55, 3.0, 1.55, 0.7, 1.28, 0); bl.rotation.z = Math.PI / 2;
+  for (const dx of [-1.5, 1.5]) part(truck, geoIco, M.tank, 1.2, 1.5, 1.5, 0.7 + dx, 1.28, 0);
+  for (const wx of [-2.0, 1.0, 1.95]) for (const s of [-0.66, 0.66]) {
+    const w = part(truck, geoCyl, M.tire, 0.72, 0.26, 0.72, wx, 0.36, s); w.rotation.x = Math.PI / 2;
+  }
+}
+// player character on foot (jointed, animated — see character.js)
+const chr = createCharacter();
+const player = chr.group;
+player.visible = false; scene.add(player);
+const mixer = new THREE.AnimationMixer(player);
+const actions = {
+  idle: mixer.clipAction(chr.clips.idle),
+  walk: mixer.clipAction(chr.clips.walk),
+  run: mixer.clipAction(chr.clips.run),
+};
+actions.idle.play();
+let curAnim = 'idle';
+function setAnim(name) {
+  if (curAnim === name) return;
+  actions[name].reset().fadeIn(0.16).play();
+  actions[curAnim].fadeOut(0.16);
+  curAnim = name;
+}
+// beacons
+const beacons = [];
+function beacon(parent, x, z, color) {
+  const g = new THREE.Group(); g.position.set(x, 0, z); parent.add(g);
+  const ring = part(g, geoCyl, gm(color, { transparent: true, opacity: 0.55 }), 4.4, 0.1, 4.4, 0, 0.25, 0);
+  ring.castShadow = false; ring.receiveShadow = false;
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.9, 8), gm(color));
+  cone.rotation.x = Math.PI; cone.position.y = 3.4; cone.castShadow = false; g.add(cone);
+  beacons.push({ ring, cone, g });
+  return g;
+}
+
+// ================================================================ wildlife
+// animated animals (see animals.js) wandering paddocks, farmyard and shore
+const menagerie = [];
+function spawnAnimal(type, x, z, bounds, sp) {
+  const { group: g, clips } = createAnimal(type);
+  g.position.set(x, 0.08, z);
+  g.rotation.y = Math.random() * 6.3;
+  region.add(g);                                   // hides with the region
+  const mixer = new THREE.AnimationMixer(g);
+  const act = { idle: mixer.clipAction(clips.idle), walk: mixer.clipAction(clips.walk) };
+  act.idle.play();
+  menagerie.push({
+    g, mixer, act, cur: 'idle', b: bounds, sp,
+    h: g.rotation.y, phW: Math.random() * 6.3, phT: Math.random() * 6.3,
+  });
+}
+{
+  const P = region.userData.paddocks;              // 4 fenced rects
+  const herd = (rect, list) => {
+    for (const [type, sp] of list)
+      spawnAnimal(type, rect.x1 + 1.5 + Math.random() * (rect.x2 - rect.x1 - 3),
+                        rect.z1 + 1.5 + Math.random() * (rect.z2 - rect.z1 - 3),
+                        rect, sp);
+  };
+  herd(P[0], [['cow', 0.5], ['cow', 0.55], ['cow', 0.45], ['cow', 0.5], ['cow', 0.6]]);
+  herd(P[1], [['sheep', 0.45], ['sheep', 0.5], ['sheep', 0.4], ['sheep', 0.45], ['goat', 0.7]]);
+  herd(P[2], [['cow', 0.5], ['cow', 0.55], ['goat', 0.75], ['sheep', 0.45]]);
+  herd(P[3], [['sheep', 0.45], ['sheep', 0.5], ['goat', 0.7]]);
+  const farm = { x1: 18, x2: 30, z1: 28, z2: 40 };           // red farmstead yard
+  spawnAnimal('dog', 24, 34, farm, 1.15);
+  for (let i = 0; i < 4; i++)
+    spawnAnimal('chicken', 21 + Math.random() * 6, 33 + Math.random() * 5,
+                { x1: 19, x2: 29, z1: 31, z2: 39 }, 0.55);
+  const shore = { x1: -34, x2: -16, z1: 39.5, z2: 43.8 };    // grass strip above the sand
+  for (let i = 0; i < 4; i++)
+    spawnAnimal('duck', shore.x1 + 2 + Math.random() * 14, shore.z1 + 1 + Math.random() * 2.5,
+                shore, 0.42);
+}
+function updateWildlife(t, dt) {
+  for (const m of menagerie) {
+    const walking = Math.sin(t * 0.14 + m.phT) > 0.05;
+    if (walking) {
+      m.h += Math.sin(t * 0.35 + m.phW) * 0.6 * dt;
+      let nx = m.g.position.x - Math.cos(m.h) * m.sp * dt;
+      let nz = m.g.position.z + Math.sin(m.h) * m.sp * dt;
+      if (nx < m.b.x1 + 0.8 || nx > m.b.x2 - 0.8) { m.h = Math.PI - m.h; nx = m.g.position.x; }
+      if (nz < m.b.z1 + 0.8 || nz > m.b.z2 - 0.8) { m.h = -m.h; nz = m.g.position.z; }
+      m.g.position.x = nx; m.g.position.z = nz;
+      m.g.rotation.y = m.h;
+    }
+    const want = walking ? 'walk' : 'idle';
+    if (want !== m.cur) {
+      m.act[want].reset().fadeIn(0.25).play();
+      m.act[m.cur].fadeOut(0.25);
+      m.cur = want;
+    }
+    m.mixer.update(dt);
+  }
+}
+
+// ================================================================ weather
+// Real-time weather engine. Conditions map 1:1 to WMO weather codes, so any
+// standards-based API plugs in. Live path: Open-Meteo (public, keyless) +
+// browser geolocation — invoked ONLY from the debug panel button for now
+// (real user data deferred). Press T for the debug menu.
+function wmoToCondition(code) {
+  if (code === 0) return 'clear';
+  if (code === 1 || code === 2) return 'partly';
+  if (code === 3) return 'overcast';
+  if (code === 45 || code === 48) return 'fog';
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return 'snow';
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return 'rain';
+  if (code >= 95 && code <= 99) return 'thunder';
+  return 'partly';
+}
+const CONDITIONS = {
+  clear:    { label: 'Clear',         sky: 0xdfe9f3, fogN: 120, fogF: 260, sun: 2.1,  sunCol: 0xfff1dd, hemi: 0.95, clouds: 2,  dark: 0.0,  wind: 0.7, rain: 0, snow: 0, bolt: false },
+  partly:   { label: 'Partly cloudy', sky: 0xd8e4ee, fogN: 110, fogF: 250, sun: 1.7,  sunCol: 0xfff3e2, hemi: 0.9,  clouds: 7,  dark: 0.15, wind: 1.4, rain: 0, snow: 0, bolt: false },
+  overcast: { label: 'Overcast',      sky: 0xc3ccd6, fogN: 90,  fogF: 220, sun: 0.9,  sunCol: 0xeef1f4, hemi: 0.75, clouds: 14, dark: 0.45, wind: 1.8, rain: 0, snow: 0, bolt: false },
+  fog:      { label: 'Fog',           sky: 0xcfd6dc, fogN: 16,  fogF: 70,  sun: 0.55, sunCol: 0xe8ecf0, hemi: 0.7,  clouds: 4,  dark: 0.3,  wind: 0.4, rain: 0, snow: 0, bolt: false },
+  rain:     { label: 'Rain',          sky: 0xa9b4c0, fogN: 60,  fogF: 170, sun: 0.6,  sunCol: 0xdfe6ee, hemi: 0.6,  clouds: 14, dark: 0.6,  wind: 3.2, rain: 1, snow: 0, bolt: false },
+  thunder:  { label: 'Thunderstorm',  sky: 0x7d8794, fogN: 45,  fogF: 150, sun: 0.35, sunCol: 0xd6dde6, hemi: 0.5,  clouds: 14, dark: 0.85, wind: 6.0, rain: 1, snow: 0, bolt: true },
+  snow:     { label: 'Snow',          sky: 0xdde4ea, fogN: 70,  fogF: 180, sun: 0.9,  sunCol: 0xeef3f8, hemi: 0.85, clouds: 12, dark: 0.35, wind: 1.2, rain: 0, snow: 1, bolt: false },
+};
+const Weather = (() => {
+  const cur = {   // live-lerped parameters
+    sky: new THREE.Color(0xdfe9f3), fogC: new THREE.Color(0xdfe9f3),
+    sunCol: new THREE.Color(0xfff1dd), fogN: 120, fogF: 260,
+    sun: 2.1, hemi: 0.95, clouds: 2, dark: 0, wind: 0.7, rain: 0, snow: 0,
+  };
+  let target = CONDITIONS.clear, condName = 'clear';
+  const tmp = new THREE.Color();
+
+  // drifting cloud layer (parented to region -> hidden indoors)
+  const cloudMat = new THREE.MeshStandardMaterial({ color: 0xf4f6f8, roughness: 1, metalness: 0, flatShading: true, transparent: true, opacity: 0.92 });
+  const clouds = [];
+  for (let i = 0; i < 14; i++) {
+    const c = new THREE.Group();
+    c.position.set(-70 + Math.random() * 140, 26 + Math.random() * 12, -70 + Math.random() * 140);
+    const n = 3 + Math.floor(Math.random() * 3);
+    for (let k = 0; k < n; k++) {
+      const p = new THREE.Mesh(new THREE.IcosahedronGeometry(0.5, 0), cloudMat);
+      const s = 3 + Math.random() * 4;
+      p.scale.set(s, s * 0.45, s * 0.8);
+      p.position.set((k - n / 2) * s * 0.55, (Math.random() - 0.5) * 1.2, (Math.random() - 0.5) * 2.5);
+      p.rotation.y = Math.random() * 6.3;
+      c.add(p);
+    }
+    c.userData.speed = 0.7 + Math.random() * 0.6;
+    region.add(c); clouds.push(c);
+  }
+  // precipitation as camera-following point volumes
+  function makePrecip(n, color, size) {
+    const off = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      off[i * 3] = (Math.random() - 0.5) * 70;
+      off[i * 3 + 1] = Math.random() * 30;
+      off[i * 3 + 2] = (Math.random() - 0.5) * 70;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(off, 3));
+    const m = new THREE.PointsMaterial({ color, size, transparent: true, opacity: 0, sizeAttenuation: true, depthWrite: false });
+    const pts = new THREE.Points(g, m);
+    pts.frustumCulled = false;
+    region.add(pts);
+    return { pts, off, g, m, n };
+  }
+  const rain = makePrecip(1400, 0xa8c4e0, 0.13);
+  const snow = makePrecip(900, 0xffffff, 0.17);
+
+  // lightning scheduler
+  let nextBolt = 0, boltT = -10;
+
+  function set(name, statusMsg) {
+    if (!CONDITIONS[name]) return;
+    target = CONDITIONS[name]; condName = name;
+    document.getElementById('wxName').textContent = target.label;
+    for (const b of document.querySelectorAll('#wxBtns button[data-wx]'))
+      b.setAttribute('aria-pressed', String(b.dataset.wx === name));
+    if (statusMsg) document.getElementById('wxStatus').textContent = statusMsg;
+  }
+
+  function update(t, dt, focus) {
+    const k = 1 - Math.pow(0.12, dt);          // ~2 s settle
+    cur.sun += (target.sun - cur.sun) * k;
+    cur.hemi += (target.hemi - cur.hemi) * k;
+    cur.fogN += (target.fogN - cur.fogN) * k;
+    cur.fogF += (target.fogF - cur.fogF) * k;
+    cur.clouds += (target.clouds - cur.clouds) * k;
+    cur.dark += (target.dark - cur.dark) * k;
+    cur.wind += (target.wind - cur.wind) * k;
+    cur.rain += (target.rain - cur.rain) * k;
+    cur.snow += (target.snow - cur.snow) * k;
+    cur.sky.lerp(tmp.setHex(target.sky), k);
+    cur.sunCol.lerp(tmp.setHex(target.sunCol), k);
+    cur.fogC.copy(cur.sky);
+
+    // lightning: brief double-flicker on top of the lerped values
+    let flash = 0;
+    if (target.bolt) {
+      if (t > nextBolt) { boltT = t; nextBolt = t + 3 + Math.random() * 7; }
+      const ft = t - boltT;
+      if (ft < 0.4) flash = Math.max(0, Math.sin(ft * 26)) * Math.exp(-ft * 7);
+    }
+    scene.background.copy(cur.sky).lerp(tmp.setHex(0xffffff), flash * 0.55);
+    scene.fog.color.copy(cur.fogC);
+    scene.fog.near = cur.fogN; scene.fog.far = cur.fogF;
+    sun.intensity = cur.sun + flash * 1.2;
+    sun.color.copy(cur.sunCol);
+    hemi.intensity = cur.hemi + flash * 2.4;
+
+    cloudMat.color.setHex(0xf4f6f8).lerp(tmp.setHex(0x646b76), cur.dark);
+    const showN = Math.round(cur.clouds);
+    for (let i = 0; i < clouds.length; i++) {
+      const c = clouds[i];
+      c.visible = i < showN;
+      c.position.x += cur.wind * c.userData.speed * dt;
+      if (c.position.x > 78) c.position.x = -78;
+    }
+    if (region.visible && focus) {
+      if (cur.rain > 0.02) {
+        for (let i = 0; i < rain.n; i++) {
+          rain.off[i * 3 + 1] -= 34 * dt;
+          rain.off[i * 3] += cur.wind * 1.4 * dt;
+          if (rain.off[i * 3 + 1] < 0) rain.off[i * 3 + 1] += 30;
+          if (rain.off[i * 3] > 35) rain.off[i * 3] -= 70;
+        }
+        rain.g.attributes.position.needsUpdate = true;
+      }
+      if (cur.snow > 0.02) {
+        for (let i = 0; i < snow.n; i++) {
+          snow.off[i * 3 + 1] -= 4.6 * dt;
+          snow.off[i * 3] += (Math.sin(t * 1.3 + i) * 0.5 + cur.wind * 0.4) * dt;
+          if (snow.off[i * 3 + 1] < 0) snow.off[i * 3 + 1] += 30;
+          if (snow.off[i * 3] > 35) snow.off[i * 3] -= 70;
+        }
+        snow.g.attributes.position.needsUpdate = true;
+      }
+      rain.pts.position.set(focus.x, 0, focus.z);
+      snow.pts.position.set(focus.x, 0, focus.z);
+    }
+    rain.m.opacity = cur.rain * 0.65;
+    snow.m.opacity = cur.snow * 0.9;
+  }
+
+  async function fetchLive() {
+    const st = document.getElementById('wxStatus');
+    if (!navigator.geolocation) { st.textContent = 'geolocation unavailable'; return; }
+    st.textContent = 'locating\u2026';
+    navigator.geolocation.getCurrentPosition(async (pos) => {
+      try {
+        st.textContent = 'fetching weather\u2026';
+        const { latitude: la, longitude: lo } = pos.coords;
+        const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${la.toFixed(3)}&longitude=${lo.toFixed(3)}&current=weather_code,temperature_2m,wind_speed_10m`);
+        const j = await r.json();
+        const code = j.current.weather_code;
+        set(wmoToCondition(code), `live: ${j.current.temperature_2m}\u00B0C, WMO ${code} @ ${la.toFixed(2)},${lo.toFixed(2)}`);
+      } catch (err) {
+        st.textContent = 'weather fetch failed (offline?)';
+      }
+    }, () => { st.textContent = 'location permission denied'; });
+  }
+
+  // debug panel
+  const btns = document.getElementById('wxBtns');
+  for (const [name, c] of Object.entries(CONDITIONS)) {
+    const b = document.createElement('button');
+    b.dataset.wx = name; b.textContent = c.label;
+    b.addEventListener('click', () => set(name, 'debug override'));
+    btns.appendChild(b);
+  }
+  const live = document.createElement('button');
+  live.className = 'live'; live.textContent = 'Use live weather (geolocation)';
+  live.addEventListener('click', fetchLive);
+  btns.appendChild(live);
+  set('clear', 'debug override \u2014 press T to close');
+
+  return { set, update };
+})();
+
+// ================================================================ state
+const S = {
+  mode: 'drive', area: 'region',
+  money: 0, raw: 0, col: 0, pro: 0, quality: false, cap: 600,
+  v: 0, h: Math.PI, hT: Math.PI, busy: null, objective: 0,
+  entryPad: { x: -2, z: 26 },
+};
+truck.position.set(-2, 0.06, 26); truck.rotation.y = S.h;
+moveSunTo(0, 10);
+
+// areas: bounds rect, spawn, exit spot, hotspots
+const AREAS = {
+  region: {
+    group: region, floorY: 0.16, bounds: { x1: -58, x2: 58, z1: -73, z2: 73 },
+    water: [{ x1: -60, x2: -14, z1: 45, z2: 75 }, { x1: -22, x2: -13, z1: 47, z2: 75 }],
+    spots: [
+      { x: -20, z: 43.5, r: 3.5, c: 0x59b56a, label: 'Load raw milk (+200 L)', act: loadMilk },
+      { x: 0, z: 41.5, r: 3.5, c: 0x59b56a, label: 'Load raw milk (+200 L)', act: loadMilk },
+      { x: 10.5, z: 50, r: 3.5, c: 0x59b56a, label: 'Load raw milk (+200 L)', act: loadMilk },
+      { x: 9, z: 12.5, r: 3.4, c: 0x3a6fc4, label: 'Enter MCC — Milk Collection Center', act: () => enter('mcc') },
+      { x: 0, z: -8, r: 3.4, c: 0x3a6fc4, label: 'Enter MPP — Milk Processing Plant', act: () => enter('mpp') },
+      { x: -31, z: -51.5, r: 3.4, c: 0x3a6fc4, label: 'Enter Cold Storage', act: () => enter('cold') },
+    ],
+  },
+  mcc: {
+    group: mccInt, origin: [500, 0], floorY: 0.36, bounds: { x1: -26, x2: 26, z1: -20, z2: -4 },
+    spawn: { x: 0, z: -5.5 },
+    spots: [
+      { x: 0, z: -5, r: 2.2, c: 0x878d96, label: 'Exit to the yard', act: exitArea },
+      { x: -11.5, z: -11.2, r: 2.6, c: 0x59b56a, label: 'Dump raw milk into the channel', act: dumpMilk },
+      { x: -21.5, z: -17, r: 2.6, c: 0xb8860b, label: 'Run quality analysis (+20% value)', act: analyze },
+    ],
+  },
+  mpp: {
+    group: mppInt, origin: [-500, 0], floorY: 0.31, bounds: { x1: -22.5, x2: 20.5, z1: -15.5, z2: 3.4 },
+    spawn: { x: 0, z: 2.4 },
+    spots: [
+      { x: 0, z: 2.9, r: 2.2, c: 0x878d96, label: 'Exit to the yard', act: exitArea },
+      { x: -6.2, z: -6.9, r: 2.6, c: 0x59b56a, label: 'Pasteurize the batch (takes 3 s)', act: pasteurize },
+    ],
+  },
+  cold: {
+    group: coldRoom.group, origin: [0, 500], floorY: 0.3, bounds: { x1: -9.4, x2: 9.4, z1: -6.8, z2: 6.8 },
+    spawn: { x: 0, z: 5.6 },
+    spots: [
+      { x: 0, z: 6.4, r: 2.0, c: 0x878d96, label: 'Exit to the yard', act: exitArea },
+      { x: 0, z: -4.6, r: 3.0, c: 0x59b56a, label: 'Store processed milk — get paid', act: sell },
+    ],
+  },
+};
+for (const [name, a] of Object.entries(AREAS))
+  for (const sp of a.spots) sp.node = beacon(a.group, sp.x, sp.z, sp.c);
+
+// ================================================================ economy
+function toast(msg, ok = true) {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.style.display = 'block';
+  el.style.borderColor = el.style.color = ok ? '#2f7a3d' : '#b03a3a';
+  clearTimeout(toast._t); toast._t = setTimeout(() => { el.style.display = 'none'; }, 2600);
+}
+function loadMilk() {
+  if (S.raw + S.col + S.pro >= S.cap) return toast('Tank is full — deliver first.', false);
+  S.raw = Math.min(S.cap - S.col - S.pro, S.raw + 200);
+  toast('Loaded raw milk. Tank: ' + S.raw + ' L raw.');
+}
+function dumpMilk() {
+  if (S.raw <= 0) return toast('No raw milk on board.', false);
+  S.col += S.raw; toast('Dumped ' + S.raw + ' L into the channel — collected.'); S.raw = 0;
+}
+function analyze() {
+  if (S.col <= 0) return toast('Nothing to analyze — dump raw milk first.', false);
+  if (S.quality) return toast('Batch already analyzed.', false);
+  S.busy = { until: performance.now() + 1600, label: 'Analyzing…', done: () => { S.quality = true; toast('Quality verified: +20% batch value.'); } };
+}
+function pasteurize() {
+  if (S.col <= 0) return toast('No collected milk — bring some from the MCC.', false);
+  S.busy = { until: performance.now() + 3000, label: 'Pasteurizing…', done: () => {
+    S.pro += S.col; toast('Pasteurized ' + S.col + ' L — crated for dispatch.'); S.col = 0;
+  } };
+}
+function sell() {
+  if (S.pro <= 0) return toast('No processed milk to store.', false);
+  const rate = 1.2 * (S.quality ? 1.2 : 1);
+  const pay = Math.round(S.pro * rate);
+  coldRoom.addCrates(Math.max(1, Math.round(S.pro / 100)));
+  S.money += pay;
+  toast('Stored ' + S.pro + ' L — paid $' + pay + (S.quality ? ' (quality bonus!)' : '') + '.');
+  S.pro = 0; S.quality = false;
+}
+
+// ================================================================ mode switching
+const fade = document.getElementById('fade');
+function transition(fn) {
+  fade.style.opacity = 1;
+  setTimeout(() => { fn(); fade.style.opacity = 0; }, 320);
+}
+function enter(name) {
+  transition(() => {
+    const fromDrive = S.mode === 'drive';
+    S.entryPad = fromDrive
+      ? { x: truck.position.x, z: truck.position.z }
+      : { x: player.position.x, z: player.position.z };
+    if (fromDrive) S.hT = S.h;
+    S.mode = 'walk'; S.area = name;
+    const a = AREAS[name];
+    region.visible = false; truck.visible = false;
+    a.group.visible = true; player.visible = true;
+    player.position.set(a.origin[0] + a.spawn.x, a.floorY, a.origin[1] + a.spawn.z);
+    S.h = Math.PI / 2; player.rotation.y = S.h; S.v = 0;
+    moveSunTo(a.origin[0], a.origin[1]);
+    camera.position.set(player.position.x + 5, 4, player.position.z + 5);
+  });
+}
+function exitArea() {
+  transition(() => {
+    AREAS[S.area].group.visible = false;
+    S.mode = 'walk'; S.area = 'region';           // you leave on foot
+    region.visible = true; truck.visible = true; player.visible = true;
+    player.position.set(S.entryPad.x + 1.6, AREAS.region.floorY, S.entryPad.z + 1.6);
+    S.v = 0;
+    moveSunTo(player.position.x, player.position.z);
+    camera.position.set(player.position.x + 8, 5.5, player.position.z + 6);
+  });
+}
+function exitVehicle() {
+  S.hT = S.h;
+  S.mode = 'walk'; S.v = 0;
+  player.visible = true;
+  const b = AREAS.region.bounds;
+  const px = truck.position.x + Math.sin(S.h) * 2.6;
+  const pz = truck.position.z + Math.cos(S.h) * 2.6;
+  player.position.set(Math.max(b.x1, Math.min(b.x2, px)), AREAS.region.floorY,
+                      Math.max(b.z1, Math.min(b.z2, pz)));
+  player.rotation.y = S.h;
+}
+function enterVehicle() {
+  S.h = S.hT;
+  S.mode = 'drive'; S.v = 0;
+  player.visible = false;
+}
+
+// ================================================================ input
+const keys = {};
+let ePressed = false, fPressed = false;
+addEventListener('keydown', (e) => {
+  const k = e.key.toLowerCase();
+  keys[k] = true;
+  if (k === 'e') ePressed = true;
+  if (k === 'f') fPressed = true;
+  if (k === 't') {
+    const p = document.getElementById('wxPanel');
+    p.style.display = p.style.display === 'block' ? 'none' : 'block';
+  }
+  if (k === 'l') { labelsOn = !labelsOn; for (const g of [region, mppInt, mccInt]) g.userData.setLabelsVisible(labelsOn); }
+  if (k === 'r' && S.mode === 'drive') { truck.position.set(-2, 0.06, 26); S.h = Math.PI; S.v = 0; }
+  if (k.startsWith('arrow')) e.preventDefault();
+});
+addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+let labelsOn = true;
+const fwd = () => (keys['w'] || keys['arrowup'] ? 1 : 0) - (keys['s'] || keys['arrowdown'] ? 1 : 0);
+const str = () => (keys['a'] || keys['arrowleft'] ? 1 : 0) - (keys['d'] || keys['arrowright'] ? 1 : 0);
+
+// ================================================================ objectives
+const OBJ = [
+  { text: 'Drive to a farm pickup (green beacon, south pastures) and press E to load raw milk.', done: () => S.raw > 0 || S.col > 0 || S.pro > 0 },
+  { text: 'Deliver to the MCC (blue beacon by its yard) — park on the beacon and press E to head inside.', done: () => S.area === 'mcc' || S.col > 0 || S.pro > 0 },
+  { text: 'Walk to the DUMP CHANNEL (green marker) and press E to dump the raw milk.', done: () => S.col > 0 || S.pro > 0 },
+  { text: 'Optional: run the ANALYZER (gold marker) for +20% value. Then exit and drive to the MPP.', done: () => S.area === 'mpp' || S.pro > 0 },
+  { text: 'Pasteurize the batch at the control cabinet (green marker inside the plant).', done: () => S.pro > 0 },
+  { text: 'Haul the crates to COLD STORAGE (north-west) and store them to get paid.', done: () => S.money > 0 },
+  { text: 'The chain is running — keep hauling! Analyzed batches always pay 20% more.', done: () => false },
+];
+
+// ================================================================ helpers
+function distToRoad(x, z) {
+  let best = 1e9;
+  for (let i = 0; i < ROAD.length - 1; i++) {
+    const [x1, z1] = ROAD[i], [x2, z2] = ROAD[i + 1];
+    const dx = x2 - x1, dz = z2 - z1, L2 = dx * dx + dz * dz;
+    const t = Math.max(0, Math.min(1, ((x - x1) * dx + (z - z1) * dz) / L2));
+    best = Math.min(best, Math.hypot(x - (x1 + dx * t), z - (z1 + dz * t)));
+  }
+  return best;
+}
+const nearestSpot = (px, pz) => {
+  const a = AREAS[S.area];
+  const [ox, oz] = a.origin || [0, 0];
+  let hit = null;
+  for (const sp of a.spots) {
+    const d = Math.hypot(px - (ox + sp.x), pz - (oz + sp.z));
+    if (d < sp.r && (!hit || d < hit.d)) hit = { sp, d };
+  }
+  return hit && hit.sp;
+};
+
+// ================================================================ loop
+const $ = (id) => document.getElementById(id);
+let prevT = performance.now();
+renderer.setAnimationLoop(() => {
+  const now = performance.now();
+  const dt = Math.min((now - prevT) / 1000, 0.05); prevT = now;
+  const t = now / 1000;
+  if (region.visible) { region.userData.update(t, dt); updateWildlife(t, dt); }
+  Weather.update(t, dt, (S.mode === 'drive' ? truck : player).position);
+
+  // busy progress blocks movement
+  if (S.busy) {
+    setAnim('idle');
+    const total = S.busy.total || (S.busy.total = S.busy.until - now + 1);
+    const frac = 1 - Math.max(0, S.busy.until - now) / total;
+    $('bar').style.display = 'block'; $('barFill').style.width = (frac * 100).toFixed(0) + '%';
+    if (now >= S.busy.until) { S.busy.done(); S.busy = null; $('bar').style.display = 'none'; }
+  }
+
+  const actor = S.mode === 'drive' ? truck : player;
+  if (!S.busy) {
+    if (S.mode === 'drive') {
+      const onRoad = distToRoad(truck.position.x, truck.position.z) < 2.6;
+      const vmax = onRoad ? 19 : 9.5;
+      S.v += fwd() * 14 * dt;
+      S.v -= S.v * (onRoad ? 0.9 : 1.7) * dt;
+      S.v = Math.max(-6, Math.min(vmax, S.v));
+      if (Math.abs(S.v) < 0.02 && fwd() === 0) S.v = 0;
+      S.h += str() * dt * 1.7 * Math.min(1, Math.abs(S.v) / 6) * Math.sign(S.v || 1);
+      let nx = truck.position.x - Math.cos(S.h) * S.v * dt;
+      let nz = truck.position.z + Math.sin(S.h) * S.v * dt;
+      const b = AREAS.region.bounds;
+      nx = Math.max(b.x1, Math.min(b.x2, nx)); nz = Math.max(b.z1, Math.min(b.z2, nz));
+      if (AREAS.region.water.some((w) => nx > w.x1 && nx < w.x2 && nz > w.z1 && nz < w.z2)) { S.v = 0; }
+      else { truck.position.x = nx; truck.position.z = nz; }
+      truck.rotation.y = S.h;
+      $('spdVal').textContent = Math.round(Math.abs(S.v) * 3.6);
+    } else {
+      const a = AREAS[S.area], [ox, oz] = a.origin || [0, 0];
+      const running = !!keys['shift'];
+      S.h += str() * dt * 3.0;
+      const sp = (running ? 7.4 : 4.2) * fwd();
+      let nx = player.position.x - Math.cos(S.h) * sp * dt;
+      let nz = player.position.z + Math.sin(S.h) * sp * dt;
+      nx = Math.max(ox + a.bounds.x1, Math.min(ox + a.bounds.x2, nx));
+      nz = Math.max(oz + a.bounds.z1, Math.min(oz + a.bounds.z2, nz));
+      if (S.area === 'region' &&
+          AREAS.region.water.some((w) => nx > w.x1 && nx < w.x2 && nz > w.z1 && nz < w.z2)) {
+        nx = player.position.x; nz = player.position.z;
+      }
+      player.position.set(nx, a.floorY, nz);
+      player.rotation.y = S.h;
+      setAnim(fwd() !== 0 ? (running ? 'run' : 'walk') : 'idle');
+      $('spdVal').textContent = fwd() !== 0 ? (running ? 26 : 15) : 0;
+    }
+  }
+
+  // interaction prompts (E = hotspot, F = vehicle)
+  const spot = (S.mode === 'walk' || Math.abs(S.v) < 2) && !S.busy
+    ? nearestSpot(actor.position.x, actor.position.z) : null;
+  let fHint = null;
+  if (!S.busy) {
+    if (S.mode === 'drive' && Math.abs(S.v) < 2) fHint = 'Step out of the tanker';
+    else if (S.mode === 'walk' && S.area === 'region' &&
+             Math.hypot(player.position.x - truck.position.x, player.position.z - truck.position.z) < 3.8)
+      fHint = 'Drive the tanker';
+  }
+  const showF = !spot && fHint;
+  $('prompt').style.display = spot || showF ? 'block' : 'none';
+  if (spot) { $('promptKey').textContent = 'E'; $('promptText').textContent = spot.label; }
+  else if (showF) { $('promptKey').textContent = 'F'; $('promptText').textContent = fHint; }
+  if (spot && ePressed) spot.act();
+  if (showF && fPressed) (S.mode === 'drive' ? exitVehicle : enterVehicle)();
+  ePressed = false; fPressed = false;
+  if (player.visible) mixer.update(dt);
+
+  // beacons pulse
+  for (const bc of beacons) {
+    const s = 1 + Math.sin(t * 2.4) * 0.08;
+    bc.ring.scale.set(4.4 * s, 0.1, 4.4 * s);
+    bc.cone.position.y = 3.4 + Math.sin(t * 2) * 0.25;
+    bc.cone.rotation.y = t * 1.4;
+  }
+
+  // chase camera
+  const back = S.mode === 'drive' ? 11 : 4.6, up = S.mode === 'drive' ? 6.5 : 2.9;
+  const cx = actor.position.x + Math.cos(S.h) * back;
+  const cz = actor.position.z - Math.sin(S.h) * back;
+  camera.position.lerp(new THREE.Vector3(cx, up, cz), 1 - Math.pow(0.001, dt));
+  camera.lookAt(actor.position.x, actor.position.y + (S.mode === 'drive' ? 1.6 : 1.1), actor.position.z);
+
+  // HUD + objectives
+  $('money').textContent = '$' + S.money;
+  $('iRaw').textContent = S.raw + ' L'; $('iCol').textContent = S.col + ' L'; $('iPro').textContent = S.pro + ' L';
+  $('qRow').style.display = S.quality ? 'flex' : 'none';
+  while (S.objective < OBJ.length - 1 && OBJ[S.objective].done()) S.objective++;
+  $('objText').textContent = OBJ[S.objective].text;
+
+  renderer.render(scene, camera);
+});
+function resize() { const w = innerWidth, h = innerHeight; camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h); }
+addEventListener('resize', resize); resize();
+</script>
+</body>
+</html>

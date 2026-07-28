@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Vegetation species review</title>
+    <style>
+        body { margin: 0; background: #8fb9d6; overflow: hidden; }
+        #hud { position: absolute; top: 8px; left: 8px; color: #fff; font: 12px sans-serif;
+               background: rgba(0,0,0,.55); padding: 6px 10px; border-radius: 6px; }
+    </style>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/examples/jsm/controls/OrbitControls.js": "https://unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js"
+            }
+        }
+    </script>
+</head>
+
+<body>
+    <div id="hud">Drag to orbit. Press 0 / 1 / 2 to switch LOD.</div>
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+        import { SPECIES_PRESETS, SPECIES_IDS } from '/src/systems/vegetation/species-presets.js';
+        import { buildSpecies } from '/src/systems/vegetation/vegetation-generator.js';
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(innerWidth, innerHeight);
+        renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+        document.body.appendChild(renderer.domElement);
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x8fb9d6);
+        const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 400);
+        camera.position.set(0, 6, 34);
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.target.set(0, 2.5, 0);
+
+        scene.add(new THREE.HemisphereLight(0xdfefff, 0x4a5a3a, 1.1));
+        const sun = new THREE.DirectionalLight(0xfff3d6, 1.5);
+        sun.position.set(9, 16, 7);
+        scene.add(sun);
+        const ground = new THREE.Mesh(
+            new THREE.PlaneGeometry(140, 40),
+            new THREE.MeshStandardMaterial({ color: 0x6d8f4a, roughness: 1 }),
+        );
+        ground.rotation.x = -Math.PI / 2;
+        scene.add(ground);
+
+        const bark = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+        const foliage = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
+        const built = SPECIES_IDS.map((id) => buildSpecies(SPECIES_PRESETS[id], 4242));
+        const row = new THREE.Group();
+        scene.add(row);
+
+        function show(lod) {
+            row.clear();
+            built.forEach((species, i) => {
+                const x = (i - (built.length - 1) / 2) * 5.5;
+                for (const [part, material] of [['bark', bark], ['foliage', foliage]]) {
+                    const geo = species[`lod${lod}`][part];
+                    if (!geo) continue;
+                    const mesh = new THREE.Mesh(geo, material);
+                    mesh.position.x = x;
+                    row.add(mesh);
+                }
+            });
+            document.getElementById('hud').textContent =
+                `LOD ${lod} — ${SPECIES_IDS.join(', ')}. Press 0 / 1 / 2 to switch.`;
+        }
+        show(0);
+        addEventListener('keydown', (e) => { if ('012'.includes(e.key)) show(Number(e.key)); });
+        addEventListener('resize', () => {
+            camera.aspect = innerWidth / innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(innerWidth, innerHeight);
+        });
+        renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+    </script>
+</body>
+
+</html>

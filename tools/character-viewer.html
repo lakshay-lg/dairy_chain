@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Milk Run Worker — character & animations</title>
+<style>
+  :root{ --ink:#2c3138; --panel:#f4f5f7e6; --line:#d4d8de; --accent:#2e5fa8; }
+  html,body{margin:0;height:100%;overflow:hidden;background:#e9eef3;
+    font:14px/1.45 'Segoe UI',system-ui,Arial,sans-serif;color:var(--ink);}
+  canvas{display:block}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+    padding:10px 12px;backdrop-filter:blur(6px);box-shadow:0 2px 10px #0001;}
+  #hud{position:fixed;top:10px;left:10px;}
+  h1{font-size:14px;margin:0 0 2px;} h1 small{font-weight:400;color:#6a7480;display:block;font-size:12px;}
+  #controls{position:fixed;left:10px;bottom:10px;display:flex;gap:8px;flex-wrap:wrap;}
+  button{font:600 13px 'Segoe UI',system-ui,Arial;color:var(--ink);background:#fff;
+    border:1px solid var(--line);border-radius:8px;padding:8px 13px;cursor:pointer;}
+  button:hover{border-color:#aab2bc}
+  button[aria-pressed="true"]{background:#e3e9f4;border-color:var(--accent);color:var(--accent);}
+  button.hot{background:var(--accent);border-color:var(--accent);color:#fff;}
+  #info{position:fixed;right:10px;top:10px;font-size:12.5px;color:#4d5a66;max-width:250px;}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hud" class="panel">
+  <h1>Milk Run Worker<small>jointed rig &middot; Idle / Walk / Run clips &middot; drag to orbit</small></h1>
+</div>
+<div id="info" class="panel">Clips are quaternion node tracks — they embed in the exported .glb and play in Blender, engines, and any glTF viewer.</div>
+<div id="controls">
+  <button id="bIdle" aria-pressed="true">Idle</button>
+  <button id="bWalk" aria-pressed="false">Walk</button>
+  <button id="bRun" aria-pressed="false">Run</button>
+  <button id="bExport" class="hot">Export .glb (with animations)</button>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.185.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.185.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+
+const createCharacter = (() => {
+/**
+ * Milk Run worker character — procedural low-poly jointed model + baked
+ * AnimationClips for Three.js. Same design patterns as the scene set:
+ * shared unit primitives, faceted() geometry, all standard materials.
+ *
+ * The rig is a NAMED GROUP HIERARCHY (no skinning): Hips -> Torso ->
+ * Head / ShoulderL/R -> ForearmL/R, and Hips -> LegL/R -> CalfL/R.
+ * Each joint group's origin sits at the anatomical pivot, so rotating a
+ * group swings its limb correctly. Animations are quaternion + position
+ * keyframe tracks targeting those node names — the exact subset glTF
+ * supports, so the clips survive GLTFExporter with `animations: [...]`.
+ *
+ * Facing convention: forward = local -X (matches the set's trucks/cows).
+ *
+ * Usage (browser):
+ *   import { createCharacter } from './character.js';
+ *   const { group, clips } = createCharacter();
+ *   scene.add(group);
+ *   const mixer = new THREE.AnimationMixer(group);
+ *   const walk = mixer.clipAction(clips.walk); walk.play();
+ *   // per frame: mixer.update(dt)
+ *
+ * Export with animations:
+ *   new GLTFExporter().parse(group, done, err,
+ *     { binary: true, animations: [clips.idle, clips.walk, clips.run] });
+ *
+ * Height ~1.8 units, feet at y = 0.
+ */
+// (import inlined)
+function faceted(g) {
+  const n = g.toNonIndexed();
+  n.computeVertexNormals();
+  g.dispose();
+  return n;
+}
+
+// pure-math XYZ euler -> quaternion (no THREE.Quaternion dependency,
+// so clip generation also runs under the offline validation stub)
+function quat(ex, ey, ez) {
+  const cx = Math.cos(ex / 2), sx = Math.sin(ex / 2);
+  const cy = Math.cos(ey / 2), sy = Math.sin(ey / 2);
+  const cz = Math.cos(ez / 2), sz = Math.sin(ez / 2);
+  return [
+    sx * cy * cz + cx * sy * sz,
+    cx * sy * cz - sx * cy * sz,
+    cx * cy * sz + sx * sy * cz,
+    cx * cy * cz - sx * sy * sz,
+  ];
+}
+
+function createCharacter(options = {}) {
+  const o = Object.assign({ shirt: 0xf2f3f5, overall: 0x2e5fa8, skin: 0xd8a980, cap: 0x3a6fc4 }, options);
+
+  const GEO = {
+    box: faceted(new THREE.BoxGeometry(1, 1, 1)),
+    ico: faceted(new THREE.IcosahedronGeometry(0.5, 1)),
+  };
+  const std = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, metalness: 0.05, flatShading: true });
+  const MAT = {
+    shirt: std(o.shirt), overall: std(o.overall), overallD: std(0x27476e),
+    skin: std(o.skin), cap: std(o.cap), boot: std(0x3a3f47), hair: std(0x5b4a3c),
+  };
+
+  function mesh(parent, geo, mat, sx, sy, sz, x, y, z) {
+    const m = new THREE.Mesh(geo, mat);
+    m.scale.set(sx, sy, sz); m.position.set(x, y, z);
+    m.castShadow = m.receiveShadow = true;
+    parent.add(m);
+    return m;
+  }
+  function joint(parent, name, x, y, z) {
+    const g = new THREE.Group();
+    g.name = name; g.position.set(x, y, z);
+    parent.add(g);
+    return g;
+  }
+
+  // ------------------------------------------------------------ rig
+  const group = new THREE.Group();
+  group.name = 'MilkRunWorker';
+
+  const hips = joint(group, 'Hips', 0, 0.98, 0);
+  mesh(hips, GEO.box, MAT.overall, 0.34, 0.22, 0.26, 0, 0.02, 0);
+
+  const torso = joint(hips, 'Torso', 0, 0.12, 0);
+  mesh(torso, GEO.box, MAT.shirt, 0.4, 0.5, 0.3, 0, 0.26, 0);
+  mesh(torso, GEO.box, MAT.overall, 0.41, 0.3, 0.2, 0, 0.16, 0);          // bib
+  for (const s of [-0.1, 0.1])
+    mesh(torso, GEO.box, MAT.overallD, 0.42, 0.31, 0.07, 0, 0.33, s);     // straps
+
+  const head = joint(torso, 'Head', 0, 0.56, 0);
+  mesh(head, GEO.ico, MAT.skin, 0.34, 0.36, 0.32, 0, 0.15, 0);
+  mesh(head, GEO.box, MAT.hair, 0.3, 0.1, 0.3, 0.05, 0.3, 0);
+  mesh(head, GEO.box, MAT.cap, 0.34, 0.11, 0.34, 0, 0.32, 0);
+  mesh(head, GEO.box, MAT.cap, 0.16, 0.04, 0.3, -0.24, 0.29, 0);          // brim (forward = -x)
+
+  function arm(side) {                                                     // side: -1 left(z-), +1 right(z+)
+    const S = side > 0 ? 'R' : 'L';
+    const sh = joint(torso, 'Shoulder' + S, 0, 0.46, side * 0.26);
+    mesh(sh, GEO.box, MAT.shirt, 0.13, 0.3, 0.13, 0, -0.13, 0);
+    const fa = joint(sh, 'Forearm' + S, 0, -0.28, 0);
+    mesh(fa, GEO.box, MAT.skin, 0.11, 0.28, 0.11, 0, -0.13, 0);
+    mesh(fa, GEO.ico, MAT.skin, 0.13, 0.13, 0.13, 0, -0.3, 0);            // hand
+    return { sh, fa };
+  }
+  arm(-1); arm(1);
+
+  function leg(side) {
+    const S = side > 0 ? 'R' : 'L';
+    const lg = joint(hips, 'Leg' + S, 0, -0.08, side * 0.1);
+    mesh(lg, GEO.box, MAT.overall, 0.15, 0.4, 0.16, 0, -0.2, 0);
+    const cf = joint(lg, 'Calf' + S, 0, -0.42, 0);
+    mesh(cf, GEO.box, MAT.overall, 0.13, 0.34, 0.14, 0, -0.16, 0);
+    mesh(cf, GEO.box, MAT.boot, 0.28, 0.12, 0.16, -0.06, -0.42, 0);       // boot toe forward (-x)
+    return { lg, cf };
+  }
+  leg(-1); leg(1);
+
+  // ------------------------------------------------------------ clips
+  // sample continuous pose functions into quaternion/position tracks
+  function makeClip(name, duration, pose, keys = 13) {
+    const times = [], samples = {};
+    for (let k = 0; k <= keys; k++) {
+      const t = (k / keys) * duration;
+      times.push(t);
+      const p = pose(k / keys);                       // phase 0..1
+      for (const [node, val] of Object.entries(p)) {
+        (samples[node] = samples[node] || []).push(val);
+      }
+    }
+    const tracks = [];
+    for (const [node, vals] of Object.entries(samples)) {
+      if (node === 'Hips.pos') {
+        tracks.push(new THREE.VectorKeyframeTrack('Hips.position', times, vals.flat()));
+      } else {
+        tracks.push(new THREE.QuaternionKeyframeTrack(node + '.quaternion', times,
+          vals.flatMap(([x, y, z]) => quat(x, y, z))));
+      }
+    }
+    return new THREE.AnimationClip(name, duration, tracks);
+  }
+  const TAU = Math.PI * 2;
+
+  const idle = makeClip('Idle', 3.2, (u) => {
+    const b = Math.sin(u * TAU);
+    return {
+      'Hips.pos': [0, 0.98 + b * 0.008, 0],
+      Torso: [0, 0, 0.03 + b * 0.015],
+      Head: [0, Math.sin(u * TAU + 1.2) * 0.08, -0.02 + b * 0.012],
+      ShoulderL: [0.06 + b * 0.02, 0, 0],   // gentle sideways splay (x), not fore/aft
+      ShoulderR: [-0.06 - b * 0.02, 0, 0],
+      ForearmL: [0, 0, -0.06], ForearmR: [0, 0, -0.06],   // both elbows relax FORWARD
+      LegL: [0, 0, 0.015], LegR: [0, 0, -0.015],
+      CalfL: [0, 0, 0], CalfR: [0, 0, 0],
+    };
+  });
+
+  // gait generator shared by walk/run (swing about Z; forward = -x)
+  function gait(u, swing, bob, lean, armBend, kneeMax) {
+    const s = Math.sin(u * TAU), c = Math.cos(u * TAU);
+    // knee flexes mid-swing (heel tucks BACK: +z), extended at foot contact
+    const kneeL = kneeMax * Math.max(0, Math.sin(u * TAU - 1.26));
+    const kneeR = kneeMax * Math.max(0, Math.sin(u * TAU + Math.PI - 1.26));
+    return {
+      'Hips.pos': [0, 0.98 + Math.abs(c) * bob, 0],
+      Torso: [0, s * 0.06, lean],
+      Head: [0, -s * 0.05, -lean * 0.5],
+      LegL: [0, 0, s * swing], CalfL: [0, 0, kneeL],
+      LegR: [0, 0, -s * swing], CalfR: [0, 0, kneeR],
+      ShoulderL: [0, 0, -s * swing * 0.85], ForearmL: [0, 0, -armBend],
+      ShoulderR: [0, 0, s * swing * 0.85], ForearmR: [0, 0, -armBend],
+    };
+  }
+  const walk = makeClip('Walk', 0.95, (u) => gait(u, 0.62, 0.028, 0.05, 0.35, 0.7));
+  const run = makeClip('Run', 0.62, (u) => gait(u, 0.95, 0.05, 0.22, 1.15, 1.15));
+
+  return { group, clips: { idle, walk, run } };
+}
+
+return createCharacter;
+})();
+
+
+const canvas = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xe9eef3);
+const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 60);
+camera.position.set(-2.8, 1.9, 3.0);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.95, 0); controls.enableDamping = true;
+controls.minDistance = 1.5; controls.maxDistance = 12;
+
+scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x9aa48c, 0.9));
+const sun = new THREE.DirectionalLight(0xfff1dd, 2.0);
+sun.position.set(4, 7, 5); sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 1, far: 20 });
+scene.add(sun);
+
+const ground = new THREE.Mesh(
+  new THREE.CylinderGeometry(2.6, 2.8, 0.18, 24),
+  new THREE.MeshStandardMaterial({ color: 0xb9c9a8, roughness: 0.9, flatShading: true }));
+ground.position.y = -0.09; ground.receiveShadow = true; scene.add(ground);
+
+const { group, clips } = createCharacter();
+scene.add(group);
+// rest pose captured at build time; restored before export so the GLB's
+// default (non-animated) pose is neutral, not a mid-stride snapshot
+const rest = [];
+group.traverse((o) => rest.push([o, o.position.clone(), o.quaternion.clone()]));
+function applyRestPose() {
+  for (const [o, p, q] of rest) { o.position.copy(p); o.quaternion.copy(q); }
+}
+const mixer = new THREE.AnimationMixer(group);
+const actions = {
+  Idle: mixer.clipAction(clips.idle),
+  Walk: mixer.clipAction(clips.walk),
+  Run: mixer.clipAction(clips.run),
+};
+let cur = 'Idle';
+actions.Idle.play();
+function play(name) {
+  if (cur === name) return;
+  actions[name].reset().fadeIn(0.2).play();
+  actions[cur].fadeOut(0.2);
+  document.getElementById('b' + cur).setAttribute('aria-pressed', 'false');
+  document.getElementById('b' + name).setAttribute('aria-pressed', 'true');
+  cur = name;
+}
+for (const n of ['Idle', 'Walk', 'Run'])
+  document.getElementById('b' + n).addEventListener('click', () => play(n));
+
+document.getElementById('bExport').addEventListener('click', () => {
+  const btn = document.getElementById('bExport');
+  btn.disabled = true;
+  applyRestPose();   // export a neutral default pose; mixer resumes next frame
+  new GLTFExporter().parse(group,
+    (glb) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([glb], { type: 'model/gltf-binary' }));
+      a.download = 'milk-run-worker.glb';
+      a.click(); URL.revokeObjectURL(a.href);
+      btn.disabled = false;
+    },
+    (err) => { console.error(err); btn.disabled = false; },
+    { binary: true, animations: [clips.idle, clips.walk, clips.run] });
+});
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  mixer.update(clock.getDelta());
+  controls.update();
+  renderer.render(scene, camera);
+});
+function resize() { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); }
+addEventListener('resize', resize); resize();
+</script>
+</body>
+</html>
