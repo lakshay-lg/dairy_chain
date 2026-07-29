@@ -1,4 +1,5 @@
 const SOFTWARE_RENDERER_PATTERN = /swiftshader|llvmpipe|software|softpipe|swrast|mesa offscreen/i;
+const INTEGRATED_RENDERER_PATTERN = /intel.*(?:hd graphics|uhd|iris)|amd.*(?:radeon\(tm\) graphics|vega \d)|apple gpu/i;
 
 export const GRAPHICS_PRESET_OPTIONS = Object.freeze({
     Auto: 'auto',
@@ -6,6 +7,20 @@ export const GRAPHICS_PRESET_OPTIONS = Object.freeze({
     'Low-end': 'low',
     'Mid-range': 'medium',
     'High-end': 'high',
+});
+
+export const CEL_SHADING_OPTIONS = Object.freeze({
+    'Auto (device profile)': 'auto',
+    Off: 'off',
+    'Light — 2 bands': '2',
+    'Balanced — 3 bands': '3',
+    'Strong — 4 bands': '4',
+});
+
+export const OUTLINE_OPTIONS = Object.freeze({
+    'Auto (high-end only)': 'auto',
+    Off: 'off',
+    On: 'on',
 });
 
 export const GRAPHICS_PRESETS = Object.freeze({
@@ -32,6 +47,12 @@ export const GRAPHICS_PRESETS = Object.freeze({
         facilityMinimumLOD: 2,
         maxAnisotropy: 1,
         vegetationScale: 0.25,
+        toonBands: 0,
+        toonStrength: 0,
+        outlines: false,
+        outlineStrength: 0.62,
+        outlineThreshold: 0.1,
+        outlineResolutionScale: 0.5,
     }),
     low: Object.freeze({
         id: 'low',
@@ -56,6 +77,12 @@ export const GRAPHICS_PRESETS = Object.freeze({
         facilityMinimumLOD: 2,
         maxAnisotropy: 1,
         vegetationScale: 0.5,
+        toonBands: 2,
+        toonStrength: 0.58,
+        outlines: false,
+        outlineStrength: 0.64,
+        outlineThreshold: 0.095,
+        outlineResolutionScale: 0.65,
     }),
     medium: Object.freeze({
         id: 'medium',
@@ -80,6 +107,12 @@ export const GRAPHICS_PRESETS = Object.freeze({
         facilityMinimumLOD: 1,
         maxAnisotropy: 4,
         vegetationScale: 0.75,
+        toonBands: 3,
+        toonStrength: 0.7,
+        outlines: false,
+        outlineStrength: 0.68,
+        outlineThreshold: 0.085,
+        outlineResolutionScale: 0.8,
     }),
     high: Object.freeze({
         id: 'high',
@@ -104,6 +137,12 @@ export const GRAPHICS_PRESETS = Object.freeze({
         facilityMinimumLOD: 0,
         maxAnisotropy: 16,
         vegetationScale: 1,
+        toonBands: 4,
+        toonStrength: 0.82,
+        outlines: true,
+        outlineStrength: 0.72,
+        outlineThreshold: 0.075,
+        outlineResolutionScale: 1,
     }),
 });
 
@@ -112,8 +151,22 @@ export function normalizeGraphicsChoice(value) {
     return choice === 'auto' || GRAPHICS_PRESETS[choice] ? choice : 'auto';
 }
 
+export function normalizeCelShadingChoice(value) {
+    const choice = String(value ?? '').toLowerCase();
+    return ['auto', 'off', '2', '3', '4'].includes(choice) ? choice : 'auto';
+}
+
+export function normalizeOutlineChoice(value) {
+    const choice = String(value ?? '').toLowerCase();
+    return ['auto', 'off', 'on'].includes(choice) ? choice : 'auto';
+}
+
 export function rendererLooksSoftware(rendererName = '') {
     return SOFTWARE_RENDERER_PATTERN.test(String(rendererName));
+}
+
+export function rendererLooksIntegrated(rendererName = '') {
+    return INTEGRATED_RENDERER_PATTERN.test(String(rendererName));
 }
 
 export function detectGraphicsPreset({
@@ -129,6 +182,7 @@ export function detectGraphicsPreset({
     if ((Number.isFinite(memory) && memory <= 2) || (Number.isFinite(cores) && cores <= 2)) {
         return 'low';
     }
+    if (rendererLooksIntegrated(rendererName)) return 'medium';
     if (
         (Number.isFinite(memory) && memory <= 4) ||
         (Number.isFinite(cores) && cores <= 4) ||
@@ -145,7 +199,40 @@ export function resolveGraphicsPreset(choice, capabilities = {}) {
     const activeId = requested === 'auto' ? detected : requested;
     return {
         ...GRAPHICS_PRESETS[activeId],
+        outlineResolutionScale: Math.max(
+            0.4,
+            GRAPHICS_PRESETS[activeId].outlineResolutionScale *
+                (capabilities.isTouch ? 0.75 : 1),
+        ),
         requested,
         detected,
+    };
+}
+
+export function resolveStylization(profile, {
+    celShading = 'auto',
+    outlines = 'auto',
+} = {}) {
+    const celChoice = normalizeCelShadingChoice(celShading);
+    const outlineChoice = normalizeOutlineChoice(outlines);
+    const celBands = celChoice === 'auto'
+        ? profile.toonBands
+        : (celChoice === 'off' ? 0 : Number(celChoice));
+    const forcedCelStrength = {
+        0: 0,
+        2: 0.58,
+        3: 0.7,
+        4: 0.82,
+    }[celBands] ?? profile.toonStrength;
+
+    return {
+        celBands,
+        celStrength: celChoice === 'auto' ? profile.toonStrength : forcedCelStrength,
+        outlines: outlineChoice === 'auto' ? profile.outlines : outlineChoice === 'on',
+        outlineStrength: profile.outlineStrength,
+        outlineThreshold: profile.outlineThreshold,
+        outlineResolutionScale: profile.outlineResolutionScale,
+        celChoice,
+        outlineChoice,
     };
 }

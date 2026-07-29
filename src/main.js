@@ -13,10 +13,16 @@ import { ASSETS, DEFAULT_SCENE, SCENE_OPTIONS, SCENES } from './config/assets.js
 import { buildWorldCollider, CapsuleController } from './core/collision.js';
 import { BuddyController, BUDDY_MODES } from './core/buddy-controller.js';
 import { FollowCamera } from './core/follow-camera.js';
+import { AdaptiveStylization } from './core/adaptive-stylization.js';
 import {
+    CEL_SHADING_OPTIONS,
     GRAPHICS_PRESET_OPTIONS,
+    OUTLINE_OPTIONS,
+    normalizeCelShadingChoice,
     normalizeGraphicsChoice,
+    normalizeOutlineChoice,
     resolveGraphicsPreset,
+    resolveStylization,
 } from './core/graphics-quality.js';
 import { PlayerMotion } from './core/player-motion.js';
 import { EditorViewport } from './editor/editor-viewport.js';
@@ -197,9 +203,22 @@ if (savedState && savedState.camPos) {
 
 const IS_TOUCH = isTouchDevice();
 const GRAPHICS_STORAGE_KEY = 'farmGraphicsQuality';
-const graphicsQuery = new URLSearchParams(window.location.search).get('graphics');
+const CEL_SHADING_STORAGE_KEY = 'farmCelShading';
+const OUTLINE_STORAGE_KEY = 'farmCelOutlines';
+const graphicsQueryParams = new URLSearchParams(window.location.search);
+const graphicsQuery = graphicsQueryParams.get('graphics');
 const initialGraphicsChoice = normalizeGraphicsChoice(
     graphicsQuery ?? localStorage.getItem(GRAPHICS_STORAGE_KEY) ?? 'auto',
+);
+const initialCelShadingChoice = normalizeCelShadingChoice(
+    graphicsQueryParams.get('cel') ??
+    localStorage.getItem(CEL_SHADING_STORAGE_KEY) ??
+    'auto',
+);
+const initialOutlineChoice = normalizeOutlineChoice(
+    graphicsQueryParams.get('outlines') ??
+    localStorage.getItem(OUTLINE_STORAGE_KEY) ??
+    'auto',
 );
 
 function createRenderer() {
@@ -245,7 +264,12 @@ const graphicsSettings = {
     active: activeGraphicsProfile.label,
     resolutionScale: 1,
     renderer: graphicsCapabilities.rendererName,
+    celShading: initialCelShadingChoice,
+    outlines: initialOutlineChoice,
+    activeCelShading: 'Off',
+    activeOutlines: 'Off',
 };
+let adaptiveStylization = null;
 
 function applyGraphicsPixelRatio() {
     const dpr = window.devicePixelRatio || 1;
@@ -257,11 +281,18 @@ function applyGraphicsPixelRatio() {
         ),
     );
     renderer.setPixelRatio(ratio);
+    adaptiveStylization?.resize(window.innerWidth, window.innerHeight, ratio);
     return ratio;
 }
 
 window.__farmIsTouch = IS_TOUCH;
 applyGraphicsPixelRatio();
+adaptiveStylization = new AdaptiveStylization({ renderer, scene });
+adaptiveStylization.resize(
+    window.innerWidth,
+    window.innerHeight,
+    renderer.getPixelRatio(),
+);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enablePan = false;
@@ -881,14 +912,30 @@ function toggleDebugMode() {
             graphicsFolder.add(graphicsSettings, 'resolutionScale', 0.5, 1.25, 0.05)
                 .name('Resolution Scale')
                 .onChange(() => applyGraphicsPixelRatio());
+            graphicsFolder.add(graphicsSettings, 'celShading', CEL_SHADING_OPTIONS)
+                .name('Cel Shading')
+                .onChange((value) => setCelShading(value));
+            graphicsFolder.add(graphicsSettings, 'outlines', OUTLINE_OPTIONS)
+                .name('Cel Outlines')
+                .onChange((value) => setOutlines(value));
             const graphicsActiveController = graphicsFolder
                 .add(graphicsSettings, 'active')
                 .name('Active Profile')
+                .listen();
+            const graphicsCelController = graphicsFolder
+                .add(graphicsSettings, 'activeCelShading')
+                .name('Active Cel Mode')
+                .listen();
+            const graphicsOutlineController = graphicsFolder
+                .add(graphicsSettings, 'activeOutlines')
+                .name('Active Outlines')
                 .listen();
             const graphicsRendererController = graphicsFolder
                 .add(graphicsSettings, 'renderer')
                 .name('Detected Renderer');
             if (graphicsActiveController.disable) graphicsActiveController.disable();
+            if (graphicsCelController.disable) graphicsCelController.disable();
+            if (graphicsOutlineController.disable) graphicsOutlineController.disable();
             if (graphicsRendererController.disable) graphicsRendererController.disable();
 
             const perfFolder = gui.addFolder('Performance Stats');
@@ -1267,7 +1314,39 @@ function applyGraphicsQualityToEffects() {
     if (activeTornado?.mesh) activeTornado.mesh.visible = profile.tornado;
 }
 
+function applyStylization({ persist = true } = {}) {
+    const stylization = resolveStylization(activeGraphicsProfile, {
+        celShading: graphicsSettings.celShading,
+        outlines: graphicsSettings.outlines,
+    });
+    adaptiveStylization.setQuality(stylization);
+    graphicsSettings.activeCelShading = stylization.celBands > 0
+        ? `${stylization.celBands} bands`
+        : 'Off';
+    graphicsSettings.activeOutlines = stylization.outlines
+        ? `On (${Math.round(stylization.outlineResolutionScale * 100)}% post resolution)`
+        : 'Off';
+    if (persist) {
+        localStorage.setItem(CEL_SHADING_STORAGE_KEY, graphicsSettings.celShading);
+        localStorage.setItem(OUTLINE_STORAGE_KEY, graphicsSettings.outlines);
+    }
+    return stylization;
+}
+
+function setCelShading(choice) {
+    graphicsSettings.celShading = normalizeCelShadingChoice(choice);
+    applyStylization();
+    return getGraphicsState();
+}
+
+function setOutlines(choice) {
+    graphicsSettings.outlines = normalizeOutlineChoice(choice);
+    applyStylization();
+    return getGraphicsState();
+}
+
 function getGraphicsState() {
+    const stylization = adaptiveStylization.getState();
     return {
         requested: graphicsSettings.preset,
         active: activeGraphicsProfile.id,
@@ -1285,6 +1364,11 @@ function getGraphicsState() {
         precipitationScale: activeGraphicsProfile.precipitationScale,
         animalMinimumLOD: activeGraphicsProfile.animalMinimumLOD,
         facilityMinimumLOD: activeGraphicsProfile.facilityMinimumLOD,
+        celShadingChoice: graphicsSettings.celShading,
+        celBands: stylization.celBands,
+        outlinesChoice: graphicsSettings.outlines,
+        outlines: stylization.outlines,
+        outlineResolutionScale: stylization.outlineResolutionScale,
     };
 }
 
@@ -1323,12 +1407,15 @@ function applyGraphicsQuality(choice, { persist = true } = {}) {
         activeGraphicsProfile.facilityMinimumLOD,
     ));
     applyGraphicsQualityToEffects();
+    applyStylization({ persist: false });
     lastGraphicsRenderTime = -Infinity;
     if (persist) localStorage.setItem(GRAPHICS_STORAGE_KEY, requested);
     return getGraphicsState();
 }
 
 window.setGraphicsQuality = (choice) => applyGraphicsQuality(choice);
+window.setCelShading = (choice) => setCelShading(choice);
+window.setCelOutlines = (choice) => setOutlines(choice);
 window.getGraphicsState = () => getGraphicsState();
 
 // The environment the player currently occupies: a facility interior when one
@@ -1616,6 +1703,7 @@ function loadScene(filename) {
                         rotationY: Math.PI / 4,
                         scale: windmillSettings.scale
                     });
+                    adaptiveStylization.refresh(scene);
                 };
 
                 if (!windmillSystem) {
@@ -1771,6 +1859,7 @@ function loadScene(filename) {
                                 }
                             }
                         });
+                        adaptiveStylization.refresh(currentBgScene);
                     };
 
                     const exrLoader = new EXRLoader();
@@ -1804,6 +1893,7 @@ function loadScene(filename) {
                     ),
                     onCollidersChanged: () => {
                         if (currentBgScene !== facilityRoot) return;
+                        adaptiveStylization.refresh(facilityRoot);
                         worldCollider = buildWorldCollider(facilityRoot, {
                             exclusionCorridors: sceneEditor?.getCollisionExclusions() ?? [],
                         });
@@ -1827,7 +1917,8 @@ function loadScene(filename) {
             if (controller.recoverToSurface(playerCollider, worldCollider, { onlyIfBelow: true })) {
                 playerMesh.position.copy(playerCollider.position);
             }
-        attachSceneEditor(filename, currentBgScene);
+            adaptiveStylization.refresh(currentBgScene);
+            attachSceneEditor(filename, currentBgScene);
             if (filename === SCENES.MOUNTAIN_RIVER) placePlayerAtMountainRiverSpawn();
             if (onSceneReadyOnce) {
                 const ready = onSceneReadyOnce;
@@ -1928,7 +2019,11 @@ interiorTransition = new FacilityInteriorTransition({
             buddyGuideMarker.visible = false;
             buddySettings.mode = 'Follow';
         }
-        if (state === 'interior') discoverBuddyGuidePoints(getActiveEnvironmentRoot());
+        if (state === 'interior') {
+            const interiorRoot = getActiveEnvironmentRoot();
+            discoverBuddyGuidePoints(interiorRoot);
+            adaptiveStylization.refresh(interiorRoot);
+        }
         // Pull the camera boom in while indoors and restore it on the way out.
         const inside = state === 'interior' || state === 'interior-colliders';
         cameraSettings.distance = inside ? cameraSettings.interiorDistance : OUTDOOR_CAMERA.distance;
@@ -2018,6 +2113,7 @@ function spawnCow(parent, position, rotationY = null, rotationX = 0, rotationZ =
     };
 
     parent.add(cowRoot);
+    adaptiveStylization.refresh(cowRoot);
 
     activeAnimals.push({
         mesh: cowRoot,
@@ -2132,6 +2228,7 @@ function spawnChicken(parent, position, rotationY = 0, rotationX = 0, rotationZ 
     };
 
     parent.add(henRoot);
+    adaptiveStylization.refresh(henRoot);
 
     activeAnimals.push({
         mesh: henRoot,
@@ -2605,7 +2702,7 @@ function animate() {
     const shouldRender = renderInterval === 0 ||
         elapsedTime - lastGraphicsRenderTime >= renderInterval * 0.9;
     if (shouldRender) {
-        renderer.render(scene, renderCamera);
+        adaptiveStylization.render(scene, renderCamera);
         lastGraphicsRenderTime = elapsedTime;
     }
 

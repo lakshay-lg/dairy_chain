@@ -135,13 +135,17 @@ to the exterior.
 
 Open `Shift+G` → **Graphics Quality** and choose:
 
-- **Auto**: detects software rendering, approximate memory/CPU class, and touch devices.
-- **Compatibility**: intended for browser software rendering or computers without a dedicated GPU. It uses a low internal resolution, 30 FPS rendering, a flat-color sky, no shadows or decorative VFX, minimum precipitation, distant model LODs, and reduced vegetation.
-- **Low-end**: 30 FPS, low resolution, no shadows, sparse weather, cheaper LODs, and reduced effects.
-- **Mid-range**: 60 FPS, 1× resolution, 1024px hard shadows, medium weather/VFX, and middle LODs.
-- **High-end**: display-rate rendering, up to 2× device resolution, 2048px soft shadows, full weather/VFX, and the closest available LODs.
+- **Auto**: detects software or integrated rendering, approximate memory/CPU class, and touch devices.
+- **Compatibility**: intended for browser software rendering or computers without a dedicated GPU. It uses a low internal resolution, 30 FPS rendering, no cel shading, no shadows or decorative VFX, minimum precipitation, distant model LODs, and reduced vegetation.
+- **Low-end**: 30 FPS, low resolution, two-band material cel shading, no post-processing or shadows, sparse weather, cheaper LODs, and reduced effects.
+- **Mid-range**: 60 FPS, 1× resolution, three-band material cel shading without post-processing, 1024px hard shadows, medium weather/VFX, and middle LODs.
+- **High-end**: display-rate rendering, four-band material cel shading, screen-space outlines, up to 2× device resolution, 2048px soft shadows, full weather/VFX, and the closest available LODs. Touch devices render the outline pass at 75% of the desktop profile's post-process resolution.
 
-The choice is stored in `localStorage`. A startup override is also available, for example `http://127.0.0.1:4173/?graphics=compatibility`. Runtime helpers are `setGraphicsQuality('low')` and `getGraphicsState()`.
+Cel shading and outlines also have independent **Auto**, **Off**, and manual
+controls in the same folder. Their choices are stored in `localStorage`.
+Startup overrides include `?graphics=high&cel=4&outlines=on`. Runtime helpers
+are `setGraphicsQuality('low')`, `setCelShading('3')`,
+`setCelOutlines('off')`, and `getGraphicsState()`.
 
 These presets do not require redesigning the current models. They primarily reduce pixels, shadows, effects, animation, and select existing LODs. For a large production world, separate low-poly LOD models and compressed/resized textures are still the next major memory and loading optimization. Three.js uses WebGL, so a machine with no hardware GPU can run only if its browser supplies software WebGL; if WebGL itself is unavailable, the 3D game cannot render and shows a compatibility message.
 
