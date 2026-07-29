@@ -110,6 +110,13 @@ the MPP asset contract. The pivots remain available for a future animated door
 interlock. Interior process simulation, animated equipment, and screen content
 remain future gameplay work.
 
+Cold Storage/DC also starts with its reception-to-cold-room gate open. The
+authored core contains a solid partition collider behind that gate, so the
+runtime replaces it with a side wall and header that preserve the room boundary
+while leaving a 2.92 m walkable opening. Interior exits test the player capsule,
+not only its centre point, so walking into the low-authored Cold Storage exit
+volume reliably returns to the exterior.
+
 ## Graphics quality
 
 Open `Shift+G` → **Graphics Quality** and choose:

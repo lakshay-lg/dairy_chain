@@ -54,7 +54,10 @@ try {
     const result = await page.evaluate(async () => {
         const THREE = await import('three');
         const { GLTFLoader } = await import('https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js');
-        const { FacilityInterior } = await import('/src/systems/environment/facility-interior.js');
+        const {
+            FacilityInterior,
+            FacilityInteriorTransition,
+        } = await import('/src/systems/environment/facility-interior.js');
         const { ASSETS } = await import('/src/config/assets.js');
 
         const loader = new GLTFLoader();
@@ -211,7 +214,9 @@ try {
             // Probe a player-width corridor through both authored doors, then
             // prove that the destination still has a collidable floor.
             const airlockBlockers = [];
+            const roomPassageBlockers = [];
             let coldFloorHit = null;
+            let exitTriggerAcceptsGroundedPlayer = null;
             if (id === 'mppInterior') {
                 const raycaster = new THREE.Raycaster();
                 for (const z of [-10.3, -10, -9.7]) {
@@ -237,6 +242,41 @@ try {
                     .find((hit) => !hit.object.userData.ignoreCollision)
                     ?.object?.name ?? null;
             }
+            if (id === 'coldStorageInterior') {
+                facility.group.updateMatrixWorld(true);
+                const raycaster = new THREE.Raycaster();
+                // The authored gate spans z=-4.05..-1.13. Probe three
+                // capsule-width lanes at two body heights while crossing the
+                // partition from reception (+x) into cold storage (-x).
+                for (const z of [-3.05, -2.75, -2.45]) {
+                    for (const y of [2.1, 3.1]) {
+                        raycaster.set(
+                            new THREE.Vector3(3, y, z),
+                            new THREE.Vector3(-1, 0, 0),
+                        );
+                        // Stop just beyond the partition; rack row 6 begins
+                        // farther into the cold room and is intentionally solid.
+                        raycaster.far = 2.4;
+                        const blocking = raycaster
+                            .intersectObject(facility.core, true)
+                            .find((hit) => !hit.object.userData.ignoreCollision);
+                        if (blocking) roomPassageBlockers.push(blocking.object.name);
+                    }
+                }
+
+                const triggerProbe = new FacilityInteriorTransition({
+                    scene: new THREE.Group(),
+                    loader: null,
+                    interiors: {},
+                    enterEnvironment: async () => {},
+                    exitEnvironment: async () => {},
+                    placePlayer: () => {},
+                });
+                exitTriggerAcceptsGroundedPlayer = triggerProbe.containsPlayer(
+                    facility.exitTrigger,
+                    new THREE.Vector3(12.25, 1.015, 5.95),
+                );
+            }
 
             facility.dispose();
             return {
@@ -260,7 +300,9 @@ try {
                     return !source || (source.width > 0 && source.height > 0);
                 }),
                 airlockBlockers,
+                roomPassageBlockers,
                 coldFloorHit,
+                exitTriggerAcceptsGroundedPlayer,
                 disposed: facility.core === null && facility.visual === null && !facility.group.parent,
             };
         };
@@ -397,10 +439,10 @@ try {
         check(mcc.disposed === true, `MCC ${label} must release and detach cleanly`);
     }
 
-    for (const [label, cold, expectedTier, expectedTriangles, expectedScreens] of [
-        ['high', result.coldHigh, 0, 247_080, 4],
-        ['medium', result.coldMedium, 1, 228, 0],
-        ['low', result.coldLow, 2, 108, 0],
+    for (const [label, cold, expectedTier, expectedTriangles, expectedScreens, expectedHiddenVisuals] of [
+        ['high', result.coldHigh, 0, 247_080, 4, 9],
+        ['medium', result.coldMedium, 1, 228, 0, 2],
+        ['low', result.coldLow, 2, 108, 0, 1],
     ]) {
         check(cold.loaded === true, `Cold Storage/DC ${label} tier must load`);
         check(cold.debug.tier === expectedTier, `Cold Storage/DC ${label} should use LOD${expectedTier}, got LOD${cold.debug.tier}`);
@@ -415,11 +457,32 @@ try {
         check(cold.embeddedLights === 0, `Cold Storage/DC ${label} must rely on runtime lighting`);
         check(cold.embeddedCameras === 0, `Cold Storage/DC ${label} must not import authoring cameras`);
         check(cold.disposed === true, `Cold Storage/DC ${label} must release and detach cleanly`);
+        check(cold.debug.openPassages?.length === 1, `Cold Storage/DC ${label} must configure its reception/cold-room passage`);
+        check(
+            cold.debug.openPassages?.[0]?.disabledColliderNames?.length === 2,
+            `Cold Storage/DC ${label} must disable the gate and solid front partition: ${JSON.stringify(cold.debug.openPassages)}`,
+        );
+        check(
+            cold.debug.openPassages?.[0]?.replacementColliderNames?.length === 2,
+            `Cold Storage/DC ${label} must rebuild the partition around the door opening: ${JSON.stringify(cold.debug.openPassages)}`,
+        );
+        check(
+            cold.debug.openPassages?.[0]?.hiddenVisualNames?.length === expectedHiddenVisuals,
+            `Cold Storage/DC ${label} must hide its closed gate/partition proxy, expected ${expectedHiddenVisuals}: ${JSON.stringify(cold.debug.openPassages)}`,
+        );
+        check(
+            cold.roomPassageBlockers.length === 0,
+            `Cold Storage/DC ${label} reception-to-cold-room opening must be clear, blocked by ${JSON.stringify(cold.roomPassageBlockers)}`,
+        );
+        check(
+            cold.exitTriggerAcceptsGroundedPlayer === true,
+            `Cold Storage/DC ${label} exit trigger must overlap the grounded player capsule`,
+        );
         check(
             cold.spawnPosition
                 && Math.abs(cold.spawnPosition[0] - 12.25) < 1e-4
                 && Math.abs(cold.spawnPosition[1] - 1.22) < 1e-4
-                && Math.abs(cold.spawnPosition[2] - 5.25) < 1e-4,
+                && Math.abs(cold.spawnPosition[2] - 4.25) < 1e-4,
             `Cold Storage/DC ${label} spawn transform is incorrect: ${JSON.stringify(cold.spawnPosition)}`,
         );
         check(
@@ -823,8 +886,17 @@ try {
             object.geometry.addEventListener('dispose', () => { geometryDisposed = true; });
         });
 
-        const exitOk = await transition.exit();
+        // Exercise the real gameplay path: move fully away from the exit
+        // volume to arm it, then walk the grounded capsule back through it.
+        transition.update(new THREE.Vector3(12.25, 2.215, 4.25));
+        const armedBeforeWalkingToExit = transition.getDebugState().armed;
+        transition.update(new THREE.Vector3(12.25, 2.215, 5.95));
+        const stateImmediatelyAfterExitTrigger = transition.getDebugState().transitionState;
+        for (let attempt = 0; attempt < 50 && transition.state !== 'exterior'; attempt += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        }
         const after = transition.getDebugState();
+        const exitOk = after.transitionState === 'exterior';
         return {
             enterOk,
             exitOk,
@@ -838,6 +910,8 @@ try {
             childrenDuring,
             childrenAfter: appScene.children.map((child) => child.name),
             geometryDisposed,
+            armedBeforeWalkingToExit,
+            stateImmediatelyAfterExitTrigger,
         };
     });
 
@@ -863,8 +937,16 @@ try {
         coldLifecycle.placedAt
             && Math.abs(coldLifecycle.placedAt[0] - 12.25) < 1e-4
             && Math.abs(coldLifecycle.placedAt[1] - 1.22) < 1e-4
-            && Math.abs(coldLifecycle.placedAt[2] - 5.25) < 1e-4,
+            && Math.abs(coldLifecycle.placedAt[2] - 4.25) < 1e-4,
         `transition must place the player at DC_INTERIOR_SPAWN_MAIN, got ${JSON.stringify(coldLifecycle.placedAt)}`,
+    );
+    check(
+        coldLifecycle.armedBeforeWalkingToExit === true,
+        'walking away from the Cold Storage/DC exit must arm its trigger',
+    );
+    check(
+        coldLifecycle.stateImmediatelyAfterExitTrigger === 'exiting',
+        `walking the grounded player into TRIGGER_DC_INTERIOR_EXIT must start exit, got ${coldLifecycle.stateImmediatelyAfterExitTrigger}`,
     );
     check(
         coldLifecycle.returnedState?.anchorName === 'COLD_STORAGE_EXTERIOR_RETURN_MAIN',

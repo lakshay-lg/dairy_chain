@@ -143,9 +143,11 @@ function createRuntimeLighting(config) {
 // a future interactive door controller.
 function applyOpenPassages(core, visual, passages = []) {
     const states = [];
+    const replacementColliders = [];
     for (const passage of passages) {
         const disabledColliderNames = [];
         const hiddenVisualNames = [];
+        const replacementColliderNames = [];
         for (const name of passage.colliderNames ?? []) {
             const collider = core.getObjectByName(name);
             if (!collider) continue;
@@ -158,13 +160,35 @@ function applyOpenPassages(core, visual, passages = []) {
             object.visible = false;
             hiddenVisualNames.push(name);
         }
+        for (const replacement of passage.replacementColliders ?? []) {
+            const size = replacement.size;
+            const position = replacement.position;
+            if (!replacement.name || !Array.isArray(size) || !Array.isArray(position)) continue;
+            const geometry = new THREE.BoxGeometry(
+                Number(size[0]) || 0.01,
+                Number(size[1]) || 0.01,
+                Number(size[2]) || 0.01,
+            );
+            const material = new THREE.MeshBasicMaterial({ visible: false });
+            const collider = new THREE.Mesh(geometry, material);
+            collider.name = replacement.name;
+            collider.position.fromArray(position);
+            collider.castShadow = false;
+            collider.receiveShadow = false;
+            collider.userData.ignoreCollision = false;
+            collider.userData.ignoreEditorSelection = true;
+            core.add(collider);
+            replacementColliders.push(collider);
+            replacementColliderNames.push(collider.name);
+        }
         states.push({
             id: passage.id,
             disabledColliderNames,
             hiddenVisualNames,
+            replacementColliderNames,
         });
     }
-    return states;
+    return { states, replacementColliders };
 }
 
 /**
@@ -302,15 +326,17 @@ export class FacilityInterior {
         this.group.add(visual);
         this.lighting = createRuntimeLighting(this.contract.runtimeLighting);
         if (this.lighting) this.group.add(this.lighting);
-        this.openPassages = applyOpenPassages(
+        const passageResult = applyOpenPassages(
             core,
             visual,
             this.contract.openPassages,
         );
+        this.openPassages = passageResult.states;
         const disabledColliders = new Set(
             this.openPassages.flatMap((passage) => passage.disabledColliderNames),
         );
         this.colliders = this.colliders.filter((collider) => !disabledColliders.has(collider.name));
+        this.colliders.push(...passageResult.replacementColliders);
         this.core = core;
         this.visual = visual;
         this.loadedFiles = [corePath, visualPath];
@@ -383,6 +409,7 @@ export class FacilityInterior {
                 id: passage.id,
                 disabledColliderNames: [...passage.disabledColliderNames],
                 hiddenVisualNames: [...passage.hiddenVisualNames],
+                replacementColliderNames: [...passage.replacementColliderNames],
             })),
         };
     }
@@ -412,7 +439,6 @@ export class FacilityInterior {
 }
 
 const _triggerBox = new THREE.Box3();
-const _playerPoint = new THREE.Vector3();
 const _triggerPoint = new THREE.Vector3();
 
 // Facility triggers are authored in two forms, so both must work:
@@ -423,6 +449,9 @@ const _triggerPoint = new THREE.Vector3();
 // player's origin does not, so a spherical test would miss.
 const POINT_TRIGGER_RADIUS = 1.5;
 const POINT_TRIGGER_VERTICAL_TOLERANCE = 3;
+const PLAYER_TRIGGER_RADIUS = 0.4;
+const PLAYER_TRIGGER_BELOW_ROOT = 1;
+const PLAYER_TRIGGER_ABOVE_ROOT = 0.8;
 
 /**
  * Drives entry into and exit from a facility interior.
@@ -547,7 +576,18 @@ export class FacilityInteriorTransition {
         object.updateWorldMatrix(true, false);
         _triggerBox.setFromObject(object);
         if (!_triggerBox.isEmpty()) {
-            return _triggerBox.containsPoint(_playerPoint.copy(playerPosition));
+            // `playerPosition` is the capsule root/centre, not the character's
+            // feet. Trigger volumes should activate when any part of the
+            // capsule overlaps them; exact point containment misses low-authored
+            // volumes such as TRIGGER_DC_INTERIOR_EXIT.
+            const bodyMinY = playerPosition.y - PLAYER_TRIGGER_BELOW_ROOT;
+            const bodyMaxY = playerPosition.y + PLAYER_TRIGGER_ABOVE_ROOT;
+            return playerPosition.x >= _triggerBox.min.x - PLAYER_TRIGGER_RADIUS
+                && playerPosition.x <= _triggerBox.max.x + PLAYER_TRIGGER_RADIUS
+                && playerPosition.z >= _triggerBox.min.z - PLAYER_TRIGGER_RADIUS
+                && playerPosition.z <= _triggerBox.max.z + PLAYER_TRIGGER_RADIUS
+                && bodyMaxY >= _triggerBox.min.y
+                && bodyMinY <= _triggerBox.max.y;
         }
         // Empty box => an empty marker rather than a volume mesh.
         object.getWorldPosition(_triggerPoint);

@@ -32,6 +32,48 @@ export const ASSETS = Object.freeze({
                         'DISPLAY_DC_',
                         'DC_LOGISTICS_COMPUTER_SCREEN',
                     ]),
+                    // Keep the player clear of the overlapping exit trigger and
+                    // start with the camera looking into the reception hall.
+                    spawnOffset: Object.freeze([0, 0, -1]),
+                    entryCameraOffset: Object.freeze([0, 2.2, 2]),
+                    openPassages: Object.freeze([
+                        Object.freeze({
+                            id: 'reception-cold-storage-gate',
+                            colliderNames: Object.freeze([
+                                'COLLIDER_DC_COLD_STORAGE_GATE',
+                                'COLLIDER_DC_PARTITION_FRONT',
+                            ]),
+                            visualNames: Object.freeze([
+                                'DC_COLD_STORAGE_GATE_EMERGENCY_RELEASE',
+                                'DC_COLD_STORAGE_GATE_HANDLE_BAR',
+                                'DC_COLD_STORAGE_GATE_HANDLE_BOTTOM',
+                                'DC_COLD_STORAGE_GATE_HANDLE_TOP',
+                                'DC_COLD_STORAGE_GATE_KICK_PLATE',
+                                'DC_COLD_STORAGE_GATE_PANEL',
+                                'DC_COLD_STORAGE_GATE_SEAM_01',
+                                'DC_COLD_STORAGE_GATE_SEAM_02',
+                                'DC_COLD_STORAGE_GATE_SEAM_03',
+                                'DC_LOD1_PARTITION_FRONT',
+                                'DC_LOD1_PARTITION_REAR',
+                                'DC_LOD2_PARTITION',
+                            ]),
+                            // The authored front partition is one solid box
+                            // behind the door. Replace it with a side section
+                            // and header so the 2.92 m opening is truly walkable.
+                            replacementColliders: Object.freeze([
+                                Object.freeze({
+                                    name: 'COLLIDER_DC_PARTITION_FRONT_REMAINDER',
+                                    position: Object.freeze([1, 4.2, 2.76]),
+                                    size: Object.freeze([0.28, 6, 7.78]),
+                                }),
+                                Object.freeze({
+                                    name: 'COLLIDER_DC_PARTITION_GATE_HEADER',
+                                    position: Object.freeze([1, 5.815, -2.59]),
+                                    size: Object.freeze([0.28, 2.77, 2.92]),
+                                }),
+                            ]),
+                        }),
+                    ]),
                     runtimeLighting: Object.freeze({
                         hemisphereSky: 0xeaf6ff,
                         hemisphereGround: 0x394957,
