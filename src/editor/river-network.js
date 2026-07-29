@@ -183,6 +183,70 @@ function makeGeometry(data, { water = false } = {}) {
     return geometry;
 }
 
+// BufferGeometry renders every group as a separate draw call, even when many
+// non-contiguous groups reference the same material. River generation emits
+// ranges in path order because that is the simplest way to build its bands;
+// reorder only the triangle indices afterward so all ranges for one material
+// become contiguous. Vertex attributes and triangle winding stay untouched.
+function batchMaterialGroups(target, sourceGroups, fallbackMaterialIndex = 0) {
+    const source = target.indices;
+    if (!source.length) return [];
+
+    const ranges = [];
+    let coveredUntil = 0;
+    const orderedGroups = [...sourceGroups].sort((a, b) => a.start - b.start);
+    const addRange = (start, end, materialIndex) => {
+        if (end <= start) return;
+        ranges.push({
+            start,
+            end,
+            materialIndex: Number.isInteger(materialIndex) ? materialIndex : fallbackMaterialIndex,
+        });
+    };
+
+    for (const group of orderedGroups) {
+        const declaredStart = THREE.MathUtils.clamp(Math.trunc(group.start), 0, source.length);
+        const declaredEnd = THREE.MathUtils.clamp(
+            declaredStart + Math.max(0, Math.trunc(group.count)),
+            declaredStart,
+            source.length,
+        );
+        if (declaredStart > coveredUntil) {
+            addRange(coveredUntil, declaredStart, fallbackMaterialIndex);
+        }
+        const start = Math.max(coveredUntil, declaredStart);
+        addRange(start, declaredEnd, group.materialIndex);
+        coveredUntil = Math.max(coveredUntil, declaredEnd);
+    }
+    addRange(coveredUntil, source.length, fallbackMaterialIndex);
+
+    const counts = new Map();
+    for (const range of ranges) {
+        counts.set(range.materialIndex, (counts.get(range.materialIndex) ?? 0) + range.end - range.start);
+    }
+
+    const batchedGroups = [];
+    const writeOffsets = new Map();
+    let groupStart = 0;
+    for (const [materialIndex, count] of [...counts].sort(([a], [b]) => a - b)) {
+        batchedGroups.push({ start: groupStart, count, materialIndex });
+        writeOffsets.set(materialIndex, groupStart);
+        groupStart += count;
+    }
+
+    const reordered = new Array(source.length);
+    for (const range of ranges) {
+        let output = writeOffsets.get(range.materialIndex);
+        for (let input = range.start; input < range.end; input += 1) {
+            reordered[output] = source[input];
+            output += 1;
+        }
+        writeOffsets.set(range.materialIndex, output);
+    }
+    target.indices = reordered;
+    return batchedGroups;
+}
+
 function nodeWidth(node, opts) {
     return safeNumber(node.w, opts.width, 1, 40);
 }
@@ -1040,6 +1104,11 @@ export class RiverNetwork {
             groups.push({ start: bedStart, count: bank.indices.length - bedStart, materialIndex: 1 });
         }
 
+        // The path-oriented groups above can number in the hundreds. Sorting
+        // their indices by material reduces them to one group/draw call per
+        // used material without duplicating vertices or changing the surface.
+        const batchedGroups = batchMaterialGroups(bank, groups);
+
         // Terrain materials receive stable XZ projection independent of their
         // source mesh UV unwrap and of transforms on the active scene root.
         this.root.updateMatrixWorld(true);
@@ -1054,7 +1123,9 @@ export class RiverNetwork {
         this.shelfMesh.geometry = makeGeometry(shelf);
         this.bankMesh.geometry = makeGeometry(bank);
         this.bankMesh.material = bankMaterials;
-        for (const group of groups) this.bankMesh.geometry.addGroup(group.start, group.count, group.materialIndex);
+        for (const group of batchedGroups) {
+            this.bankMesh.geometry.addGroup(group.start, group.count, group.materialIndex);
+        }
         this.waterMaterial.uniforms.uSpeed.value = this.opts.flowSpeed;
     }
 

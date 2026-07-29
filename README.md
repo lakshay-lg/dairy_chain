@@ -221,6 +221,12 @@ Carving is expensive, so it runs on the debounced change hook that also rebuilds
 
 Terrain banks clone the material slot from **Ground** and use world-projected bank UVs. If that material is unavailable after a GLB re-export, the branch falls back to Muddy with an editor warning. Collision cuts are likewise restricted to Ground and the river corridor; generated invisible shelves become the knee-deep walking surface while buildings, waterfall terrain, and unrelated meshes keep their collision.
 
+River-bank triangles are reordered by material after generation. All
+non-contiguous bands using the same material therefore share one geometry group
+and one draw call; river length and smoothness no longer multiply bank draw
+calls. A typical Terrain-bank river uses one water draw plus one draw each for
+Ground, shoreline and bed.
+
 **Download Edited GLB** includes visible water, banks, and bed, substitutes a portable standard water material during export, and omits node gizmos, ripple helpers, and collision shelves. Scene JSON remains the authoritative editable format.
 
 ## Project layout
