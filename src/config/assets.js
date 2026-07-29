@@ -17,6 +17,32 @@ export const ASSETS = Object.freeze({
                 lod1: `${ASSET_ROOT}/models/facilities/cold_storage_exterior_lod1.glb`,
                 lod2: `${ASSET_ROOT}/models/facilities/cold_storage_exterior_lod2.glb`,
             }),
+            coldStorageInterior: Object.freeze({
+                core: `${ASSET_ROOT}/models/facilities/cold_storage_dc_interior_core.glb`,
+                lod0: `${ASSET_ROOT}/models/facilities/cold_storage_dc_interior_lod0.glb`,
+                lod1: `${ASSET_ROOT}/models/facilities/cold_storage_dc_interior_lod1.glb`,
+                lod2: `${ASSET_ROOT}/models/facilities/cold_storage_dc_interior_lod2.glb`,
+                contract: Object.freeze({
+                    spawnAnchor: 'DC_INTERIOR_SPAWN_MAIN',
+                    exitTrigger: 'TRIGGER_DC_INTERIOR_EXIT',
+                    exteriorEntryTrigger: 'COLD_STORAGE_GATE_ENTRY_TRIGGER',
+                    exteriorReturnAnchor: 'COLD_STORAGE_EXTERIOR_RETURN_MAIN',
+                    interactionPrefixes: Object.freeze(['INTERACT_DC_']),
+                    screenPrefixes: Object.freeze([
+                        'DISPLAY_DC_',
+                        'DC_LOGISTICS_COMPUTER_SCREEN',
+                    ]),
+                    runtimeLighting: Object.freeze({
+                        hemisphereSky: 0xeaf6ff,
+                        hemisphereGround: 0x394957,
+                        hemisphereIntensity: 0.8,
+                        keyColor: 0xe8f5ff,
+                        keyIntensity: 1,
+                        keyPosition: Object.freeze([8, 18, 10]),
+                        keyTarget: Object.freeze([0, 1, 0]),
+                    }),
+                }),
+            }),
             mccExteriorIndustrial: Object.freeze({
                 core: `${ASSET_ROOT}/models/facilities/mcc_exterior_industrial_core.glb`,
                 lod0: `${ASSET_ROOT}/models/facilities/mcc_exterior_industrial_lod0.glb`,
@@ -38,8 +64,22 @@ export const ASSETS = Object.freeze({
                     exitTrigger: 'TRIGGER_MCC_INTERIOR_EXIT',
                     exteriorEntryTrigger: 'MCC_GATE_ENTRY_TRIGGER',
                     exteriorReturnAnchor: 'MCC_EXTERIOR_RETURN_MAIN',
-                    interactionPrefixes: Object.freeze(['MCC_']),
-                    screenPrefixes: Object.freeze(['DISPLAY_']),
+                    interactionPrefixes: Object.freeze(['INTERACT_MCC_']),
+                    screenPrefixes: Object.freeze(['DISPLAY_MCC_', 'SCREEN_MCC_']),
+                    // The authored marker sits only ~1 m inside the front wall.
+                    // Step into the room before framing the third-person camera,
+                    // otherwise some exterior camera headings start inside it.
+                    spawnOffset: Object.freeze([0, 0, -1.5]),
+                    entryCameraOffset: Object.freeze([0, 2.2, 2]),
+                    runtimeLighting: Object.freeze({
+                        hemisphereSky: 0xf4f7ff,
+                        hemisphereGround: 0x454b52,
+                        hemisphereIntensity: 0.7,
+                        keyColor: 0xfff4dd,
+                        keyIntensity: 0.9,
+                        keyPosition: Object.freeze([12, 18, 8]),
+                        keyTarget: Object.freeze([-4, 1, 0]),
+                    }),
                 }),
             }),
             mppExterior: Object.freeze({
@@ -65,6 +105,20 @@ export const ASSETS = Object.freeze({
                     focusPrefixes: Object.freeze(['FOCUS_MPP_']),
                     screenPrefixes: Object.freeze(['SCREEN_MPP_']),
                     tierFallbacks: Object.freeze({ 1: 2 }),
+                    openPassages: Object.freeze([
+                        Object.freeze({
+                            id: 'cold-storage-airlock',
+                            colliderNames: Object.freeze([
+                                'COLLIDER_MPP_COLD_AIRLOCK_INNER_DOOR',
+                                'COLLIDER_MPP_COLD_AIRLOCK_OUTER_DOOR',
+                            ]),
+                            visualNames: Object.freeze([
+                                'MPP_COLD_AIRLOCK_INNER_DOOR',
+                                'MPP_COLD_AIRLOCK_OUTER_DOOR',
+                                'MPP_LOD2_AIRLOCK_PROXY',
+                            ]),
+                        }),
+                    ]),
                     runtimeLighting: Object.freeze({
                         hemisphereSky: 0xf4f7ff,
                         hemisphereGround: 0x46515b,

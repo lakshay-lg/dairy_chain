@@ -25,6 +25,8 @@ const DEFAULT_CONTRACT = Object.freeze({
     focusPrefixes: Object.freeze([]),
     screenPrefixes: Object.freeze(['DISPLAY_']),
     tierFallbacks: Object.freeze({}),
+    spawnOffset: Object.freeze([0, 0, 0]),
+    entryCameraOffset: null,
 });
 
 function isCollider(object) {
@@ -135,15 +137,42 @@ function createRuntimeLighting(config) {
     return rig;
 }
 
+// Some authored doors are prepared for later animation but need to begin open
+// in the current gameplay build. Keep that decision in the per-asset contract:
+// collision and visuals change together, while pivots remain discoverable for
+// a future interactive door controller.
+function applyOpenPassages(core, visual, passages = []) {
+    const states = [];
+    for (const passage of passages) {
+        const disabledColliderNames = [];
+        const hiddenVisualNames = [];
+        for (const name of passage.colliderNames ?? []) {
+            const collider = core.getObjectByName(name);
+            if (!collider) continue;
+            collider.userData.ignoreCollision = true;
+            disabledColliderNames.push(name);
+        }
+        for (const name of passage.visualNames ?? []) {
+            const object = visual.getObjectByName(name);
+            if (!object) continue;
+            object.visible = false;
+            hiddenVisualNames.push(name);
+        }
+        states.push({
+            id: passage.id,
+            disabledColliderNames,
+            hiddenVisualNames,
+        });
+    }
+    return states;
+}
+
 /**
  * Interaction anchors.
  *
- * NOTE ON NAMING: the integration brief specified an `INTERACT_` prefix, but no
- * node in mcc_interior_core.glb uses one. The anchors are authored as bare
- * `MCC_*` names (MCC_WEIGH_BATCH, MCC_SAMPLE_DRAW, MCC_ANALYZER_TEST, ...),
- * which map one-to-one onto the production processes the brief lists. We match
- * those and exclude the reserved prefixes rather than invent a prefix that
- * matches nothing in the asset.
+ * Each facility contract declares its authoritative prefixes (`INTERACT_MCC_`,
+ * `INTERACT_DC_`, or `INTERACT_MPP_`). Reserved collider, trigger, focus, and
+ * pivot nodes are excluded so interaction code only receives gameplay anchors.
  */
 function collectNamedObjects(root, prefixes, {
     meshesOnly = false,
@@ -217,6 +246,7 @@ export class FacilityInterior {
         this.screens = new Map();
         this.pivots = new Map();
         this.lighting = null;
+        this.openPassages = [];
         this.spawn = null;
         this.exitTrigger = null;
         this.loadedFiles = [];
@@ -272,6 +302,15 @@ export class FacilityInterior {
         this.group.add(visual);
         this.lighting = createRuntimeLighting(this.contract.runtimeLighting);
         if (this.lighting) this.group.add(this.lighting);
+        this.openPassages = applyOpenPassages(
+            core,
+            visual,
+            this.contract.openPassages,
+        );
+        const disabledColliders = new Set(
+            this.openPassages.flatMap((passage) => passage.disabledColliderNames),
+        );
+        this.colliders = this.colliders.filter((collider) => !disabledColliders.has(collider.name));
         this.core = core;
         this.visual = visual;
         this.loadedFiles = [corePath, visualPath];
@@ -314,7 +353,14 @@ export class FacilityInterior {
     spawnPosition(target = new THREE.Vector3()) {
         if (!this.spawn) return null;
         this.spawn.updateWorldMatrix(true, false);
-        return this.spawn.getWorldPosition(target);
+        this.spawn.getWorldPosition(target);
+        const offset = this.contract.spawnOffset;
+        if (Array.isArray(offset) && offset.length >= 3) {
+            target.x += Number(offset[0]) || 0;
+            target.y += Number(offset[1]) || 0;
+            target.z += Number(offset[2]) || 0;
+        }
+        return target;
     }
 
     getDebugState() {
@@ -333,6 +379,11 @@ export class FacilityInterior {
             screenNames: [...this.screens.keys()],
             pivotCount: this.pivots.size,
             runtimeLightCount: this.lighting?.children.filter((object) => object.isLight).length ?? 0,
+            openPassages: this.openPassages.map((passage) => ({
+                id: passage.id,
+                disabledColliderNames: [...passage.disabledColliderNames],
+                hiddenVisualNames: [...passage.hiddenVisualNames],
+            })),
         };
     }
 
@@ -353,6 +404,7 @@ export class FacilityInterior {
         this.pivots.clear();
         this.lighting?.clear();
         this.lighting = null;
+        this.openPassages = [];
         this.spawn = null;
         this.exitTrigger = null;
         this.loadedFiles = [];
@@ -547,7 +599,12 @@ export class FacilityInteriorTransition {
         this.interior = interior;
         this.activeId = id;
         const spawn = interior.spawnPosition();
-        if (spawn) this.placePlayer(spawn);
+        if (spawn) {
+            this.placePlayer(spawn, {
+                id,
+                cameraOffset: interior.contract.entryCameraOffset,
+            });
+        }
         else console.warn(`[interior] ${id}: no spawn anchor, player left at current position`);
 
         this.setState('interior');

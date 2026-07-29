@@ -49,11 +49,19 @@ try {
         return {
             isTouch: window.__farmIsTouch === true,
             backingRatio: canvas ? Math.round((canvas.width / canvas.clientWidth) * 100) / 100 : null,
+            configuredRatio: window.getGraphicsState?.().pixelRatio ?? null,
             viewportMeta: document.querySelector('meta[name="viewport"]')?.getAttribute('content') || '',
         };
     });
     assert(t1.isTouch, `expected touch detection true, got ${t1.isTouch}`);
-    assert(t1.backingRatio === 2, `expected DPR clamp to 2, got ${t1.backingRatio}`);
+    assert(
+        t1.backingRatio >= 0.5 && t1.backingRatio <= 2,
+        `mobile backing ratio must stay in the supported 0.5-2 range, got ${t1.backingRatio}`,
+    );
+    assert(
+        Math.abs(t1.backingRatio - t1.configuredRatio) < 0.01,
+        `canvas backing ratio ${t1.backingRatio} must match the active graphics preset ${t1.configuredRatio}`,
+    );
     assert(t1.viewportMeta.includes('user-scalable=no'), `viewport meta missing user-scalable=no: "${t1.viewportMeta}"`);
 
     // === Task 2 checks: overlay + joystick math ===

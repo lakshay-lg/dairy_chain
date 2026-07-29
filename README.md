@@ -75,23 +75,40 @@ For future interiors, add empty objects to the interior GLB with names beginning
 
 ## Facility interiors
 
-The Original Main Map has enterable MCC and MPP facilities. Their exterior
-cores stream near the player; crossing the named gate swaps the full exterior
-environment for one complete interior quality tier. `window.getFacilityInteriorState()`
-reports the registered gates, transition state, active interior, selected tier,
-collider/anchor counts, and loaded files. Run `npm run test:interior` for the
-headless asset-contract and enter/exit lifecycle check.
+The Original Main Map has enterable MCC, Cold Storage/DC, and MPP facilities.
+Their exterior cores stream near the player; crossing the named gate swaps the
+full exterior environment for one complete interior quality tier.
+`window.getFacilityInteriorState()` reports the registered gates, transition
+state, active interior, selected tier, collider/anchor counts, opened passages,
+and loaded files. Run `npm run test:interior` for the headless asset-contract,
+navigation, and enter/exit lifecycle checks.
 
 For a quick development preview after the current scene has finished loading,
-run
-`await __enterFacilityInterior('mppInterior')`; return with
-`await __exitFacilityInterior()`. Normal gameplay still enters only by crossing
-the streamed exterior gate.
+run one of:
 
-The MPP uses `mpp_interior_core.glb` plus either `mpp_interior_lod0.glb` or
-`mpp_interior_lod2.glb`. The source intentionally has no LOD1, so mid-range and
-lower graphics profiles select LOD2. Interior process simulation, animated
-equipment, screen content, and door interlocks remain future gameplay work.
+```js
+await __enterFacilityInterior('mccInterior');
+await __enterFacilityInterior('coldStorageInterior');
+await __enterFacilityInterior('mppInterior');
+```
+
+Return with `await __exitFacilityInterior()`. Normal gameplay still enters only
+by crossing the streamed exterior gate.
+
+The finalized runtime sets have these visual triangle budgets:
+
+| Facility | LOD0 | LOD1 | LOD2 |
+| --- | ---: | ---: | ---: |
+| MCC | 37,840 | 2,540 | 1,620 |
+| Cold Storage/DC | 247,080 | 228 | 108 |
+| MPP | 142,760 | — | 27,084 |
+
+MPP has no LOD1, so mid-range and lower graphics profiles select LOD2. Its cold
+room is currently reachable through an initially-open airlock: the two authored
+door colliders and their matching visual leaves/proxy are disabled together by
+the MPP asset contract. The pivots remain available for a future animated door
+interlock. Interior process simulation, animated equipment, and screen content
+remain future gameplay work.
 
 ## Graphics quality
 

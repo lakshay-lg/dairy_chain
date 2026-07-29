@@ -1383,13 +1383,23 @@ function resetMountainRiverRuntime() {
 
 // Same camera/controller bookkeeping as the mountain-river spawn, for any
 // arbitrary world position (interior spawn, exterior return anchor).
-function placePlayerAtWorldPosition(position) {
+function placePlayerAtWorldPosition(position, cameraOffset = null) {
     const sceneDelta = position.clone().sub(playerMesh.position);
     playerMesh.position.copy(position);
     playerCollider.position.copy(position);
     controller.reset();
-    camera.position.add(sceneDelta);
-    controls.target.add(sceneDelta);
+    if (Array.isArray(cameraOffset) && cameraOffset.length >= 3) {
+        camera.position.copy(position).add(new THREE.Vector3(
+            Number(cameraOffset[0]) || 0,
+            Number(cameraOffset[1]) || 0,
+            Number(cameraOffset[2]) || 0,
+        ));
+        controls.target.copy(position);
+        controls.target.y += cameraSettings.targetHeight;
+    } else {
+        camera.position.add(sceneDelta);
+        controls.target.add(sceneDelta);
+    }
     playerMotion.reset();
     followCamera.syncFromCurrent();
     buddyController.relocateNearTarget();
@@ -1906,8 +1916,8 @@ interiorTransition = new FacilityInteriorTransition({
         envSettings.sceneFile = SCENES.ORIGINAL_MAIN_MAP;
         loadScene(SCENES.ORIGINAL_MAIN_MAP);
     }),
-    placePlayer: (position) => {
-        placePlayerAtWorldPosition(position);
+    placePlayer: (position, { cameraOffset = null } = {}) => {
+        placePlayerAtWorldPosition(position, cameraOffset);
         // The interior's COLLIDER_* volumes are the only walkable surface here.
         rebuildActiveWorldCollider();
         controller.reset();

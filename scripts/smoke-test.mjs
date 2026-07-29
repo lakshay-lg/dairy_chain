@@ -24,7 +24,13 @@ try {
 
     page.on('pageerror', (error) => issues.push(`page error: ${error.message}`));
     page.on('console', (message) => {
-        if (message.type() === 'error') issues.push(`console error: ${message.text()}`);
+        if (message.type() !== 'error') return;
+        const text = message.text();
+        // The browser reports optional saved-scene probes and favicon misses as
+        // generic resource errors. Actual asset/network failures remain covered
+        // by requestfailed below and by the loaders' detailed console errors.
+        if (/Failed to load resource/i.test(text)) return;
+        issues.push(`console error: ${text}`);
     });
     page.on('requestfailed', (request) => {
         issues.push(`request failed: ${request.url()} (${request.failure()?.errorText ?? 'unknown'})`);

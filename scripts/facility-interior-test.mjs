@@ -85,10 +85,15 @@ try {
 
         // Every collider must come from the core, and nothing from the visual.
         let visualMeshes = 0;
+        let visualTriangles = 0;
         let visualCollidable = 0;
         interior.visual.traverse((o) => {
             if (!o.isMesh) return;
             visualMeshes += 1;
+            const vertexCount = o.geometry?.index?.count
+                ?? o.geometry?.attributes?.position?.count
+                ?? 0;
+            visualTriangles += vertexCount / 3;
             if (!o.userData.ignoreCollision) visualCollidable += 1;
         });
         const collidersInCore = interior.colliders.every((c) => {
@@ -141,32 +146,37 @@ try {
         const parentBefore = interior.group.parent !== null;
         interior.dispose();
 
-        const inspectMpp = async (requestedTier) => {
-            const mpp = new FacilityInterior({
-                id: 'mppInterior',
-                assets: rebase(ASSETS.models.facilities.mppInterior),
+        const inspectFacility = async (id, assetDefinition, requestedTier) => {
+            const facility = new FacilityInterior({
+                id,
+                assets: rebase(assetDefinition),
                 loader,
                 tier: requestedTier,
             });
-            scene.add(mpp.group);
-            const loaded = await mpp.load();
+            scene.add(facility.group);
+            const loaded = await facility.load();
             if (!loaded) return { loaded: false };
 
             let visualMeshCount = 0;
+            let visualTriangles = 0;
             let visualCollidable = 0;
             let embeddedLights = 0;
             let embeddedCameras = 0;
             const materials = new Set();
             const textures = new Set();
-            for (const assetRoot of [mpp.core, mpp.visual]) {
+            for (const assetRoot of [facility.core, facility.visual]) {
                 assetRoot.traverse((object) => {
                     if (object.isLight) embeddedLights += 1;
                     if (object.isCamera) embeddedCameras += 1;
                 });
             }
-            mpp.visual.traverse((object) => {
+            facility.visual.traverse((object) => {
                 if (!object.isMesh) return;
                 visualMeshCount += 1;
+                const vertexCount = object.geometry?.index?.count
+                    ?? object.geometry?.attributes?.position?.count
+                    ?? 0;
+                visualTriangles += vertexCount / 3;
                 if (!object.userData.ignoreCollision) visualCollidable += 1;
                 const objectMaterials = Array.isArray(object.material)
                     ? object.material
@@ -180,24 +190,55 @@ try {
                 }
             });
 
-            const spawnPosition = mpp.spawnPosition(new THREE.Vector3());
-            const bounds = new THREE.Box3().setFromObject(mpp.group);
+            const spawnPosition = facility.spawnPosition(new THREE.Vector3());
+            const bounds = new THREE.Box3().setFromObject(facility.group);
             const size = bounds.getSize(new THREE.Vector3());
-            const debug = mpp.getDebugState();
+            const debug = facility.getDebugState();
             const transform = {
-                position: mpp.group.position.toArray(),
-                rotation: mpp.group.rotation.toArray().slice(0, 3),
-                scale: mpp.group.scale.toArray(),
+                position: facility.group.position.toArray(),
+                rotation: facility.group.rotation.toArray().slice(0, 3),
+                scale: facility.group.scale.toArray(),
             };
-            const exitTriggerName = mpp.exitTrigger?.name ?? null;
+            const exitTriggerName = facility.exitTrigger?.name ?? null;
             const visualCollisionNames = [];
-            mpp.visual.traverse((object) => {
+            facility.visual.traverse((object) => {
                 if (object.isMesh && !object.userData.ignoreCollision) {
                     visualCollisionNames.push(object.name);
                 }
             });
 
-            mpp.dispose();
+            // The MPP cold room is reached through the airlock at z=-10.
+            // Probe a player-width corridor through both authored doors, then
+            // prove that the destination still has a collidable floor.
+            const airlockBlockers = [];
+            let coldFloorHit = null;
+            if (id === 'mppInterior') {
+                const raycaster = new THREE.Raycaster();
+                for (const z of [-10.3, -10, -9.7]) {
+                    for (const y of [0.7, 1.7]) {
+                        raycaster.set(
+                            new THREE.Vector3(-2, y, z),
+                            new THREE.Vector3(-1, 0, 0),
+                        );
+                        raycaster.far = 10;
+                        const blocking = raycaster
+                            .intersectObject(facility.core, true)
+                            .find((hit) => !hit.object.userData.ignoreCollision);
+                        if (blocking) airlockBlockers.push(blocking.object.name);
+                    }
+                }
+                raycaster.set(
+                    new THREE.Vector3(-10, 4, -10),
+                    new THREE.Vector3(0, -1, 0),
+                );
+                raycaster.far = 8;
+                coldFloorHit = raycaster
+                    .intersectObject(facility.core, true)
+                    .find((hit) => !hit.object.userData.ignoreCollision)
+                    ?.object?.name ?? null;
+            }
+
+            facility.dispose();
             return {
                 loaded,
                 requestedTier,
@@ -207,6 +248,7 @@ try {
                 exitTriggerName,
                 size: size.toArray(),
                 visualMeshCount,
+                visualTriangles,
                 visualCollidable,
                 visualCollisionNames,
                 embeddedLights,
@@ -217,14 +259,50 @@ try {
                     const source = texture.source?.data ?? texture.image;
                     return !source || (source.width > 0 && source.height > 0);
                 }),
-                disposed: mpp.core === null && mpp.visual === null && !mpp.group.parent,
+                airlockBlockers,
+                coldFloorHit,
+                disposed: facility.core === null && facility.visual === null && !facility.group.parent,
             };
         };
 
+        const mccMedium = await inspectFacility(
+            'mccInterior',
+            ASSETS.models.facilities.mccInterior,
+            1,
+        );
+        const mccLow = await inspectFacility(
+            'mccInterior',
+            ASSETS.models.facilities.mccInterior,
+            2,
+        );
+        const coldHigh = await inspectFacility(
+            'coldStorageInterior',
+            ASSETS.models.facilities.coldStorageInterior,
+            0,
+        );
+        const coldMedium = await inspectFacility(
+            'coldStorageInterior',
+            ASSETS.models.facilities.coldStorageInterior,
+            1,
+        );
+        const coldLow = await inspectFacility(
+            'coldStorageInterior',
+            ASSETS.models.facilities.coldStorageInterior,
+            2,
+        );
+
         // MPP deliberately has no LOD1. High quality gets LOD0; a requested
         // medium tier must resolve to its complete mobile LOD2 alternative.
-        const mppHigh = await inspectMpp(0);
-        const mppMedium = await inspectMpp(1);
+        const mppHigh = await inspectFacility(
+            'mppInterior',
+            ASSETS.models.facilities.mppInterior,
+            0,
+        );
+        const mppMedium = await inspectFacility(
+            'mppInterior',
+            ASSETS.models.facilities.mppInterior,
+            1,
+        );
 
         return {
             ok,
@@ -234,6 +312,7 @@ try {
             parentAfterDispose: interior.group.parent !== null,
             colliderEvents,
             visualMeshes,
+            visualTriangles,
             visualCollidable,
             collidersInCore,
             state,
@@ -244,6 +323,11 @@ try {
             blockingByDirection,
             coreAfterDispose: interior.core,
             interactionsAfterDispose: interior.anchors.size,
+            mccMedium,
+            mccLow,
+            coldHigh,
+            coldMedium,
+            coldLow,
             mppHigh,
             mppMedium,
         };
@@ -259,10 +343,14 @@ try {
     check(result.state.colliderCount > 0, 'interior must register COLLIDER_* nodes');
     check(result.collidersInCore === true, 'every collider must come from the interior core');
     check(result.visualMeshes > 0, 'the visual tier should contain meshes');
+    check(result.visualTriangles === 37_840, `MCC LOD0 should contain 37,840 triangles, got ${result.visualTriangles}`);
     check(result.visualCollidable === 0, `visual meshes must never be collidable, ${result.visualCollidable} were`);
     check(result.hasSpawn === true, 'MCC_INTERIOR_SPAWN_MAIN must resolve to a world position');
-    check(result.state.interactionCount > 0, 'interaction anchors must be registered');
-    check(result.state.screenCount > 0, 'DISPLAY_* screen meshes must be discoverable by name');
+    check(result.state.colliderCount === 41, `MCC must register 41 core colliders, got ${result.state.colliderCount}`);
+    check(result.state.interactionCount === 17, `MCC must register 17 INTERACT_MCC_* anchors, got ${result.state.interactionCount}`);
+    check(result.state.screenCount === 9, `MCC LOD0 must expose 9 display/screen meshes, got ${result.state.screenCount}`);
+    check(result.state.pivotCount === 11, `MCC must register 11 animation pivots, got ${result.state.pivotCount}`);
+    check(result.state.runtimeLightCount === 2, `MCC must install two runtime lights, got ${result.state.runtimeLightCount}`);
     check(result.state.loadedFiles.length === 2, `expected core + one visual tier, got ${result.state.loadedFiles.length}`);
     check(
         result.state.loadedFiles.some((f) => f.includes('mcc_interior_lod0')),
@@ -294,9 +382,55 @@ try {
     check(result.coreAfterDispose === null, 'dispose() must clear the core reference');
     check(result.interactionsAfterDispose === 0, 'dispose() must clear interaction registrations');
 
+    for (const [label, mcc, expectedTier, expectedTriangles] of [
+        ['medium', result.mccMedium, 1, 2_540],
+        ['low', result.mccLow, 2, 1_620],
+    ]) {
+        check(mcc.loaded === true, `MCC ${label} tier must load`);
+        check(mcc.debug.tier === expectedTier, `MCC ${label} should use LOD${expectedTier}, got LOD${mcc.debug.tier}`);
+        check(mcc.visualTriangles === expectedTriangles, `MCC LOD${expectedTier} should contain ${expectedTriangles} triangles, got ${mcc.visualTriangles}`);
+        check(mcc.debug.colliderCount === 41, `MCC ${label} must register 41 colliders, got ${mcc.debug.colliderCount}`);
+        check(mcc.debug.interactionCount === 17, `MCC ${label} must register 17 interaction anchors, got ${mcc.debug.interactionCount}`);
+        check(mcc.debug.pivotCount === 11, `MCC ${label} must register 11 pivots, got ${mcc.debug.pivotCount}`);
+        check(mcc.debug.runtimeLightCount === 2, `MCC ${label} must install two runtime lights, got ${mcc.debug.runtimeLightCount}`);
+        check(mcc.visualCollidable === 0, `MCC ${label} visual geometry must be non-collidable`);
+        check(mcc.disposed === true, `MCC ${label} must release and detach cleanly`);
+    }
+
+    for (const [label, cold, expectedTier, expectedTriangles, expectedScreens] of [
+        ['high', result.coldHigh, 0, 247_080, 4],
+        ['medium', result.coldMedium, 1, 228, 0],
+        ['low', result.coldLow, 2, 108, 0],
+    ]) {
+        check(cold.loaded === true, `Cold Storage/DC ${label} tier must load`);
+        check(cold.debug.tier === expectedTier, `Cold Storage/DC ${label} should use LOD${expectedTier}, got LOD${cold.debug.tier}`);
+        check(cold.visualTriangles === expectedTriangles, `Cold Storage/DC LOD${expectedTier} should contain ${expectedTriangles} triangles, got ${cold.visualTriangles}`);
+        check(cold.debug.colliderCount === 25, `Cold Storage/DC ${label} must register 25 colliders, got ${cold.debug.colliderCount}`);
+        check(cold.debug.interactionCount === 2, `Cold Storage/DC ${label} must register 2 interaction anchors, got ${cold.debug.interactionCount}`);
+        check(cold.debug.pivotCount === 5, `Cold Storage/DC ${label} must register 5 pivots, got ${cold.debug.pivotCount}`);
+        check(cold.debug.screenCount === expectedScreens, `Cold Storage/DC ${label} should expose ${expectedScreens} screen meshes, got ${cold.debug.screenCount}`);
+        check(cold.debug.runtimeLightCount === 2, `Cold Storage/DC ${label} must install two runtime lights, got ${cold.debug.runtimeLightCount}`);
+        check(cold.visualCollidable === 0, `Cold Storage/DC ${label} visual geometry must be non-collidable`);
+        check(cold.exitTriggerName === 'TRIGGER_DC_INTERIOR_EXIT', `Cold Storage/DC ${label} exit trigger was not resolved`);
+        check(cold.embeddedLights === 0, `Cold Storage/DC ${label} must rely on runtime lighting`);
+        check(cold.embeddedCameras === 0, `Cold Storage/DC ${label} must not import authoring cameras`);
+        check(cold.disposed === true, `Cold Storage/DC ${label} must release and detach cleanly`);
+        check(
+            cold.spawnPosition
+                && Math.abs(cold.spawnPosition[0] - 12.25) < 1e-4
+                && Math.abs(cold.spawnPosition[1] - 1.22) < 1e-4
+                && Math.abs(cold.spawnPosition[2] - 5.25) < 1e-4,
+            `Cold Storage/DC ${label} spawn transform is incorrect: ${JSON.stringify(cold.spawnPosition)}`,
+        );
+        check(
+            cold.debug.loadedFiles.some((path) => path.includes(`cold_storage_dc_interior_lod${expectedTier}.glb`)),
+            `Cold Storage/DC ${label} loaded the wrong visual: ${cold.debug.loadedFiles.join(', ')}`,
+        );
+    }
+
     for (const [label, mpp] of [['high', result.mppHigh], ['medium', result.mppMedium]]) {
         check(mpp.loaded === true, `MPP ${label} tier must load`);
-        check(mpp.debug.colliderCount === 41, `MPP ${label} must register 41 core colliders, got ${mpp.debug.colliderCount}`);
+        check(mpp.debug.colliderCount === 39, `MPP ${label} must register 39 active colliders after opening the two airlock doors, got ${mpp.debug.colliderCount}`);
         check(mpp.debug.interactionCount === 18, `MPP ${label} must register 18 INTERACT_MPP_* anchors, got ${mpp.debug.interactionCount}`);
         check(mpp.debug.focusCount === 5, `MPP ${label} must register 5 FOCUS_MPP_* anchors, got ${mpp.debug.focusCount}`);
         check(mpp.debug.pivotCount === 16, `MPP ${label} must register 16 animation pivots, got ${mpp.debug.pivotCount}`);
@@ -310,6 +444,19 @@ try {
         check(mpp.textureCount > 0, `MPP ${label} must load its embedded material atlases`);
         check(mpp.texturesReady === true, `MPP ${label} contains an undecoded material texture`);
         check(mpp.disposed === true, `MPP ${label} must release and detach cleanly`);
+        check(mpp.debug.openPassages?.length === 1, `MPP ${label} must configure its cold-room airlock passage`);
+        check(
+            mpp.debug.openPassages?.[0]?.disabledColliderNames?.length === 2,
+            `MPP ${label} must disable both airlock door colliders: ${JSON.stringify(mpp.debug.openPassages)}`,
+        );
+        check(
+            mpp.airlockBlockers.length === 0,
+            `MPP ${label} cold-room airlock must have a player-width clear path, blocked by ${JSON.stringify(mpp.airlockBlockers)}`,
+        );
+        check(
+            mpp.coldFloorHit === 'COLLIDER_MPP_COLD_FLOOR',
+            `MPP ${label} cold room must retain a walkable floor, hit ${mpp.coldFloorHit}`,
+        );
         check(
             mpp.transform.position.every((value) => Math.abs(value) < 1e-9)
                 && mpp.transform.rotation.every((value) => Math.abs(value) < 1e-9)
@@ -331,14 +478,24 @@ try {
         );
     }
     check(result.mppHigh.debug.tier === 0, `MPP high quality should use LOD0, got LOD${result.mppHigh.debug.tier}`);
+    check(result.mppHigh.visualTriangles === 142_760, `MPP LOD0 should contain 142,760 triangles, got ${result.mppHigh.visualTriangles}`);
     check(result.mppHigh.debug.screenCount === 10, `MPP LOD0 should expose 10 SCREEN_MPP_* meshes, got ${result.mppHigh.debug.screenCount}`);
+    check(
+        result.mppHigh.debug.openPassages?.[0]?.hiddenVisualNames?.length === 2,
+        `MPP LOD0 must hide both opened door leaves: ${JSON.stringify(result.mppHigh.debug.openPassages)}`,
+    );
     check(
         result.mppHigh.debug.loadedFiles.some((path) => path.includes('mpp_interior_lod0.glb')),
         `MPP high quality loaded the wrong visual: ${result.mppHigh.debug.loadedFiles.join(', ')}`,
     );
     check(result.mppMedium.debug.requestedTier === 1, 'MPP medium test must exercise requested tier 1');
     check(result.mppMedium.debug.tier === 2, `MPP requested tier 1 must fall back to LOD2, got LOD${result.mppMedium.debug.tier}`);
+    check(result.mppMedium.visualTriangles === 27_084, `MPP LOD2 should contain 27,084 triangles, got ${result.mppMedium.visualTriangles}`);
     check(result.mppMedium.debug.screenCount === 0, `MPP LOD2 intentionally contains no screen meshes, got ${result.mppMedium.debug.screenCount}`);
+    check(
+        result.mppMedium.debug.openPassages?.[0]?.hiddenVisualNames?.includes('MPP_LOD2_AIRLOCK_PROXY'),
+        `MPP LOD2 must hide its consolidated airlock proxy: ${JSON.stringify(result.mppMedium.debug.openPassages)}`,
+    );
     check(
         result.mppMedium.debug.loadedFiles.some((path) => path.includes('mpp_interior_lod2.glb')),
         `MPP medium quality must load LOD2: ${result.mppMedium.debug.loadedFiles.join(', ')}`,
@@ -425,11 +582,15 @@ try {
         out.fallbackPosition = fallback.worldPosition;
         out.fallbackReason = fallback.fallback ?? null;
 
-        // Both facility gates may be streamed at once. Registering MPP must not
-        // replace MCC, and crossing the MPP marker must select mppInterior.
+        // All facility gates may be streamed at once. Registering MPP and Cold
+        // Storage/DC must not replace MCC, and crossing a marker must select
+        // the matching interior.
         const mppMarker = new THREE.Object3D();
         mppMarker.position.set(-10, 0.1, 5);
         world.add(mppMarker);
+        const coldMarker = new THREE.Object3D();
+        coldMarker.position.set(15, 0.1, -8);
+        world.add(coldMarker);
         world.updateMatrixWorld(true);
         const enteredIds = [];
         const tMulti = new FacilityInteriorTransition({
@@ -437,6 +598,7 @@ try {
             interiors: {
                 mccInterior: { contract: { exteriorReturnAnchor: 'MCC_EXTERIOR_RETURN_MAIN' } },
                 mppInterior: { contract: { exteriorReturnAnchor: 'MPP_EXTERIOR_RETURN_MAIN' } },
+                coldStorageInterior: { contract: { exteriorReturnAnchor: 'COLD_STORAGE_EXTERIOR_RETURN_MAIN' } },
             },
             enterEnvironment: async () => {}, exitEnvironment: async () => {}, placePlayer: () => {},
         });
@@ -447,6 +609,7 @@ try {
         };
         tMulti.watchEntryTrigger('mccInterior', marker, anchor);
         tMulti.watchEntryTrigger('mppInterior', mppMarker, null);
+        tMulti.watchEntryTrigger('coldStorageInterior', coldMarker, null);
         out.registeredEntryIds = tMulti.getDebugState().watchingEntryTriggers;
         tMulti.update(P(30, 1, 30));                  // outside both -> arm
         tMulti.update(P(-10, 1, 5));                  // cross MPP gate
@@ -481,10 +644,11 @@ try {
     );
     check(triggers.fallbackReason === 'player-position', 'the fallback must be reported, not silent');
     check(
-        triggers.registeredEntryIds?.length === 2
+        triggers.registeredEntryIds?.length === 3
             && triggers.registeredEntryIds.includes('mccInterior')
-            && triggers.registeredEntryIds.includes('mppInterior'),
-        `MCC and MPP entry triggers must coexist, got ${JSON.stringify(triggers.registeredEntryIds)}`,
+            && triggers.registeredEntryIds.includes('mppInterior')
+            && triggers.registeredEntryIds.includes('coldStorageInterior'),
+        `MCC, MPP, and Cold Storage/DC entry triggers must coexist, got ${JSON.stringify(triggers.registeredEntryIds)}`,
     );
     check(
         triggers.enteredIds?.length === 1 && triggers.enteredIds[0] === 'mppInterior',
@@ -493,6 +657,9 @@ try {
 
     // --- complete MPP enter/exit lifecycle --------------------------------
     const lifecycle = await page.evaluate(async () => {
+        // Isolate the requested graphics-profile floor from the headless
+        // browser's host-dependent deviceMemory report.
+        Object.defineProperty(navigator, 'deviceMemory', { value: 8, configurable: true });
         const THREE = await import('three');
         const { GLTFLoader } = await import('https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js');
         const { FacilityInteriorTransition } = await import('/src/systems/environment/facility-interior.js');
@@ -595,15 +762,146 @@ try {
         `MPP lifecycle did not emit all expected states: ${JSON.stringify(lifecycle.stateChanges)}`,
     );
 
+    // --- complete Cold Storage/DC enter/exit lifecycle ---------------------
+    const coldLifecycle = await page.evaluate(async () => {
+        // Medium graphics on a capable device should select the authored LOD1.
+        Object.defineProperty(navigator, 'deviceMemory', { value: 8, configurable: true });
+        const THREE = await import('three');
+        const { GLTFLoader } = await import('https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js');
+        const { FacilityInteriorTransition } = await import('/src/systems/environment/facility-interior.js');
+        const { ASSETS } = await import('/src/config/assets.js');
+
+        const rebase = (paths) => Object.fromEntries(
+            Object.entries(paths).map(([key, value]) => [
+                key,
+                typeof value === 'string' ? value.replace(/^\.\//, '/') : value,
+            ]),
+        );
+        const appScene = new THREE.Group();
+        const exterior = new THREE.Group();
+        exterior.position.set(20, 0, 40);
+        appScene.add(exterior);
+        const gate = new THREE.Object3D();
+        gate.position.set(12.8, 0.12, 18.8);
+        exterior.add(gate);
+        const returnAnchor = new THREE.Object3D();
+        returnAnchor.position.set(12.8, 0.12, 21.7);
+        exterior.add(returnAnchor);
+        exterior.updateMatrixWorld(true);
+
+        let enterCalls = 0;
+        let exitCalls = 0;
+        let returnedState = null;
+        const placedAt = new THREE.Vector3();
+        const stateChanges = [];
+        const transition = new FacilityInteriorTransition({
+            scene: appScene,
+            loader: new GLTFLoader(),
+            interiors: {
+                coldStorageInterior: rebase(ASSETS.models.facilities.coldStorageInterior),
+            },
+            getQualityTier: () => 1,
+            enterEnvironment: async () => {
+                enterCalls += 1;
+                exterior.removeFromParent();
+            },
+            exitEnvironment: async (state) => {
+                exitCalls += 1;
+                returnedState = state;
+            },
+            placePlayer: (position) => placedAt.copy(position),
+            onStateChange: (state) => stateChanges.push(state),
+        });
+        transition.watchEntryTrigger('coldStorageInterior', gate, returnAnchor);
+        const enterOk = await transition.enter('coldStorageInterior');
+        const during = transition.getDebugState();
+        const childrenDuring = appScene.children.map((child) => child.name);
+
+        let geometryDisposed = false;
+        transition.interior?.visual?.traverse((object) => {
+            if (geometryDisposed || !object.geometry) return;
+            object.geometry.addEventListener('dispose', () => { geometryDisposed = true; });
+        });
+
+        const exitOk = await transition.exit();
+        const after = transition.getDebugState();
+        return {
+            enterOk,
+            exitOk,
+            enterCalls,
+            exitCalls,
+            returnedState,
+            placedAt: placedAt.toArray(),
+            stateChanges,
+            during,
+            after,
+            childrenDuring,
+            childrenAfter: appScene.children.map((child) => child.name),
+            geometryDisposed,
+        };
+    });
+
+    check(coldLifecycle.enterOk === true && coldLifecycle.exitOk === true, 'Cold Storage/DC enter and exit should both complete successfully');
+    check(
+        coldLifecycle.enterCalls === 1 && coldLifecycle.exitCalls === 1,
+        `Cold Storage/DC environment callbacks should run once each: ${JSON.stringify(coldLifecycle)}`,
+    );
+    check(
+        coldLifecycle.during.activeEnvironment === 'interior:coldStorageInterior',
+        `Cold Storage/DC must become the active environment: ${JSON.stringify(coldLifecycle.during)}`,
+    );
+    check(
+        coldLifecycle.during.interior?.tier === 1,
+        `medium graphics must use Cold Storage/DC LOD1, got ${coldLifecycle.during.interior?.tier}`,
+    );
+    check(
+        coldLifecycle.childrenDuring.length === 1
+            && coldLifecycle.childrenDuring[0] === 'coldStorageInterior_INTERIOR',
+        `exterior must not remain behind the Cold Storage/DC interior: ${JSON.stringify(coldLifecycle.childrenDuring)}`,
+    );
+    check(
+        coldLifecycle.placedAt
+            && Math.abs(coldLifecycle.placedAt[0] - 12.25) < 1e-4
+            && Math.abs(coldLifecycle.placedAt[1] - 1.22) < 1e-4
+            && Math.abs(coldLifecycle.placedAt[2] - 5.25) < 1e-4,
+        `transition must place the player at DC_INTERIOR_SPAWN_MAIN, got ${JSON.stringify(coldLifecycle.placedAt)}`,
+    );
+    check(
+        coldLifecycle.returnedState?.anchorName === 'COLD_STORAGE_EXTERIOR_RETURN_MAIN',
+        `Cold Storage/DC exit must retain its return-anchor contract: ${JSON.stringify(coldLifecycle.returnedState)}`,
+    );
+    check(
+        coldLifecycle.returnedState?.worldPosition
+            && Math.abs(coldLifecycle.returnedState.worldPosition.x - 32.8) < 1e-6
+            && Math.abs(coldLifecycle.returnedState.worldPosition.z - 61.7) < 1e-6,
+        `Cold Storage/DC return transform must be captured before exterior cleanup: ${JSON.stringify(coldLifecycle.returnedState?.worldPosition)}`,
+    );
+    check(
+        coldLifecycle.after.transitionState === 'exterior' && coldLifecycle.after.interior === null,
+        `Cold Storage/DC exit must restore exterior state: ${JSON.stringify(coldLifecycle.after)}`,
+    );
+    check(
+        coldLifecycle.childrenAfter.length === 0,
+        `Cold Storage/DC interior group must detach on exit: ${JSON.stringify(coldLifecycle.childrenAfter)}`,
+    );
+    check(coldLifecycle.geometryDisposed === true, 'Cold Storage/DC exit must dispose the active visual geometry');
+    check(
+        ['entering', 'interior-colliders', 'interior', 'exiting', 'exterior']
+            .every((state) => coldLifecycle.stateChanges.includes(state)),
+        `Cold Storage/DC lifecycle did not emit all expected states: ${JSON.stringify(coldLifecycle.stateChanges)}`,
+    );
+
     console.log('  tier policy:', JSON.stringify(tiers));
     console.log('  triggers:', JSON.stringify(triggers));
     console.log('  MPP lifecycle:', JSON.stringify(lifecycle.stateChanges));
+    console.log('  Cold Storage/DC lifecycle:', JSON.stringify(coldLifecycle.stateChanges));
     console.log(`  collider tris: interior=${result.interiorColliderTriangles} appScene=${result.appSceneColliderTriangles} (extra = self-collision the interior path avoids)`);
     console.log('  camera blockers from spawn:', JSON.stringify(result.blockingByDirection));
     console.log(`  interior: ${result.state.colliderCount} colliders, ${result.state.interactionCount} anchors, ${result.state.screenCount} screens, ${result.state.pivotCount} pivots`);
     console.log(`  anchors: ${result.state.interactionNames.slice(0, 6).join(', ')}...`);
-    console.log(`  MPP high: ${result.mppHigh.debug.colliderCount} colliders, ${result.mppHigh.visualMeshCount} visual meshes, ${result.mppHigh.debug.screenCount} screens`);
-    console.log(`  MPP medium: requested LOD1 -> LOD${result.mppMedium.debug.tier}, ${result.mppMedium.visualMeshCount} visual meshes`);
+    console.log(`  Cold Storage/DC: LOD0=${result.coldHigh.visualTriangles}, LOD1=${result.coldMedium.visualTriangles}, LOD2=${result.coldLow.visualTriangles} triangles`);
+    console.log(`  MPP high: ${result.mppHigh.debug.colliderCount} active colliders, ${result.mppHigh.visualTriangles} triangles, ${result.mppHigh.debug.screenCount} screens`);
+    console.log(`  MPP medium: requested LOD1 -> LOD${result.mppMedium.debug.tier}, ${result.mppMedium.visualTriangles} triangles`);
 } finally {
     if (browser) await browser.close();
     await new Promise((resolve) => server.close(resolve));
