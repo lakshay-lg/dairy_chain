@@ -120,12 +120,30 @@ export const ASSETS = Object.freeze({
                     exteriorReturnAnchor: 'MCC_EXTERIOR_RETURN_MAIN',
                     interactionPrefixes: Object.freeze(['INTERACT_MCC_']),
                     screenPrefixes: Object.freeze(['DISPLAY_MCC_', 'SCREEN_MCC_']),
-                    // The dispatch equipment was moved in the spacious V3
-                    // visual export, but this old tank box stayed behind over
-                    // the revised process-pipe walkway.
-                    disabledColliderNames: Object.freeze([
-                        'COLLIDER_MCC_DISPATCH_TANK',
-                    ]),
+                    // Only LOD0 uses the spacious V3 dispatch expansion. Its
+                    // visual walls moved from x=-11 to x=-26, while the core
+                    // retained the old divider and equipment boxes. Open that
+                    // divider and extend the collidable floor into the room.
+                    tierOpenPassages: Object.freeze({
+                        0: Object.freeze([
+                            Object.freeze({
+                                id: 'mcc-lod0-dispatch-expansion',
+                                colliderNames: Object.freeze([
+                                    'COLLIDER_MCC_DISPATCH_CONTROL',
+                                    'COLLIDER_MCC_DISPATCH_TANK',
+                                    'COLLIDER_MCC_WALL_LEFT_FRONT',
+                                    'COLLIDER_MCC_WALL_LEFT_REAR',
+                                ]),
+                                replacementColliders: Object.freeze([
+                                    Object.freeze({
+                                        name: 'COLLIDER_MCC_DISPATCH_EXPANSION_FLOOR',
+                                        position: Object.freeze([-18.825, 0.5, -1.1]),
+                                        size: Object.freeze([15.65, 0.22, 16]),
+                                    }),
+                                ]),
+                            }),
+                        ]),
+                    }),
                     // These large authored ceiling slabs obstruct the
                     // third-person interior camera. Hide their equivalent
                     // nodes in every visual tier while retaining the roof,
