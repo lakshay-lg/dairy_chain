@@ -78,6 +78,8 @@ export class AdaptiveStylization {
         this.settings = {
             celBands: 0,
             celStrength: 0,
+            abetoEnabled: false,
+            abetoStrength: 0.86,
             outlines: false,
             outlineStrength: 0.72,
             outlineThreshold: 0.08,
@@ -115,6 +117,8 @@ export class AdaptiveStylization {
         const record = {
             bands: this.settings.celBands,
             strength: this.settings.celStrength,
+            abetoEnabled: this.settings.abetoEnabled,
+            abetoStrength: this.settings.abetoStrength,
             shaders: new Set(),
         };
         const previousOnBeforeCompile = material.onBeforeCompile;
@@ -127,35 +131,137 @@ export class AdaptiveStylization {
             record.shaders.add(shader);
             shader.uniforms.uAdaptiveCelBands = { value: record.bands };
             shader.uniforms.uAdaptiveCelStrength = { value: record.strength };
+            shader.uniforms.uAdaptiveAbetoEnabled = {
+                value: record.abetoEnabled ? 1 : 0,
+            };
+            shader.uniforms.uAdaptiveAbetoStrength = {
+                value: record.abetoStrength,
+            };
             const marker = '#include <opaque_fragment>';
             if (!shader.fragmentShader.includes(marker)) return;
             shader.fragmentShader = /* glsl */`
                 uniform float uAdaptiveCelBands;
                 uniform float uAdaptiveCelStrength;
+                uniform float uAdaptiveAbetoEnabled;
+                uniform float uAdaptiveAbetoStrength;
+
+                vec3 adaptiveAbetoRgbToHsv(vec3 color) {
+                    vec4 k = vec4(0.0, -0.3333333333, 0.6666666667, -1.0);
+                    vec4 p = mix(
+                        vec4(color.bg, k.wz),
+                        vec4(color.gb, k.xy),
+                        step(color.b, color.g)
+                    );
+                    vec4 q = mix(
+                        vec4(p.xyw, color.r),
+                        vec4(color.r, p.yzx),
+                        step(p.x, color.r)
+                    );
+                    float delta = q.x - min(q.w, q.y);
+                    return vec3(
+                        abs(q.z + (q.w - q.y) / (6.0 * delta + 1e-10)),
+                        delta / (q.x + 1e-10),
+                        q.x
+                    );
+                }
+
+                vec3 adaptiveAbetoHsvToRgb(vec3 color) {
+                    vec3 rgb = clamp(
+                        abs(mod(color.x * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0,
+                        0.0,
+                        1.0
+                    );
+                    return color.z * mix(vec3(1.0), rgb, color.y);
+                }
+
                 ${shader.fragmentShader}
             `.replace(marker, /* glsl */`
-                float adaptiveCelLuma = clamp(
-                    dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722)),
-                    0.0,
-                    1.0
-                );
-                float adaptiveCelBands = max(uAdaptiveCelBands, 1.0);
-                float adaptiveCelLevel = floor(
-                    adaptiveCelLuma * adaptiveCelBands + 0.5
-                ) / adaptiveCelBands;
-                vec3 adaptiveCelColor = outgoingLight * (
-                    adaptiveCelLevel / max(adaptiveCelLuma, 0.0001)
-                );
-                outgoingLight = mix(
-                    outgoingLight,
-                    adaptiveCelColor,
-                    uAdaptiveCelStrength * step(1.5, uAdaptiveCelBands)
-                );
+                if (uAdaptiveAbetoEnabled > 0.5) {
+                    // Messenger/Abeto-inspired alternative: use the direct
+                    // diffuse contribution (which already includes real-time
+                    // shadows) to choose one softened light/shadow cut.
+                    vec3 adaptiveAbetoBase =
+                        max(diffuseColor.rgb, vec3(0.0));
+                    vec3 adaptiveAbetoShadowHsv =
+                        adaptiveAbetoRgbToHsv(adaptiveAbetoBase);
+                    adaptiveAbetoShadowHsv.x =
+                        fract(adaptiveAbetoShadowHsv.x + 0.98);
+                    adaptiveAbetoShadowHsv.y =
+                        min(1.0, adaptiveAbetoShadowHsv.y * 1.04 + 0.01);
+                    adaptiveAbetoShadowHsv.z *= 0.5;
+                    vec3 adaptiveAbetoShadow =
+                        adaptiveAbetoHsvToRgb(adaptiveAbetoShadowHsv);
+
+                    float adaptiveAbetoBaseLuma = max(
+                        dot(
+                            adaptiveAbetoBase,
+                            vec3(0.2126, 0.7152, 0.0722)
+                        ),
+                        0.08
+                    );
+                    float adaptiveAbetoDirectLuma = dot(
+                        reflectedLight.directDiffuse,
+                        vec3(0.2126, 0.7152, 0.0722)
+                    );
+                    float adaptiveAbetoLight =
+                        adaptiveAbetoDirectLuma / adaptiveAbetoBaseLuma;
+                    float adaptiveAbetoCut = smoothstep(
+                        0.18,
+                        0.38,
+                        adaptiveAbetoLight
+                    );
+                    vec3 adaptiveAbetoLit = mix(
+                        adaptiveAbetoBase,
+                        outgoingLight,
+                        0.35
+                    );
+                    float adaptiveAbetoSpecular = smoothstep(
+                        0.01,
+                        0.03,
+                        dot(
+                            reflectedLight.directSpecular,
+                            vec3(0.2126, 0.7152, 0.0722)
+                        )
+                    ) * 0.055;
+                    vec3 adaptiveAbetoColor = mix(
+                        adaptiveAbetoShadow,
+                        adaptiveAbetoLit,
+                        adaptiveAbetoCut
+                    ) + vec3(adaptiveAbetoSpecular);
+                    outgoingLight = mix(
+                        outgoingLight,
+                        adaptiveAbetoColor,
+                        clamp(uAdaptiveAbetoStrength, 0.0, 1.0)
+                    );
+                } else if (uAdaptiveCelBands > 1.5) {
+                    float adaptiveCelLuma = clamp(
+                        dot(
+                            outgoingLight,
+                            vec3(0.2126, 0.7152, 0.0722)
+                        ),
+                        0.0,
+                        1.0
+                    );
+                    float adaptiveCelBands =
+                        max(uAdaptiveCelBands, 1.0);
+                    float adaptiveCelLevel = floor(
+                        adaptiveCelLuma * adaptiveCelBands + 0.5
+                    ) / adaptiveCelBands;
+                    vec3 adaptiveCelColor = outgoingLight * (
+                        adaptiveCelLevel /
+                            max(adaptiveCelLuma, 0.0001)
+                    );
+                    outgoingLight = mix(
+                        outgoingLight,
+                        adaptiveCelColor,
+                        uAdaptiveCelStrength
+                    );
+                }
                 ${marker}
             `);
         };
         material.customProgramCacheKey = () =>
-            `${previousProgramKey}:${previousCompileSource}:adaptive-cel-v1`;
+            `${previousProgramKey}:${previousCompileSource}:adaptive-cel-v2`;
         material.needsUpdate = true;
         this.materialRecords.set(material, record);
         return record;
@@ -169,15 +275,24 @@ export class AdaptiveStylization {
                 : [object.material];
             for (const material of materials) {
                 let record = this.materialRecords.get(material);
-                if (!record && this.settings.celBands > 0) {
+                if (
+                    !record &&
+                    (this.settings.celBands > 0 || this.settings.abetoEnabled)
+                ) {
                     record = this.patchMaterial(material);
                 }
                 if (!record) continue;
                 record.bands = this.settings.celBands;
                 record.strength = this.settings.celStrength;
+                record.abetoEnabled = this.settings.abetoEnabled;
+                record.abetoStrength = this.settings.abetoStrength;
                 for (const shader of record.shaders) {
                     shader.uniforms.uAdaptiveCelBands.value = record.bands;
                     shader.uniforms.uAdaptiveCelStrength.value = record.strength;
+                    shader.uniforms.uAdaptiveAbetoEnabled.value =
+                        record.abetoEnabled ? 1 : 0;
+                    shader.uniforms.uAdaptiveAbetoStrength.value =
+                        record.abetoStrength;
                 }
             }
         });

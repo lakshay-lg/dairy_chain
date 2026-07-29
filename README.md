@@ -142,10 +142,22 @@ Open `Shift+G` → **Graphics Quality** and choose:
 - **High-end**: display-rate rendering, four-band material cel shading, screen-space outlines, up to 2× device resolution, 2048px soft shadows, full weather/VFX, and the closest available LODs. Touch devices render the outline pass at 75% of the desktop profile's post-process resolution.
 
 Cel shading and outlines also have independent **Auto**, **Off**, and manual
-controls in the same folder. Their choices are stored in `localStorage`.
-Startup overrides include `?graphics=high&cel=4&outlines=on`. Runtime helpers
-are `setGraphicsQuality('low')`, `setCelShading('3')`,
-`setCelOutlines('off')`, and `getGraphicsState()`.
+controls in the same folder. **Abeto-style Cel** is a second, optional cel
+model based on the recovered Messenger/Abeto material shader: it makes one
+soft directional light/shadow cut, derives a cooler half-value shadow from the
+surface colour, and retains a small specular accent. It defaults to **Off**, so
+the existing luminance-band shader is unchanged. Turning it on temporarily
+holds the selected band count instead of stacking both cel models; turning it
+off restores the existing cel setting. Its **Auto** mode enables it for
+mid-range and high-end profiles, while leaving low-end and software profiles
+off. **Cel Outlines** remains a separate option and can be combined with either
+cel model.
+
+These choices are stored in `localStorage`. Startup overrides include
+`?graphics=high&cel=4&abeto=on&outlines=on`. Runtime helpers are
+`setGraphicsQuality('low')`, `setCelShading('3')`,
+`setAbetoCelShading('on')`, `setCelOutlines('off')`, and
+`getGraphicsState()`.
 
 These presets do not require redesigning the current models. They primarily reduce pixels, shadows, effects, animation, and select existing LODs. For a large production world, separate low-poly LOD models and compressed/resized textures are still the next major memory and loading optimization. Three.js uses WebGL, so a machine with no hardware GPU can run only if its browser supplies software WebGL; if WebGL itself is unavailable, the 3D game cannot render and shows a compatibility message.
 

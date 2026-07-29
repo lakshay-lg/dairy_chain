@@ -15,9 +15,11 @@ import { BuddyController, BUDDY_MODES } from './core/buddy-controller.js';
 import { FollowCamera } from './core/follow-camera.js';
 import { AdaptiveStylization } from './core/adaptive-stylization.js';
 import {
+    ABETO_CEL_OPTIONS,
     CEL_SHADING_OPTIONS,
     GRAPHICS_PRESET_OPTIONS,
     OUTLINE_OPTIONS,
+    normalizeAbetoCelChoice,
     normalizeCelShadingChoice,
     normalizeGraphicsChoice,
     normalizeOutlineChoice,
@@ -204,6 +206,7 @@ if (savedState && savedState.camPos) {
 const IS_TOUCH = isTouchDevice();
 const GRAPHICS_STORAGE_KEY = 'farmGraphicsQuality';
 const CEL_SHADING_STORAGE_KEY = 'farmCelShading';
+const ABETO_CEL_STORAGE_KEY = 'farmAbetoCel';
 const OUTLINE_STORAGE_KEY = 'farmCelOutlines';
 const graphicsQueryParams = new URLSearchParams(window.location.search);
 const graphicsQuery = graphicsQueryParams.get('graphics');
@@ -214,6 +217,11 @@ const initialCelShadingChoice = normalizeCelShadingChoice(
     graphicsQueryParams.get('cel') ??
     localStorage.getItem(CEL_SHADING_STORAGE_KEY) ??
     'auto',
+);
+const initialAbetoCelChoice = normalizeAbetoCelChoice(
+    graphicsQueryParams.get('abeto') ??
+    localStorage.getItem(ABETO_CEL_STORAGE_KEY) ??
+    'off',
 );
 const initialOutlineChoice = normalizeOutlineChoice(
     graphicsQueryParams.get('outlines') ??
@@ -265,8 +273,10 @@ const graphicsSettings = {
     resolutionScale: 1,
     renderer: graphicsCapabilities.rendererName,
     celShading: initialCelShadingChoice,
+    abetoCel: initialAbetoCelChoice,
     outlines: initialOutlineChoice,
     activeCelShading: 'Off',
+    activeAbetoCel: 'Off',
     activeOutlines: 'Off',
 };
 let adaptiveStylization = null;
@@ -915,6 +925,9 @@ function toggleDebugMode() {
             graphicsFolder.add(graphicsSettings, 'celShading', CEL_SHADING_OPTIONS)
                 .name('Cel Shading')
                 .onChange((value) => setCelShading(value));
+            graphicsFolder.add(graphicsSettings, 'abetoCel', ABETO_CEL_OPTIONS)
+                .name('Abeto-style Cel')
+                .onChange((value) => setAbetoCel(value));
             graphicsFolder.add(graphicsSettings, 'outlines', OUTLINE_OPTIONS)
                 .name('Cel Outlines')
                 .onChange((value) => setOutlines(value));
@@ -926,6 +939,10 @@ function toggleDebugMode() {
                 .add(graphicsSettings, 'activeCelShading')
                 .name('Active Cel Mode')
                 .listen();
+            const graphicsAbetoController = graphicsFolder
+                .add(graphicsSettings, 'activeAbetoCel')
+                .name('Active Abeto Cel')
+                .listen();
             const graphicsOutlineController = graphicsFolder
                 .add(graphicsSettings, 'activeOutlines')
                 .name('Active Outlines')
@@ -935,6 +952,7 @@ function toggleDebugMode() {
                 .name('Detected Renderer');
             if (graphicsActiveController.disable) graphicsActiveController.disable();
             if (graphicsCelController.disable) graphicsCelController.disable();
+            if (graphicsAbetoController.disable) graphicsAbetoController.disable();
             if (graphicsOutlineController.disable) graphicsOutlineController.disable();
             if (graphicsRendererController.disable) graphicsRendererController.disable();
 
@@ -1317,17 +1335,22 @@ function applyGraphicsQualityToEffects() {
 function applyStylization({ persist = true } = {}) {
     const stylization = resolveStylization(activeGraphicsProfile, {
         celShading: graphicsSettings.celShading,
+        abetoCel: graphicsSettings.abetoCel,
         outlines: graphicsSettings.outlines,
     });
     adaptiveStylization.setQuality(stylization);
-    graphicsSettings.activeCelShading = stylization.celBands > 0
-        ? `${stylization.celBands} bands`
+    graphicsSettings.activeCelShading = stylization.abetoEnabled
+        ? `Held (${stylization.classicCelBands || 'off'}; Abeto active)`
+        : (stylization.celBands > 0 ? `${stylization.celBands} bands` : 'Off');
+    graphicsSettings.activeAbetoCel = stylization.abetoEnabled
+        ? `On (${Math.round(stylization.abetoStrength * 100)}% shadow cut)`
         : 'Off';
     graphicsSettings.activeOutlines = stylization.outlines
         ? `On (${Math.round(stylization.outlineResolutionScale * 100)}% post resolution)`
         : 'Off';
     if (persist) {
         localStorage.setItem(CEL_SHADING_STORAGE_KEY, graphicsSettings.celShading);
+        localStorage.setItem(ABETO_CEL_STORAGE_KEY, graphicsSettings.abetoCel);
         localStorage.setItem(OUTLINE_STORAGE_KEY, graphicsSettings.outlines);
     }
     return stylization;
@@ -1335,6 +1358,12 @@ function applyStylization({ persist = true } = {}) {
 
 function setCelShading(choice) {
     graphicsSettings.celShading = normalizeCelShadingChoice(choice);
+    applyStylization();
+    return getGraphicsState();
+}
+
+function setAbetoCel(choice) {
+    graphicsSettings.abetoCel = normalizeAbetoCelChoice(choice);
     applyStylization();
     return getGraphicsState();
 }
@@ -1366,6 +1395,10 @@ function getGraphicsState() {
         facilityMinimumLOD: activeGraphicsProfile.facilityMinimumLOD,
         celShadingChoice: graphicsSettings.celShading,
         celBands: stylization.celBands,
+        classicCelBands: stylization.classicCelBands,
+        abetoCelChoice: graphicsSettings.abetoCel,
+        abetoCel: stylization.abetoEnabled,
+        abetoCelStrength: stylization.abetoStrength,
         outlinesChoice: graphicsSettings.outlines,
         outlines: stylization.outlines,
         outlineResolutionScale: stylization.outlineResolutionScale,
@@ -1415,6 +1448,7 @@ function applyGraphicsQuality(choice, { persist = true } = {}) {
 
 window.setGraphicsQuality = (choice) => applyGraphicsQuality(choice);
 window.setCelShading = (choice) => setCelShading(choice);
+window.setAbetoCelShading = (choice) => setAbetoCel(choice);
 window.setCelOutlines = (choice) => setOutlines(choice);
 window.getGraphicsState = () => getGraphicsState();
 

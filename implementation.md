@@ -144,7 +144,23 @@ Owns companion movement and state independently of the current visual model. It 
 
 Defines Compatibility, Low-end, Mid-range, and High-end rendering budgets plus Auto detection. `main.js` applies the active budget to pixel ratio, render cadence, shadow quality, camera far plane, decorative VFX, vegetation count, animal animation/LOD floors, facility/interior LOD floors, and texture anisotropy. `WeatherSystem.setQuality()` independently scales the skydome, clouds, and precipitation draw ranges.
 
-The selected preset persists under `farmGraphicsQuality`; `?graphics=<preset>` is a startup override. Gameplay simulation and collision are never reduced. Compatibility still requires a working WebGL context, either hardware-backed or supplied by the browser through software rendering.
+`src/core/adaptive-stylization.js` injects either the original final-luminance
+band quantizer or the alternate Abeto-inspired shadow cut into supported lit
+materials without replacing their maps, skinning, or custom vertex hooks. The
+alternate mode derives a cool, half-value shadow from `diffuseColor` and drives
+the cut from `reflectedLight.directDiffuse`, so authored lights and shadow maps
+still determine which side of the cut a fragment uses. The two material cel
+models do not stack: enabling the Abeto mode holds the original band selection
+and disabling it resumes that selection. The outline pass remains independently
+controlled and its composer/render targets are still allocated only while
+outlines are active.
+
+The selected preset persists under `farmGraphicsQuality`; material cel choices
+persist under `farmCelShading` and `farmAbetoCel`; `?graphics=<preset>`,
+`?cel=<off|2|3|4|auto>`, and `?abeto=<off|on|auto>` are startup overrides.
+Gameplay simulation and collision are never reduced. Compatibility still
+requires a working WebGL context, either hardware-backed or supplied by the
+browser through software rendering.
 
 ### `src/systems/environment/weather.js`
 

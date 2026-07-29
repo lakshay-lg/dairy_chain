@@ -17,6 +17,12 @@ export const CEL_SHADING_OPTIONS = Object.freeze({
     'Strong — 4 bands': '4',
 });
 
+export const ABETO_CEL_OPTIONS = Object.freeze({
+    Off: 'off',
+    'Auto (mid/high-end)': 'auto',
+    On: 'on',
+});
+
 export const OUTLINE_OPTIONS = Object.freeze({
     'Auto (high-end only)': 'auto',
     Off: 'off',
@@ -49,6 +55,8 @@ export const GRAPHICS_PRESETS = Object.freeze({
         vegetationScale: 0.25,
         toonBands: 0,
         toonStrength: 0,
+        abetoCel: false,
+        abetoCelStrength: 0.68,
         outlines: false,
         outlineStrength: 0.62,
         outlineThreshold: 0.1,
@@ -79,6 +87,8 @@ export const GRAPHICS_PRESETS = Object.freeze({
         vegetationScale: 0.5,
         toonBands: 2,
         toonStrength: 0.58,
+        abetoCel: false,
+        abetoCelStrength: 0.76,
         outlines: false,
         outlineStrength: 0.64,
         outlineThreshold: 0.095,
@@ -109,6 +119,8 @@ export const GRAPHICS_PRESETS = Object.freeze({
         vegetationScale: 0.75,
         toonBands: 3,
         toonStrength: 0.7,
+        abetoCel: true,
+        abetoCelStrength: 0.86,
         outlines: false,
         outlineStrength: 0.68,
         outlineThreshold: 0.085,
@@ -139,6 +151,8 @@ export const GRAPHICS_PRESETS = Object.freeze({
         vegetationScale: 1,
         toonBands: 4,
         toonStrength: 0.82,
+        abetoCel: true,
+        abetoCelStrength: 0.92,
         outlines: true,
         outlineStrength: 0.72,
         outlineThreshold: 0.075,
@@ -154,6 +168,11 @@ export function normalizeGraphicsChoice(value) {
 export function normalizeCelShadingChoice(value) {
     const choice = String(value ?? '').toLowerCase();
     return ['auto', 'off', '2', '3', '4'].includes(choice) ? choice : 'auto';
+}
+
+export function normalizeAbetoCelChoice(value) {
+    const choice = String(value ?? '').toLowerCase();
+    return ['auto', 'off', 'on'].includes(choice) ? choice : 'off';
 }
 
 export function normalizeOutlineChoice(value) {
@@ -211,11 +230,13 @@ export function resolveGraphicsPreset(choice, capabilities = {}) {
 
 export function resolveStylization(profile, {
     celShading = 'auto',
+    abetoCel = 'off',
     outlines = 'auto',
 } = {}) {
     const celChoice = normalizeCelShadingChoice(celShading);
+    const abetoChoice = normalizeAbetoCelChoice(abetoCel);
     const outlineChoice = normalizeOutlineChoice(outlines);
-    const celBands = celChoice === 'auto'
+    const classicCelBands = celChoice === 'auto'
         ? profile.toonBands
         : (celChoice === 'off' ? 0 : Number(celChoice));
     const forcedCelStrength = {
@@ -223,16 +244,26 @@ export function resolveStylization(profile, {
         2: 0.58,
         3: 0.7,
         4: 0.82,
-    }[celBands] ?? profile.toonStrength;
+    }[classicCelBands] ?? profile.toonStrength;
+    const abetoEnabled = abetoChoice === 'auto'
+        ? profile.abetoCel
+        : abetoChoice === 'on';
 
     return {
-        celBands,
+        // The Abeto-inspired cut is an alternate cel model. Keep the selected
+        // classic band count so it can resume unchanged when the toggle is off,
+        // but do not stack both quantizers into the same material.
+        celBands: abetoEnabled ? 0 : classicCelBands,
+        classicCelBands,
         celStrength: celChoice === 'auto' ? profile.toonStrength : forcedCelStrength,
+        abetoEnabled,
+        abetoStrength: profile.abetoCelStrength,
         outlines: outlineChoice === 'auto' ? profile.outlines : outlineChoice === 'on',
         outlineStrength: profile.outlineStrength,
         outlineThreshold: profile.outlineThreshold,
         outlineResolutionScale: profile.outlineResolutionScale,
         celChoice,
+        abetoChoice,
         outlineChoice,
     };
 }
