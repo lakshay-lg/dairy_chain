@@ -3576,6 +3576,17 @@ function spawnOriginalSceneCrops(parent) {
     applyCropGroundMaterial(wheatPlane, 'wheat', maxAnisotropy);
     applyCropGroundMaterial(canePlane, 'sugarcane', maxAnisotropy);
 
+    // These thin field pads sit 16 cm above the continuous Ground mesh. Their
+    // exposed triangle edges make the capsule behave as though it has hit an
+    // invisible rounded wall when crossing between adjacent farms. Keep the
+    // textured pads as visual overlays and use Ground as the uninterrupted
+    // walkable surface below them.
+    [farm3Plane, wheatPlane, canePlane].forEach((plane) => {
+        if (!plane) return;
+        plane.userData.ignoreCollision = true;
+        plane.userData.collisionRole = 'visual-ground-overlay';
+    });
+
     // Helper to generate the crop InstancedMesh
     function buildFarmOnPlane(type, color1, color2, baseCount, planeMesh, heightScale, excludeObj) {
         if (!planeMesh) return;
