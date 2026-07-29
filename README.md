@@ -227,6 +227,12 @@ and one draw call; river length and smoothness no longer multiply bank draw
 calls. A typical Terrain-bank river uses one water draw plus one draw each for
 Ground, shoreline and bed.
 
+Loading a saved scene reapplies the rendered Ground carve before collision is
+rebuilt, so a recessed river cannot remain hidden beneath the uncut terrain.
+When both project-file and browser-local scene data exist, a newer local
+payload may still supply normal edits, but an empty local road or river graph
+cannot silently replace a non-empty Git-tracked graph.
+
 **Download Edited GLB** includes visible water, banks, and bed, substitutes a portable standard water material during export, and omits node gizmos, ripple helpers, and collision shelves. Scene JSON remains the authoritative editable format.
 
 ## Project layout

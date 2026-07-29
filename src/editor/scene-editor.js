@@ -90,6 +90,10 @@ function validVector(values, size) {
     return Array.isArray(values) && values.length === size && values.every((value) => Number.isFinite(Number(value)));
 }
 
+function graphHasRenderableNetwork(graph) {
+    return Array.isArray(graph?.edges) && graph.edges.length > 0;
+}
+
 function disposeObjectResources(object) {
     object.traverse((child) => {
         child.geometry?.dispose();
@@ -653,7 +657,10 @@ export class SceneEditor {
             this.riverEditor.load(payload.rivers ?? {});
             this.vegetationEditor.load(payload.vegetation ?? {});
             this.loadPlaceableBridges(payload.bridges ?? []);
-            this.settings.saveStatus = `Loaded ${payload.storage ?? 'saved'} edits`;
+            this.settings.saveStatus =
+                `Loaded ${payload.storage ?? 'saved'} · ` +
+                `Roads ${payload.roads?.nodes?.length ?? 0}/${payload.roads?.edges?.length ?? 0} · ` +
+                `Rivers ${payload.rivers?.nodes?.length ?? 0}/${payload.rivers?.edges?.length ?? 0}`;
         } else {
             this.loadPlaceableBridges([]);
             this.settings.saveStatus = 'No saved edits for this scene';
@@ -661,6 +668,10 @@ export class SceneEditor {
         this.syncSettingsFromRoadData();
         this.syncSettingsFromRiverData();
         this.setMode(this.settings.mode);
+        // Saved river water sits below Ground by design. Reapply the rendered
+        // terrain opening before rebuilding collision, otherwise a freshly
+        // loaded river is present but completely covered until the next edit.
+        this.riverEditor.syncTerrainCarve();
         this.onGeometryChanged(root);
     }
 
@@ -705,8 +716,33 @@ export class SceneEditor {
             .filter((payload) => payload?.version === EDIT_VERSION && payload.sceneId === this.sceneId)
             .sort((a, b) => String(b.savedAt ?? '').localeCompare(String(a.savedAt ?? '')));
         if (!candidates.length) return null;
-        const selected = candidates[0];
-        selected.storage = selected === projectPayload ? 'project-file' : 'browser-local';
+        let selected = candidates[0];
+        const recoveredGraphs = [];
+        // Browser-local is an immediate save fallback, but an empty/stale
+        // graph must not silently erase a non-empty Git-tracked network. This
+        // can happen when an older tab saves before its async scene payload has
+        // finished loading. Preserve other newer local edits and recover only
+        // the missing graph sections from the project file.
+        if (
+            selected === localPayload &&
+            candidates.includes(projectPayload)
+        ) {
+            for (const key of ['roads', 'rivers']) {
+                if (
+                    !graphHasRenderableNetwork(selected[key]) &&
+                    graphHasRenderableNetwork(projectPayload[key])
+                ) {
+                    if (selected === localPayload) selected = { ...localPayload };
+                    selected[key] = projectPayload[key];
+                    recoveredGraphs.push(key);
+                }
+            }
+        }
+        selected.storage = selected === projectPayload
+            ? 'project-file'
+            : recoveredGraphs.length
+                ? `browser-local + project ${recoveredGraphs.join('/')}`
+                : 'browser-local';
         return selected;
     }
 

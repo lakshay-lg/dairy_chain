@@ -2,7 +2,7 @@
   "version": 1,
   "sceneId": "./public/assets/models/environments/original-main-map.glb",
   "sceneKey": "original-main-map-hhiwb9",
-  "savedAt": "2026-07-29T16:11:57.560Z",
+  "savedAt": "2026-07-29T16:35:13.663Z",
   "transforms": [
     {
       "path": [
@@ -349,6 +349,43 @@
   "rivers": {
     "nodes": [
       {
+        "id": 1,
+        "position": [
+          -302.90423414253195,
+          0.2464786291215404,
+          146.74749459642229
+        ],
+        "width": 4.75,
+        "terrainPath": [
+          1030
+        ],
+        "materialIndex": 0
+      },
+      {
+        "id": 2,
+        "position": [
+          -286.7459371701308,
+          0,
+          136.89319059640442
+        ],
+        "terrainPath": [
+          1030
+        ],
+        "materialIndex": 0
+      },
+      {
+        "id": 3,
+        "position": [
+          -280.4224780551608,
+          0,
+          110.2182036979965
+        ],
+        "terrainPath": [
+          1030
+        ],
+        "materialIndex": 0
+      },
+      {
         "id": 4,
         "position": [
           -252.99835228905422,
@@ -479,6 +516,36 @@
     ],
     "edges": [
       {
+        "id": 1,
+        "from": 1,
+        "to": 2,
+        "bankStyle": "terrain",
+        "terrainPath": [
+          1030
+        ],
+        "materialIndex": 0
+      },
+      {
+        "id": 2,
+        "from": 2,
+        "to": 3,
+        "bankStyle": "terrain",
+        "terrainPath": [
+          1030
+        ],
+        "materialIndex": 0
+      },
+      {
+        "id": 3,
+        "from": 3,
+        "to": 4,
+        "bankStyle": "terrain",
+        "terrainPath": [
+          1030
+        ],
+        "materialIndex": 0
+      },
+      {
         "id": 6,
         "from": 4,
         "to": 7,
@@ -580,10 +647,10 @@
       "bankWidth": 1.25,
       "bedDepth": 0.75,
       "bankDrop": 0.5,
-      "waterLift": 0.015,
+      "waterLift": 0.03,
       "wadingDepth": 0.4,
       "smooth": 16,
-      "naturalness": 0.1,
+      "naturalness": 0.15,
       "flowSpeed": 0.09
     }
   },
