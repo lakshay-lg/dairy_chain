@@ -67,6 +67,7 @@ function alignSecondaryFallGeometry(geometry) {
 export function prepareMountainRiverScene(root) {
     const water = createWaterMaterialSet({ mistOpacity: 0.2 });
     const volumeMeshes = [];
+    const surfaceMeshes = new Map();
     const mists = [];
 
     root.traverse((object) => {
@@ -88,6 +89,7 @@ export function prepareMountainRiverScene(root) {
         }
 
         if (name.includes('WaterSurface')) {
+            surfaceMeshes.set(name, object);
             object.material = water.surface;
             object.renderOrder = 1;
             object.castShadow = object.receiveShadow = false;
@@ -134,6 +136,33 @@ export function prepareMountainRiverScene(root) {
         };
     });
 
+    // The combined main-map export retained the visible lower pool but lost
+    // RT_WaterVolume_MainPool and RT_WaterVolume_SecondaryPool. Without either
+    // trigger no wading bed is generated, so the player falls to the authored
+    // deep terrain and is submerged to the head. Reconstruct one lower-pool
+    // gameplay volume from the visible surface footprint only when both
+    // authored pool volumes are absent. The standalone Mountain River scene
+    // keeps its authored volumes and is therefore unchanged.
+    const authoredVolumeNames = new Set(volumeMeshes.map((mesh) => mesh.name));
+    if (
+        !authoredVolumeNames.has('RT_WaterVolume_MainPool') &&
+        !authoredVolumeNames.has('RT_WaterVolume_SecondaryPool')
+    ) {
+        const lowerPool = surfaceMeshes.get('RT_WaterSurface_LowerPool');
+        if (lowerPool) {
+            lowerPool.geometry.computeBoundingBox();
+            const box = lowerPool.geometry.boundingBox.clone().applyMatrix4(lowerPool.matrixWorld);
+            volumes.push({
+                mesh: lowerPool,
+                box,
+                surfaceY: box.max.y,
+                strength: 0,
+                flow: new THREE.Vector3(),
+                syntheticName: 'RT_WaterVolume_LowerPoolFallback',
+            });
+        }
+    }
+
     // The authored river terrain is intentionally deep in places. Add an invisible
     // collision shelf inside every gameplay volume so the existing capsule
     // controller naturally keeps the character at knee depth without any Y clamp.
@@ -151,7 +180,7 @@ export function prepareMountainRiverScene(root) {
         wadingBedGeometries.push(geometry);
 
         const bed = new THREE.Mesh(geometry, wadingBedMaterial);
-        bed.name = `MountainRiver_WadingBed_${volume.mesh.name}`;
+        bed.name = `MountainRiver_WadingBed_${volume.syntheticName ?? volume.mesh.name}`;
         bed.rotation.x = -Math.PI * 0.5;
         bed.userData.isMountainRiverWadingBed = true;
         bedWorldPosition.set(

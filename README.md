@@ -233,6 +233,13 @@ When both project-file and browser-local scene data exist, a newer local
 payload may still supply normal edits, but an empty local road or river graph
 cannot silently replace a non-empty Git-tracked graph.
 
+The merged Original Main Map is missing the authored MainPool and SecondaryPool
+water trigger meshes from the standalone Mountain River asset. Runtime setup
+reconstructs a lower-pool gameplay volume from
+`RT_WaterSurface_LowerPool`, producing the same invisible collision bed at
+`0.40` world units below the surface. The player therefore wades at no more
+than knee depth at the base of the waterfall.
+
 **Download Edited GLB** includes visible water, banks, and bed, substitutes a portable standard water material during export, and omits node gizmos, ripple helpers, and collision shelves. Scene JSON remains the authoritative editable format.
 
 ## Project layout

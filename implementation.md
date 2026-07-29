@@ -218,7 +218,7 @@ Reusable shader-material set copied from the Mountain River runtime package. It 
 
 ### `src/systems/environment/mountain-river-scene.js`
 
-Adapts either the standalone Mountain River GLB or a hierarchy named `MountainRiver_Runtime` embedded in any combined GLB. At load time it assigns runtime water materials, hides authored trigger/guide nodes, excludes visual water from collision, fixes the secondary fall lip, extracts water volumes, creates invisible collision beds `0.40` units below each transformed water surface, animates the shaders, and billboards the mist cards. Embedded volume height comes from the transformed world-space bounding box rather than standalone height metadata.
+Adapts either the standalone Mountain River GLB or a hierarchy named `MountainRiver_Runtime` embedded in any combined GLB. At load time it assigns runtime water materials, hides authored trigger/guide nodes, excludes visual water from collision, fixes the secondary fall lip, extracts water volumes, creates invisible collision beds `0.40` units below each transformed water surface, animates the shaders, and billboards the mist cards. Embedded volume height comes from the transformed world-space bounding box rather than standalone height metadata. The merged Original Main Map lost its authored MainPool and SecondaryPool triggers; when both are absent, runtime derives one lower-pool fallback volume from `RT_WaterSurface_LowerPool` and creates the same knee-depth bed across its visible footprint. The standalone asset retains its authored volumes and does not use this fallback.
 
 ### `src/systems/environment/water-interaction.js`
 
