@@ -103,6 +103,12 @@ The finalized runtime sets have these visual triangle budgets:
 | Cold Storage/DC | 247,080 | 228 | 108 |
 | MPP | 142,760 | — | 27,084 |
 
+Facility core files are runtime-only and never rendered. Their collider,
+trigger, interaction, pivot, and process-flow helper meshes remain available
+to gameplay systems without appearing in the scene. The MCC visual contract
+also hides the front ceiling, rear ceiling, and height-transition slabs in
+every LOD so the third-person camera retains an unobstructed interior view.
+
 MPP has no LOD1, so mid-range and lower graphics profiles select LOD2. Its cold
 room is currently reachable through an initially-open airlock: the two authored
 door colliders and their matching visual leaves/proxy are disabled together by

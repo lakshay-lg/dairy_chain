@@ -28,6 +28,8 @@ const DEFAULT_CONTRACT = Object.freeze({
     spawnOffset: Object.freeze([0, 0, 0]),
     entryCameraOffset: null,
     exitTriggerPosition: null,
+    hiddenVisualNames: Object.freeze([]),
+    hiddenVisualSuffixes: Object.freeze([]),
 });
 
 function isCollider(object) {
@@ -74,7 +76,11 @@ function prepareInteriorCore(root, maxAnisotropy) {
         object.receiveShadow = !collider;
         if (collider) colliders.push(object);
         forEachMaterial(object, (material) => {
-            if (collider) material.visible = false;
+            // The core contains only runtime metadata: colliders, triggers,
+            // interaction anchors, pivots, and optional process-flow guides.
+            // Keep every core material non-rendering while leaving the mesh
+            // objects themselves visible for collision/raycast collection.
+            material.visible = false;
             for (const value of Object.values(material)) {
                 if (!value?.isTexture) continue;
                 value.anisotropy = maxAnisotropy;
@@ -88,10 +94,24 @@ function prepareInteriorCore(root, maxAnisotropy) {
 // The visual tier carries no collision at all. Everything walkable comes from
 // the core's COLLIDER_* volumes, so a re-exported visual can never silently
 // change where the player can stand.
-function prepareInteriorVisual(root, tier, maxAnisotropy) {
+function prepareInteriorVisual(
+    root,
+    tier,
+    maxAnisotropy,
+    hiddenNames = [],
+    hiddenSuffixes = [],
+) {
+    const exactHiddenNames = new Set(hiddenNames);
+    const hiddenVisualNames = [];
     root.name = `${root.name || 'Facility_Interior'}_TIER${tier}`;
     root.traverse((object) => {
         object.userData.ignoreEditorSelection = true;
+        const hideObject = exactHiddenNames.has(object.name) ||
+            hiddenSuffixes.some((suffix) => object.name.endsWith(suffix));
+        if (hideObject) {
+            object.visible = false;
+            hiddenVisualNames.push(object.name);
+        }
         if (!object.isMesh) return;
         object.userData.ignoreCollision = true;
         object.castShadow = tier < 2;
@@ -104,6 +124,7 @@ function prepareInteriorVisual(root, tier, maxAnisotropy) {
             }
         });
     });
+    return hiddenVisualNames;
 }
 
 // Source interiors contain no authoring lights. A facility may opt into a
@@ -272,6 +293,7 @@ export class FacilityInterior {
         this.pivots = new Map();
         this.lighting = null;
         this.openPassages = [];
+        this.hiddenVisualNames = [];
         this.spawn = null;
         this.exitTrigger = null;
         this.loadedFiles = [];
@@ -321,7 +343,13 @@ export class FacilityInterior {
 
         core.name = `${this.id}_CORE`;
         this.colliders = prepareInteriorCore(core, this.maxAnisotropy);
-        prepareInteriorVisual(visual, this.tier, this.maxAnisotropy);
+        this.hiddenVisualNames = prepareInteriorVisual(
+            visual,
+            this.tier,
+            this.maxAnisotropy,
+            this.contract.hiddenVisualNames,
+            this.contract.hiddenVisualSuffixes,
+        );
 
         this.group.add(core);
         this.group.add(visual);
@@ -411,6 +439,7 @@ export class FacilityInterior {
             screenNames: [...this.screens.keys()],
             pivotCount: this.pivots.size,
             runtimeLightCount: this.lighting?.children.filter((object) => object.isLight).length ?? 0,
+            hiddenVisualNames: [...this.hiddenVisualNames],
             openPassages: this.openPassages.map((passage) => ({
                 id: passage.id,
                 disabledColliderNames: [...passage.disabledColliderNames],
@@ -438,6 +467,7 @@ export class FacilityInterior {
         this.lighting?.clear();
         this.lighting = null;
         this.openPassages = [];
+        this.hiddenVisualNames = [];
         this.spawn = null;
         this.exitTrigger = null;
         this.loadedFiles = [];

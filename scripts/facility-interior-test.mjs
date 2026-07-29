@@ -90,6 +90,14 @@ try {
         let visualMeshes = 0;
         let visualTriangles = 0;
         let visualCollidable = 0;
+        const renderableCoreMeshNames = [];
+        interior.core.traverse((o) => {
+            if (!o.isMesh) return;
+            const materials = Array.isArray(o.material) ? o.material : [o.material];
+            if (materials.some((material) => material?.visible !== false)) {
+                renderableCoreMeshNames.push(o.name);
+            }
+        });
         interior.visual.traverse((o) => {
             if (!o.isMesh) return;
             visualMeshes += 1;
@@ -165,6 +173,7 @@ try {
             let visualCollidable = 0;
             let embeddedLights = 0;
             let embeddedCameras = 0;
+            const renderableCoreMeshNames = [];
             const materials = new Set();
             const textures = new Set();
             for (const assetRoot of [facility.core, facility.visual]) {
@@ -190,6 +199,15 @@ try {
                     for (const value of Object.values(material)) {
                         if (value?.isTexture) textures.add(value);
                     }
+                }
+            });
+            facility.core.traverse((object) => {
+                if (!object.isMesh) return;
+                const objectMaterials = Array.isArray(object.material)
+                    ? object.material
+                    : [object.material];
+                if (objectMaterials.some((material) => material?.visible !== false)) {
+                    renderableCoreMeshNames.push(object.name);
                 }
             });
 
@@ -307,6 +325,7 @@ try {
                 visualTriangles,
                 visualCollidable,
                 visualCollisionNames,
+                renderableCoreMeshNames,
                 embeddedLights,
                 embeddedCameras,
                 materialCount: materials.size,
@@ -380,6 +399,7 @@ try {
             interiorColliderTriangles: colliderTriangles(fromInterior),
             appSceneColliderTriangles: colliderTriangles(fromAppScene),
             blockingByDirection,
+            renderableCoreMeshNames,
             coreAfterDispose: interior.core,
             interactionsAfterDispose: interior.anchors.size,
             mccMedium,
@@ -410,6 +430,14 @@ try {
     check(result.state.screenCount === 9, `MCC LOD0 must expose 9 display/screen meshes, got ${result.state.screenCount}`);
     check(result.state.pivotCount === 11, `MCC must register 11 animation pivots, got ${result.state.pivotCount}`);
     check(result.state.runtimeLightCount === 2, `MCC must install two runtime lights, got ${result.state.runtimeLightCount}`);
+    check(
+        result.renderableCoreMeshNames.length === 0,
+        `MCC core helpers must not render: ${JSON.stringify(result.renderableCoreMeshNames)}`,
+    );
+    check(
+        result.state.hiddenVisualNames.length === 3,
+        `MCC LOD0 must hide its three camera-blocking ceiling slabs: ${JSON.stringify(result.state.hiddenVisualNames)}`,
+    );
     check(result.state.loadedFiles.length === 2, `expected core + one visual tier, got ${result.state.loadedFiles.length}`);
     check(
         result.state.loadedFiles.some((f) => f.includes('mcc_interior_lod0')),
@@ -452,6 +480,14 @@ try {
         check(mcc.debug.interactionCount === 17, `MCC ${label} must register 17 interaction anchors, got ${mcc.debug.interactionCount}`);
         check(mcc.debug.pivotCount === 11, `MCC ${label} must register 11 pivots, got ${mcc.debug.pivotCount}`);
         check(mcc.debug.runtimeLightCount === 2, `MCC ${label} must install two runtime lights, got ${mcc.debug.runtimeLightCount}`);
+        check(
+            mcc.renderableCoreMeshNames.length === 0,
+            `MCC ${label} core helpers must not render: ${JSON.stringify(mcc.renderableCoreMeshNames)}`,
+        );
+        check(
+            mcc.debug.hiddenVisualNames.length === 3,
+            `MCC ${label} must hide its three camera-blocking ceiling slabs: ${JSON.stringify(mcc.debug.hiddenVisualNames)}`,
+        );
         check(mcc.visualCollidable === 0, `MCC ${label} visual geometry must be non-collidable`);
         check(mcc.disposed === true, `MCC ${label} must release and detach cleanly`);
     }

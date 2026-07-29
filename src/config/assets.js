@@ -120,6 +120,15 @@ export const ASSETS = Object.freeze({
                     exteriorReturnAnchor: 'MCC_EXTERIOR_RETURN_MAIN',
                     interactionPrefixes: Object.freeze(['INTERACT_MCC_']),
                     screenPrefixes: Object.freeze(['DISPLAY_MCC_', 'SCREEN_MCC_']),
+                    // These large authored ceiling slabs obstruct the
+                    // third-person interior camera. Hide their equivalent
+                    // nodes in every visual tier while retaining the roof,
+                    // walls, and the separate IoT-room ceiling.
+                    hiddenVisualSuffixes: Object.freeze([
+                        '_ARCH_CEILING_FRONT',
+                        '_ARCH_CEILING_REAR',
+                        '_ARCH_HEIGHT_TRANSITION',
+                    ]),
                     // The authored marker sits only ~1 m inside the front wall.
                     // Step into the room before framing the third-person camera,
                     // otherwise some exterior camera headings start inside it.
