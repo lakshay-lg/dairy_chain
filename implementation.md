@@ -277,7 +277,7 @@ Directed tributary graph plus merged runtime geometry. Each maximal branch is sa
 
 ### `src/editor/river-editor.js`
 
-Owns river pointer modes, node/branch gizmos, stable terrain hit references, pooled player ripples, branch reversal/bank changes, scene attach/detach, JSON load/save, collision exclusions, shader updates, and portable GLB export preparation.
+Owns river pointer modes, node/branch gizmos, the designated `Ground` binding, pooled player ripples, branch reversal/bank changes, scene attach/detach, JSON load/save, collision exclusions, shader updates, and portable GLB export preparation.
 
 ### `src/editor/scene-editor.js`
 
@@ -375,8 +375,8 @@ Farm planes are primarily found by GLB node names `Plane011` (rice), `Plane012` 
 - **Build Roads**: click the terrain to place a node; successive clicks connect it. Clicking near an existing node joins it; clicking the active node ends the current chain.
 - **Move Road Nodes**: drag a node over the terrain. **Delete Road Nodes** removes a clicked node and its connected edges.
 - Road controls include curved/straight style, asphalt/dirt surface, bridge flag, angle snapping, width, lanes, sidewalk/shoulder, curve smoothness, bridge height, and selected-node width override/auto width.
-- **Build Rivers** connects successive terrain clicks in drawing order. Clicking an existing node joins it, and selecting an existing node as the start of a new chain creates a tributary. Clicking the active node ends the chain.
-- **Move River Nodes** drags nodes and refreshes their terrain/material reference. **Delete River Nodes** removes a node and its incident edges. **Select River Branch** highlights the maximal chain between junctions/endpoints for Muddy/Terrain bank changes or direction reversal.
+- **Build Rivers** connects successive clicks on the exact mesh named **Ground** in drawing order. Other meshes and empty space are ignored, with no fallback plane. Clicking an existing node joins it, and selecting an existing node as the start of a new chain creates a tributary. Clicking the active node ends the chain.
+- **Move River Nodes** drags nodes across Ground and refreshes its material slot reference; dragging stops when the pointer leaves Ground. **Delete River Nodes** removes a node and its incident edges. **Select River Branch** highlights the maximal chain between junctions/endpoints for Muddy/Terrain bank changes or direction reversal.
 - River controls expose global width, bank width, bed depth, water lift, curve smoothness, signed visual flow, per-node width/water-height override, and auto reset actions. Flow ranges from `-0.25` to `0.25`, defaults to `0.09`, and never applies physical force.
 - **Camera & Player** exposes camera distance/follow/look-ahead/collision recovery plus walk speed, run multiplier, acceleration, braking, turn response, jump power, and character model.
 - `P`: log the current player position as a `THREE.Vector3` expression.
@@ -386,7 +386,7 @@ The editor is always bound to the exact value selected in **Environment > Scene*
 
 ### Scene-scoped river implementation
 
-The builder is non-destructive: it never deforms or rewrites source terrain/GLBs. The apparent depression is generated as a sloped bank and visible bed below the sampled terrain, with source-terrain collider triangles omitted only inside the recorded river corridor.
+The builder is non-destructive: it never deforms or rewrites source terrain/GLBs. The apparent depression is generated as a sloped bank and visible bed below the sampled **Ground** mesh, with Ground collider triangles omitted only inside the recorded river corridor. The embedded waterfall terrain and every other scene object are ineligible for both placement and carving.
 
 | Default | Value |
 |---|---:|
@@ -403,8 +403,8 @@ The builder is non-destructive: it never deforms or rewrites source terrain/GLBs
 - Water edges dip visually by up to `0.035` beneath the center surface, while a multi-step bank shoulder eases from terrain height to a small raised shoreline lip. This creates a recessed channel impression without modifying source terrain.
 - Ordinary degree-two controls are converted to joined quadratic Bézier spans whose derivatives match at the shared edge midpoints. True tributaries stay anchored and use a convex directional junction fitted to connected branch edges, with linear flow UVs instead of circular/radial water. Width and water-height follow the same smooth interpolation as the centerline.
 - Each sampled cross-section owns one shared side vector used by both neighbouring segments, preventing transverse water/bank/shelf cracks. The invisible shelf overlaps the shoreline by up to `0.45` units (and tributary shelves expand by `1.14x`) so the player capsule cannot slip between the shelf and bank.
-- Each generated river has one water mesh, one bank/bed mesh with material groups, and one invisible shelf mesh. Muddy banks share one material. Terrain banks clone the exact source material slot and use local/world-projected XZ UVs; a missing object path/material slot falls back to Muddy and reports a warning.
-- `SceneEditor.getCollisionExclusions()` resolves only recorded terrain objects and world-space sampled corridors. `buildWorldCollider(root, { exclusionCorridors })` uses an XZ spatial grid and locally subdivides coarse terrain triangles before omitting only the small pieces inside the corridor on those exact objects. Generated bank/bed/shelf triangles remain collidable; water, ripples, and gizmos do not. Collision rebuilds are debounced after completed edits and repeated on save/load.
+- Each generated river has one water mesh, one bank/bed mesh with material groups, and one invisible shelf mesh. Muddy banks share one material. Terrain banks clone the designated Ground material slot and use local/world-projected XZ UVs; a missing Ground material falls back to Muddy and reports a warning.
+- `SceneEditor.getCollisionExclusions()` returns world-space sampled corridors for the designated **Ground** mesh only. `buildWorldCollider(root, { exclusionCorridors })` uses an XZ spatial grid and locally subdivides coarse Ground triangles before omitting only the small pieces inside the corridor. Legacy endpoint paths cannot add another carve target. Generated bank/bed/shelf triangles remain collidable; water, ripples, and gizmos do not. Collision rebuilds are debounced after completed edits and repeated on save/load.
 - `WaterInteraction` accepts either the original Mountain River volume array or a curved provider function. River ripples are pooled. `SceneEditor.update({ time, delta, playerPosition, moving, authoredWaterActive })` suppresses generated-water interaction when an authored Mountain River volume is already active, avoiding double ripples.
 - `rivers` is an optional additive field in version-1 scene JSON. It stores nodes, directed edges, per-branch bank/source material metadata, per-node overrides, and global settings. Missing `rivers` loads as an empty network, so old files remain valid.
 - **Download Edited GLB** includes water/banks/bed, hides gizmos, ripples, and the collision shelf, and temporarily swaps the shader water for a portable `MeshStandardMaterial`. Shader settings and graph editability live in JSON, which remains authoritative.

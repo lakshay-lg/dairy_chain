@@ -136,6 +136,10 @@ export class TerrainCarver {
         }
     }
 
+    sourceGeometry(mesh) {
+        return this.originals.get(mesh) ?? mesh?.geometry ?? null;
+    }
+
     restore() {
         for (const [mesh, original] of this.originals) {
             if (mesh.geometry !== original) mesh.geometry.dispose();

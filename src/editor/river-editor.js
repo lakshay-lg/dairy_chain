@@ -27,6 +27,23 @@ function objectPath(root, object) {
     return current === root ? path : null;
 }
 
+// The authored map contains several ground-like meshes (Grass.Ground,
+// Ground.001, GroundPlane, and the embedded waterfall's RT_Terrain). Rivers
+// deliberately target only the exact object named "Ground". Looking it up once
+// also means a prop in front of the ground cannot steal a placement raycast.
+function findRiverGround(root) {
+    const namedGround = root?.getObjectByName('Ground');
+    if (namedGround?.isMesh) return namedGround;
+
+    // Keep the contract usable if a future export preserves Ground as a group
+    // and puts its render mesh one level below it.
+    let groundMesh = null;
+    namedGround?.traverse((object) => {
+        if (!groundMesh && object.isMesh) groundMesh = object;
+    });
+    return groundMesh;
+}
+
 export class RiverEditor {
     constructor({
         camera,
@@ -41,6 +58,7 @@ export class RiverEditor {
         this.onSelectionChanged = onSelectionChanged;
         this.onWarning = onWarning;
         this.root = null;
+        this.groundObject = null;
         this.network = null;
         this.interaction = null;
         this.mode = 'off';
@@ -51,7 +69,6 @@ export class RiverEditor {
         this.pointerDown = null;
         this.raycaster = new THREE.Raycaster();
         this.ndc = new THREE.Vector2();
-        this.fallbackPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
         this.nodeGeometry = new THREE.SphereGeometry(0.58, 12, 8);
         this.nodeMaterial = new THREE.MeshBasicMaterial({ color: 0x4cc9c0, depthTest: false });
@@ -89,7 +106,8 @@ export class RiverEditor {
     attach(root, data = null) {
         this.detach();
         this.root = root;
-        this.network = new RiverNetwork(root, RIVER_DEFAULTS, this.onWarning);
+        this.groundObject = findRiverGround(root);
+        this.network = new RiverNetwork(root, RIVER_DEFAULTS, this.onWarning, this.groundObject);
         root.add(this.nodeGroup, this.branchGroup);
         this.interaction = new WaterInteraction(root, (position) => this.network?.waterAt(position), { rippleCount: 6 });
         this.interaction.rippleGroup.name = 'SceneEditor_River_PlayerRipples';
@@ -111,11 +129,15 @@ export class RiverEditor {
         this.interaction = null;
         this.network?.dispose();
         this.network = null;
+        this.groundObject = null;
         this.root = null;
     }
 
     setMode(mode) {
         this.mode = RIVER_MODES.has(mode) ? mode : 'off';
+        if (this.mode !== 'off' && !this.groundObject) {
+            this.onWarning('River editing requires a mesh named "Ground".');
+        }
         if (this.mode === 'off') {
             this.selectNode(null);
             this.selectEdge(null);
@@ -231,9 +253,20 @@ export class RiverEditor {
     }
 
     pointOnTerrain(event) {
-        if (!this.root) return null;
+        if (!this.root || !this.groundObject) return null;
         this.raycaster.setFromCamera(this.eventNdc(event), this.camera);
-        const hits = this.raycaster.intersectObject(this.root, true);
+        // TerrainCarver swaps a cut copy onto Ground. Raycast its preserved
+        // source geometry instead, otherwise the pointer has no placement
+        // surface inside the existing river opening while moving a node.
+        const renderedGeometry = this.groundObject.geometry;
+        const sourceGeometry = this.network?.groundRaycastGeometry();
+        let hits;
+        try {
+            if (sourceGeometry) this.groundObject.geometry = sourceGeometry;
+            hits = this.raycaster.intersectObject(this.groundObject, true);
+        } finally {
+            this.groundObject.geometry = renderedGeometry;
+        }
         for (const hit of hits) {
             const object = hit.object;
             if (!object.isMesh || !object.visible || object.isInstancedMesh) continue;
@@ -247,11 +280,7 @@ export class RiverEditor {
                 },
             };
         }
-        const y = this.selectedNode ? this.root.localToWorld(this.selectedNode.pos.clone()).y : 0;
-        this.fallbackPlane.constant = -y;
-        const world = new THREE.Vector3();
-        if (!this.raycaster.ray.intersectPlane(this.fallbackPlane, world)) return null;
-        return { point: this.root.worldToLocal(world), terrain: null };
+        return null;
     }
 
     pickEdge(event) {

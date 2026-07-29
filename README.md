@@ -38,7 +38,7 @@ npm run test:smoke
 - Editor camera: a fully separate, per-scene remembered camera; left-drag orbits, right-drag pans, and the wheel performs stable target-centred zoom. Play mode's follow camera is never modified.
 - **Top View / Frame Scene**: fit the active world into an overhead road-building view
 - Road build: click terrain to place/connect nodes; use the GUI for style, surface, bridge, width, and snapping. Completed edits rebuild collision, so raised bridge decks and approaches are walkable immediately.
-- River build: successive terrain clicks draw a directed river; click an existing node to join it or start a tributary
+- River build: successive clicks on the exact `Ground` mesh draw a directed river; other objects and empty space are ignored
 - River edit: move/delete nodes, select a branch to change Muddy/Terrain banks, or reverse that branch's visual flow direction
 - **Save This Scene** writes scene-specific JSON when running the local dev server; source GLBs are never overwritten
 - `P`: print the player position
@@ -204,7 +204,7 @@ can then route that response to `setBillboardImage` or `setBillboardVideo`.
 
 Toggle debug mode with `Shift+G`, then use the editor mode menu:
 
-1. Choose **Build Rivers** and click the terrain to place controls. River ends and tributary junctions are exact anchors; ordinary interior controls guide a quadratic Bézier spline without forcing the channel through a sharp corner. Clicking an existing control joins the network, so a new chain can become a tributary.
+1. Choose **Build Rivers** and click the exact scene mesh named **Ground** to place controls. Props, roads, the embedded waterfall terrain, and empty space are ignored; there is no fallback placement plane. River ends and tributary junctions are exact anchors, while ordinary interior controls guide a quadratic Bézier spline without forcing the channel through a sharp corner. Clicking an existing control joins the network, so a new chain can become a tributary.
 2. Use **Move River Nodes** or **Delete River Nodes** for topology edits.
 3. Use **Select River Branch** to highlight the maximal chain between endpoints/junctions. The River Builder panel can switch that branch between **Muddy** and **Terrain** banks or reverse its direction.
 4. Use **Save This Scene**. The editable graph is stored in the active scene's JSON; it never modifies the source GLB.
@@ -215,11 +215,11 @@ Defaults are width `6`, bank width `1.25`, bank drop `0.5`, naturalness `0.5`, v
 
 The variation is keyed to world position, so it is stable: dragging one node re-rolls only its own neighbourhood, and saving and reloading reproduces the same river exactly.
 
-Rivers are cut into the terrain rather than laid on top of it. **Bank Drop** sets how far the water surface sits below ground; the corridor is then subdivided out of the terrain's rendered geometry so the sunken water is visible, and the channel walls slope from the cut edge down to the bed. There is no raised mud shoulder — terrain runs straight into the water, and the walls take the terrain's own vertex colour, darkening with depth. Source GLB geometry is never modified: the carve swaps in a generated copy and restores the original when the river is cleared or the scene detaches.
+Rivers are cut into the designated **Ground** mesh rather than laid on top of it. **Bank Drop** sets how far the water surface sits below ground; the corridor is then subdivided out of that mesh's rendered geometry so the sunken water is visible, and the channel walls slope from the cut edge down to the bed. No other object is ever submitted to the render or collision carve, including legacy endpoint surface paths stored before this restriction existed. There is no raised mud shoulder — terrain runs straight into the water, and the walls take the Ground mesh's own vertex colour, darkening with depth. Source GLB geometry is never modified: the carve swaps in a generated copy and restores the original when the river is cleared or the scene detaches.
 
 Carving is expensive, so it runs on the debounced change hook that also rebuilds the world collider — never per drag frame.
 
-Terrain banks clone the material slot from the exact mesh hit while drawing and use world-projected bank UVs. If that object path or slot changes after a GLB re-export, the branch falls back to Muddy with an editor warning. Collision cuts are likewise restricted to those recorded terrain objects and the river corridor; generated invisible shelves become the knee-deep walking surface while buildings and unrelated meshes keep their collision.
+Terrain banks clone the material slot from **Ground** and use world-projected bank UVs. If that material is unavailable after a GLB re-export, the branch falls back to Muddy with an editor warning. Collision cuts are likewise restricted to Ground and the river corridor; generated invisible shelves become the knee-deep walking surface while buildings, waterfall terrain, and unrelated meshes keep their collision.
 
 **Download Edited GLB** includes visible water, banks, and bed, substitutes a portable standard water material during export, and omits node gizmos, ripple helpers, and collision shelves. Scene JSON remains the authoritative editable format.
 

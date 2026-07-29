@@ -44,16 +44,6 @@ function pathKey(path) {
     return Array.isArray(path) ? path.join('.') : '';
 }
 
-function objectAtPath(root, path) {
-    if (!root || !Array.isArray(path)) return null;
-    let object = root;
-    for (const index of path) {
-        object = object?.children?.[index];
-        if (!object) return null;
-    }
-    return object;
-}
-
 function clonePortableTerrainMaterial(source) {
     if (!source?.isMaterial) return null;
     const material = source.clone();
@@ -216,9 +206,11 @@ function quadraticRiverSample(a, control, b, t) {
 }
 
 export class RiverNetwork {
-    constructor(root, options = {}, onWarning = () => {}) {
+    constructor(root, options = {}, onWarning = () => {}, groundObject = null) {
         this.root = root;
         this.onWarning = onWarning;
+        this.groundObject = groundObject?.isMesh ? groundObject : null;
+        this.groundPath = this.groundObject ? objectPath(this.root, this.groundObject) : null;
         this.opts = { ...RIVER_DEFAULTS, ...options };
         this.nodes = [];
         this.edges = [];
@@ -302,7 +294,7 @@ export class RiverNetwork {
         const node = {
             id: this.nextNodeId++,
             pos: position.clone(),
-            terrainPath: terrain?.path ? [...terrain.path] : null,
+            terrainPath: this.groundPath ? [...this.groundPath] : null,
             materialIndex: Number.isInteger(terrain?.materialIndex) ? terrain.materialIndex : 0,
         };
         this.nodes.push(node);
@@ -317,7 +309,7 @@ export class RiverNetwork {
         const edge = {
             id: this.nextEdgeId++, a: a.id, b: b.id,
             bankStyle: bankStyle === 'terrain' ? 'terrain' : 'muddy',
-            terrainPath: terrain?.path ? [...terrain.path] : (b.terrainPath ? [...b.terrainPath] : null),
+            terrainPath: this.groundPath ? [...this.groundPath] : null,
             materialIndex: Number.isInteger(terrain?.materialIndex) ? terrain.materialIndex : (b.materialIndex ?? 0),
         };
         this.edges.push(edge);
@@ -441,16 +433,16 @@ export class RiverNetwork {
 
     terrainMaterial(edge) {
         if (edge.bankStyle !== 'terrain') return { material: this.mudMaterial, key: 'muddy', object: null };
-        const object = objectAtPath(this.root, edge.terrainPath);
+        const object = this.groundObject;
         const materials = Array.isArray(object?.material) ? object.material : [object?.material];
         const source = materials[edge.materialIndex ?? 0];
         const material = clonePortableTerrainMaterial(source);
         if (!object?.isMesh || !material) {
-            this.onWarning(`Terrain bank source ${pathKey(edge.terrainPath) || '(missing)'} changed; using Muddy banks.`);
+            this.onWarning('The designated "Ground" material is unavailable; using Muddy banks.');
             return { material: this.mudMaterial, key: 'muddy', object: null };
         }
         this.materialClones.push(material);
-        return { material, key: `terrain:${pathKey(edge.terrainPath)}:${edge.materialIndex ?? 0}`, object };
+        return { material, key: `terrain:${pathKey(this.groundPath)}:${edge.materialIndex ?? 0}`, object };
     }
 
     // Maximal runs of edges joined by degree-two nodes, each ordered end to end.
@@ -703,7 +695,7 @@ export class RiverNetwork {
         // material group index and the terrain object collision needs.
         const surfaceFor = (edge) => {
             const key = edge.bankStyle === 'terrain'
-                ? `terrain:${pathKey(edge.terrainPath)}:${edge.materialIndex ?? 0}`
+                ? `terrain:${pathKey(this.groundPath)}:${edge.materialIndex ?? 0}`
                 : 'muddy';
             let terrain = terrainMaterialCache.get(key);
             if (!terrain) {
@@ -724,7 +716,7 @@ export class RiverNetwork {
         const worldPoint = new THREE.Vector3();
         const samplerCache = new Map();
         const samplerFor = (edge) => {
-            const object = surfaceFor(edge).terrain.object ?? objectAtPath(this.root, edge?.terrainPath);
+            const object = surfaceFor(edge).terrain.object ?? this.groundObject;
             if (!object?.isMesh) return null;
             if (!samplerCache.has(object)) samplerCache.set(object, terrainColorSampler(object));
             return samplerCache.get(object);
@@ -989,9 +981,6 @@ export class RiverNetwork {
                     null, null, [b0, b1, b1, b0]);
                 groups.push({ start: bedStart, count: bank.indices.length - bedStart, materialIndex: 1 });
 
-                const endpointTerrainPaths = [this.nodeById(edge.a)?.terrainPath, this.nodeById(edge.b)?.terrainPath]
-                    .filter(Array.isArray)
-                    .map((path) => [...path]);
                 this.samples.push({
                     edgeId: edge.id,
                     a: centers[index].clone().setY(waterY[index]),
@@ -1005,10 +994,11 @@ export class RiverNetwork {
                     // just leaves the terrain lip overlapping the apron, which
                     // is what the apron is for.
                     carveRadius: Math.min(outerReach[index], outerReach[index + 1]),
-                    terrainObject: terrain.object,
-                    terrainPaths: [edge.terrainPath, ...endpointTerrainPaths]
-                        .filter(Array.isArray)
-                        .map((path) => [...path]),
+                    // Carving is intentionally bound to the designated Ground
+                    // mesh. Never collect endpoint paths here: older saves may
+                    // contain RT_Terrain or another mesh hit before this rule
+                    // existed, and those objects must remain untouched.
+                    terrainObject: terrain.object ?? this.groundObject,
                 });
                 distance += segmentLength;
             }
@@ -1107,29 +1097,23 @@ export class RiverNetwork {
         this.carver.apply(this.getCollisionExclusions());
     }
 
+    groundRaycastGeometry() {
+        return this.groundObject ? this.carver.sourceGeometry(this.groundObject) : null;
+    }
+
     getCollisionExclusions() {
         this.root.updateMatrixWorld(true);
+        if (!this.groundObject?.isMesh) return [];
         // Corridors are world space; carveRadius is local, so scale it.
         const scale = this.root.getWorldScale(new THREE.Vector3()).x || 1;
-        const groups = new Map();
+        const segments = [];
         for (const sample of this.samples) {
-            const objects = new Set();
-            if (sample.terrainObject?.isMesh) objects.add(sample.terrainObject);
-            for (const path of sample.terrainPaths ?? []) {
-                const resolved = objectAtPath(this.root, path);
-                if (resolved?.isMesh) objects.add(resolved);
-            }
-            if (!objects.size) continue;
             const a = this.root.localToWorld(sample.a.clone());
             const b = this.root.localToWorld(sample.b.clone());
             const radius = sample.carveRadius ?? (Math.max(sample.widthA, sample.widthB) * 0.5 + this.opts.bankWidth);
-            const corridor = { ax: a.x, az: a.z, bx: b.x, bz: b.z, radius: radius * scale + 0.05 };
-            for (const object of objects) {
-                if (!groups.has(object)) groups.set(object, []);
-                groups.get(object).push(corridor);
-            }
+            segments.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, radius: radius * scale + 0.05 });
         }
-        return [...groups].map(([object, segments]) => ({ object, segments }));
+        return segments.length ? [{ object: this.groundObject, segments }] : [];
     }
 
     toJSON() {
@@ -1158,7 +1142,7 @@ export class RiverNetwork {
                 id: Number(record.id), pos: new THREE.Vector3().fromArray(record.position),
                 ...(record.width != null ? { w: safeNumber(record.width, this.opts.width, 1, 40) } : {}),
                 ...(record.heightOffset != null ? { heightOffset: safeNumber(record.heightOffset, 0, -10, 10) } : {}),
-                terrainPath: Array.isArray(record.terrainPath) ? [...record.terrainPath] : null,
+                terrainPath: this.groundPath ? [...this.groundPath] : null,
                 materialIndex: Number.isInteger(record.materialIndex) ? record.materialIndex : 0,
             });
         }
@@ -1168,7 +1152,7 @@ export class RiverNetwork {
             this.edges.push({
                 id: Number(record.id), a: Number(record.from), b: Number(record.to),
                 bankStyle: record.bankStyle === 'terrain' ? 'terrain' : 'muddy',
-                terrainPath: Array.isArray(record.terrainPath) ? [...record.terrainPath] : null,
+                terrainPath: this.groundPath ? [...this.groundPath] : null,
                 materialIndex: Number.isInteger(record.materialIndex) ? record.materialIndex : 0,
             });
         }
