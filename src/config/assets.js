@@ -131,6 +131,11 @@ export const ASSETS = Object.freeze({
                                 colliderNames: Object.freeze([
                                     'COLLIDER_MCC_DISPATCH_CONTROL',
                                     'COLLIDER_MCC_DISPATCH_TANK',
+                                    'COLLIDER_MCC_DUMP_TANK',
+                                    'COLLIDER_MCC_FILTER_PUMP',
+                                    'COLLIDER_MCC_HOLDING_A',
+                                    'COLLIDER_MCC_HOLDING_B',
+                                    'COLLIDER_MCC_PHE',
                                     'COLLIDER_MCC_WALL_LEFT_FRONT',
                                     'COLLIDER_MCC_WALL_LEFT_REAR',
                                 ]),

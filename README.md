@@ -109,9 +109,9 @@ to gameplay systems without appearing in the scene. The MCC visual contract
 also hides the front ceiling, rear ceiling, and height-transition slabs in
 every LOD so the third-person camera retains an unobstructed interior view. It
 also opens the LOD0-only dispatch expansion by removing the old x=-11 divider
-and stale equipment boxes, then extending the collidable floor to the revised
-outer wall. The old layout and its matching collision remain intact for LOD1
-and LOD2.
+and the stale pre-V3 process-equipment boxes, then extending the collidable
+floor to the revised outer wall. The old layout and its matching collision
+remain intact for LOD1 and LOD2.
 
 MPP has no LOD1, so mid-range and lower graphics profiles select LOD2. Its cold
 room is currently reachable through an initially-open airlock: the two authored
