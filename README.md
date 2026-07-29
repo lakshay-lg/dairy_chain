@@ -113,9 +113,11 @@ remain future gameplay work.
 Cold Storage/DC also starts with its reception-to-cold-room gate open. The
 authored core contains a solid partition collider behind that gate, so the
 runtime replaces it with a side wall and header that preserve the room boundary
-while leaving a 2.92 m walkable opening. Interior exits test the player capsule,
-not only its centre point, so walking into the low-authored Cold Storage exit
-volume reliably returns to the exterior.
+while leaving a 2.92 m walkable opening. Dock 03 is the visible exterior exit:
+the closed sectional-door collider and visual are disabled, and the authored
+exit trigger is repositioned into that doorway. Interior exits test the player
+capsule, not only its centre point, so walking through Dock 03 reliably returns
+to the exterior.
 
 ## Graphics quality
 

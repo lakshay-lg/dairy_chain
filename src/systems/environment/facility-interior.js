@@ -27,6 +27,7 @@ const DEFAULT_CONTRACT = Object.freeze({
     tierFallbacks: Object.freeze({}),
     spawnOffset: Object.freeze([0, 0, 0]),
     entryCameraOffset: null,
+    exitTriggerPosition: null,
 });
 
 function isCollider(object) {
@@ -349,6 +350,11 @@ export class FacilityInterior {
         this.screens = collectScreens(visual, this.contract.screenPrefixes);
         this.spawn = core.getObjectByName(this.contract.spawnAnchor) ?? null;
         this.exitTrigger = core.getObjectByName(this.contract.exitTrigger) ?? null;
+        const exitTriggerPosition = this.contract.exitTriggerPosition;
+        if (this.exitTrigger && Array.isArray(exitTriggerPosition) && exitTriggerPosition.length >= 3) {
+            this.exitTrigger.position.fromArray(exitTriggerPosition);
+            this.exitTrigger.updateMatrixWorld(true);
+        }
 
         if (!this.spawn) console.warn(`[interior] ${this.id}: ${this.contract.spawnAnchor} not found`);
         if (!this.exitTrigger) console.warn(`[interior] ${this.id}: ${this.contract.exitTrigger} not found`);

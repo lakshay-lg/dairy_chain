@@ -203,6 +203,9 @@ try {
                 scale: facility.group.scale.toArray(),
             };
             const exitTriggerName = facility.exitTrigger?.name ?? null;
+            const exitTriggerPosition = facility.exitTrigger
+                ?.getWorldPosition(new THREE.Vector3())
+                ?.toArray() ?? null;
             const visualCollisionNames = [];
             facility.visual.traverse((object) => {
                 if (object.isMesh && !object.userData.ignoreCollision) {
@@ -215,6 +218,7 @@ try {
             // prove that the destination still has a collidable floor.
             const airlockBlockers = [];
             const roomPassageBlockers = [];
+            const exitDoorBlockers = [];
             let coldFloorHit = null;
             let exitTriggerAcceptsGroundedPlayer = null;
             if (id === 'mppInterior') {
@@ -274,8 +278,19 @@ try {
                 });
                 exitTriggerAcceptsGroundedPlayer = triggerProbe.containsPlayer(
                     facility.exitTrigger,
-                    new THREE.Vector3(12.25, 1.015, 5.95),
+                    new THREE.Vector3(8, 1.015, 6.05),
                 );
+                for (const y of [2.1, 3.1]) {
+                    raycaster.set(
+                        new THREE.Vector3(8, y, 5),
+                        new THREE.Vector3(0, 0, 1),
+                    );
+                    raycaster.far = 2.2;
+                    const blocking = raycaster
+                        .intersectObject(facility.core, true)
+                        .find((hit) => !hit.object.userData.ignoreCollision);
+                    if (blocking) exitDoorBlockers.push(blocking.object.name);
+                }
             }
 
             facility.dispose();
@@ -286,6 +301,7 @@ try {
                 transform,
                 spawnPosition: spawnPosition?.toArray() ?? null,
                 exitTriggerName,
+                exitTriggerPosition,
                 size: size.toArray(),
                 visualMeshCount,
                 visualTriangles,
@@ -301,6 +317,7 @@ try {
                 }),
                 airlockBlockers,
                 roomPassageBlockers,
+                exitDoorBlockers,
                 coldFloorHit,
                 exitTriggerAcceptsGroundedPlayer,
                 disposed: facility.core === null && facility.visual === null && !facility.group.parent,
@@ -439,15 +456,30 @@ try {
         check(mcc.disposed === true, `MCC ${label} must release and detach cleanly`);
     }
 
-    for (const [label, cold, expectedTier, expectedTriangles, expectedScreens, expectedHiddenVisuals] of [
-        ['high', result.coldHigh, 0, 247_080, 4, 9],
-        ['medium', result.coldMedium, 1, 228, 0, 2],
-        ['low', result.coldLow, 2, 108, 0, 1],
+    for (const [
+        label,
+        cold,
+        expectedTier,
+        expectedTriangles,
+        expectedScreens,
+        expectedGateHiddenVisuals,
+        expectedExitHiddenVisuals,
+    ] of [
+        ['high', result.coldHigh, 0, 247_080, 4, 9, 1],
+        ['medium', result.coldMedium, 1, 228, 0, 2, 0],
+        ['low', result.coldLow, 2, 108, 0, 1, 0],
     ]) {
+        const receptionPassage = cold.debug.openPassages?.find(
+            (passage) => passage.id === 'reception-cold-storage-gate',
+        );
+        const exitPassage = cold.debug.openPassages?.find(
+            (passage) => passage.id === 'exterior-exit-dock-03',
+        );
+
         check(cold.loaded === true, `Cold Storage/DC ${label} tier must load`);
         check(cold.debug.tier === expectedTier, `Cold Storage/DC ${label} should use LOD${expectedTier}, got LOD${cold.debug.tier}`);
         check(cold.visualTriangles === expectedTriangles, `Cold Storage/DC LOD${expectedTier} should contain ${expectedTriangles} triangles, got ${cold.visualTriangles}`);
-        check(cold.debug.colliderCount === 25, `Cold Storage/DC ${label} must register 25 colliders, got ${cold.debug.colliderCount}`);
+        check(cold.debug.colliderCount === 24, `Cold Storage/DC ${label} must register 24 colliders, got ${cold.debug.colliderCount}`);
         check(cold.debug.interactionCount === 2, `Cold Storage/DC ${label} must register 2 interaction anchors, got ${cold.debug.interactionCount}`);
         check(cold.debug.pivotCount === 5, `Cold Storage/DC ${label} must register 5 pivots, got ${cold.debug.pivotCount}`);
         check(cold.debug.screenCount === expectedScreens, `Cold Storage/DC ${label} should expose ${expectedScreens} screen meshes, got ${cold.debug.screenCount}`);
@@ -457,26 +489,45 @@ try {
         check(cold.embeddedLights === 0, `Cold Storage/DC ${label} must rely on runtime lighting`);
         check(cold.embeddedCameras === 0, `Cold Storage/DC ${label} must not import authoring cameras`);
         check(cold.disposed === true, `Cold Storage/DC ${label} must release and detach cleanly`);
-        check(cold.debug.openPassages?.length === 1, `Cold Storage/DC ${label} must configure its reception/cold-room passage`);
+        check(cold.debug.openPassages?.length === 2, `Cold Storage/DC ${label} must configure its internal gate and exterior exit`);
         check(
-            cold.debug.openPassages?.[0]?.disabledColliderNames?.length === 2,
+            receptionPassage?.disabledColliderNames?.length === 2,
             `Cold Storage/DC ${label} must disable the gate and solid front partition: ${JSON.stringify(cold.debug.openPassages)}`,
         );
         check(
-            cold.debug.openPassages?.[0]?.replacementColliderNames?.length === 2,
+            receptionPassage?.replacementColliderNames?.length === 2,
             `Cold Storage/DC ${label} must rebuild the partition around the door opening: ${JSON.stringify(cold.debug.openPassages)}`,
         );
         check(
-            cold.debug.openPassages?.[0]?.hiddenVisualNames?.length === expectedHiddenVisuals,
-            `Cold Storage/DC ${label} must hide its closed gate/partition proxy, expected ${expectedHiddenVisuals}: ${JSON.stringify(cold.debug.openPassages)}`,
+            receptionPassage?.hiddenVisualNames?.length === expectedGateHiddenVisuals,
+            `Cold Storage/DC ${label} must hide its closed gate/partition proxy, expected ${expectedGateHiddenVisuals}: ${JSON.stringify(cold.debug.openPassages)}`,
+        );
+        check(
+            exitPassage?.disabledColliderNames?.length === 1,
+            `Cold Storage/DC ${label} must disable the Dock 03 door collider: ${JSON.stringify(cold.debug.openPassages)}`,
+        );
+        check(
+            exitPassage?.hiddenVisualNames?.length === expectedExitHiddenVisuals,
+            `Cold Storage/DC ${label} must hide the closed Dock 03 door where present, expected ${expectedExitHiddenVisuals}: ${JSON.stringify(cold.debug.openPassages)}`,
         );
         check(
             cold.roomPassageBlockers.length === 0,
             `Cold Storage/DC ${label} reception-to-cold-room opening must be clear, blocked by ${JSON.stringify(cold.roomPassageBlockers)}`,
         );
         check(
+            cold.exitDoorBlockers.length === 0,
+            `Cold Storage/DC ${label} Dock 03 exit must be clear, blocked by ${JSON.stringify(cold.exitDoorBlockers)}`,
+        );
+        check(
             cold.exitTriggerAcceptsGroundedPlayer === true,
             `Cold Storage/DC ${label} exit trigger must overlap the grounded player capsule`,
+        );
+        check(
+            cold.exitTriggerPosition
+                && Math.abs(cold.exitTriggerPosition[0] - 8) < 1e-4
+                && Math.abs(cold.exitTriggerPosition[1] - 2.25) < 1e-4
+                && Math.abs(cold.exitTriggerPosition[2] - 6.05) < 1e-4,
+            `Cold Storage/DC ${label} exit trigger must align with Dock 03: ${JSON.stringify(cold.exitTriggerPosition)}`,
         );
         check(
             cold.spawnPosition
@@ -888,9 +939,9 @@ try {
 
         // Exercise the real gameplay path: move fully away from the exit
         // volume to arm it, then walk the grounded capsule back through it.
-        transition.update(new THREE.Vector3(12.25, 2.215, 4.25));
+        transition.update(new THREE.Vector3(8, 2.215, 4.25));
         const armedBeforeWalkingToExit = transition.getDebugState().armed;
-        transition.update(new THREE.Vector3(12.25, 2.215, 5.95));
+        transition.update(new THREE.Vector3(8, 2.215, 6.05));
         const stateImmediatelyAfterExitTrigger = transition.getDebugState().transitionState;
         for (let attempt = 0; attempt < 50 && transition.state !== 'exterior'; attempt += 1) {
             await new Promise((resolve) => setTimeout(resolve, 10));

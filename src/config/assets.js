@@ -36,6 +36,9 @@ export const ASSETS = Object.freeze({
                     // start with the camera looking into the reception hall.
                     spawnOffset: Object.freeze([0, 0, -1]),
                     entryCameraOffset: Object.freeze([0, 2.2, 2]),
+                    // The authored trigger sits behind a solid front-wall
+                    // section. Put it inside the visible Dock 03 doorway.
+                    exitTriggerPosition: Object.freeze([8, 2.25, 6.05]),
                     openPassages: Object.freeze([
                         Object.freeze({
                             id: 'reception-cold-storage-gate',
@@ -71,6 +74,15 @@ export const ASSETS = Object.freeze({
                                     position: Object.freeze([1, 5.815, -2.59]),
                                     size: Object.freeze([0.28, 2.77, 2.92]),
                                 }),
+                            ]),
+                        }),
+                        Object.freeze({
+                            id: 'exterior-exit-dock-03',
+                            colliderNames: Object.freeze([
+                                'COLLIDER_DC_DOCK_03_DOOR',
+                            ]),
+                            visualNames: Object.freeze([
+                                'DC_DOCK_03_SECTIONAL_DOOR',
                             ]),
                         }),
                     ]),
