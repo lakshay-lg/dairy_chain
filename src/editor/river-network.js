@@ -44,6 +44,20 @@ function pathKey(path) {
     return Array.isArray(path) ? path.join('.') : '';
 }
 
+function objectPath(root, object) {
+    const path = [];
+    let current = object;
+    while (current && current !== root) {
+        const parent = current.parent;
+        if (!parent) return null;
+        const index = parent.children.indexOf(current);
+        if (index < 0) return null;
+        path.unshift(index);
+        current = parent;
+    }
+    return current === root ? path : null;
+}
+
 function clonePortableTerrainMaterial(source) {
     if (!source?.isMaterial) return null;
     const material = source.clone();
