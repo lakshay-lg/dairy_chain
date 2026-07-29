@@ -187,16 +187,37 @@ function applyOpenPassages(core, visual, passages = []) {
         for (const replacement of passage.replacementColliders ?? []) {
             const size = replacement.size;
             const position = replacement.position;
-            if (!replacement.name || !Array.isArray(size) || !Array.isArray(position)) continue;
-            const geometry = new THREE.BoxGeometry(
-                Number(size[0]) || 0.01,
-                Number(size[1]) || 0.01,
-                Number(size[2]) || 0.01,
-            );
+            if (!replacement.name || !Array.isArray(position)) continue;
+            let geometry = null;
+            if (replacement.shape === 'cylinder') {
+                const radius = Number(replacement.radius);
+                const height = Number(replacement.height);
+                if (!(radius > 0) || !(height > 0)) continue;
+                geometry = new THREE.CylinderGeometry(
+                    radius,
+                    radius,
+                    height,
+                    Math.max(6, Number(replacement.radialSegments) || 12),
+                );
+            } else {
+                if (!Array.isArray(size)) continue;
+                geometry = new THREE.BoxGeometry(
+                    Number(size[0]) || 0.01,
+                    Number(size[1]) || 0.01,
+                    Number(size[2]) || 0.01,
+                );
+            }
             const material = new THREE.MeshBasicMaterial({ visible: false });
             const collider = new THREE.Mesh(geometry, material);
             collider.name = replacement.name;
             collider.position.fromArray(position);
+            if (Array.isArray(replacement.rotation)) {
+                collider.rotation.set(
+                    Number(replacement.rotation[0]) || 0,
+                    Number(replacement.rotation[1]) || 0,
+                    Number(replacement.rotation[2]) || 0,
+                );
+            }
             collider.castShadow = false;
             collider.receiveShadow = false;
             collider.userData.ignoreCollision = false;
