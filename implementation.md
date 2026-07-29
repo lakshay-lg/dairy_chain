@@ -162,6 +162,44 @@ Gameplay simulation and collision are never reduced. Compatibility still
 requires a working WebGL context, either hardware-backed or supplied by the
 browser through software rendering.
 
+### `src/systems/environment/advertising-billboards.js`
+
+Owns the four Original Main Map advertising displays. The Cold Storage, MCC,
+and MPP instances are parented to their authored facility yard markers at local
+positions `(0, 0.12, 23.5)`, `(-6.5, 0.11, 16.5)`, and
+`(3, 0.11, 31.5)` respectively, so their placement follows the same rotation as
+the streamed facility exterior. The city display is placed in world space at
+`(-105, 0.55, -237)` beside the existing parking/supermarket district.
+
+`DynamicAdvertisingBillboard` retains a unit plane/box mesh set and changes
+transforms rather than rebuilding geometry. Media width/height determine an
+aspect-preserving physical panel with a target area of `36 m²` and maximum
+footprint of `12×7 m`; frame members, backing, post count/spacing, and footings
+are recomputed after every source change. Billboard meshes are runtime-owned,
+non-selectable, and deliberately excluded from collision so changing campaign
+dimensions never forces a world-collider rebuild or blocks a facility entrance.
+
+Generated canvas advertisements provide the current landscape, square,
+portrait, and ultra-wide test sources. Source metadata remains unchanged while
+the actual uploaded texture is downscaled to the active graphics profile's
+`billboardTextureSize` cap. Compatibility/Low/Medium/High use
+`512/768/1024/2048` respectively.
+
+`AdvertisingBillboardSystem.setImage()` loads CORS-enabled images and downsizes
+oversized sources before upload. `setVideo()` creates a muted inline
+`HTMLVideoElement` plus `THREE.VideoTexture`, sizes the panel from
+`videoWidth/videoHeight`, and handles autoplay rejection without destroying the
+first frame. Generation tokens prevent stale asynchronous image/video loads
+from replacing newer media. Disposal pauses video, clears its source, releases
+textures/materials/geometries, and detaches all four instances during scene or
+interior transitions.
+
+`main.js` exposes per-billboard debug controls and the runtime helpers
+`getBillboardState`, `setBillboardVisible`, `setBillboardSample`,
+`setBillboardImage`, and `setBillboardVideo`. A future campaign API adapter
+should resolve targeting and signed media URLs outside the rendering class,
+then dispatch the chosen payload through these methods.
+
 ### `src/systems/environment/weather.js`
 
 - Conditions: clear, partly cloudy, overcast, fog, rain, thunder, and snow.

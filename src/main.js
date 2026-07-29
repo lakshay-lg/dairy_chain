@@ -30,6 +30,11 @@ import { PlayerMotion } from './core/player-motion.js';
 import { EditorViewport } from './editor/editor-viewport.js';
 import { SceneEditor } from './editor/scene-editor.js';
 import { WeatherSystem, CONDITIONS } from './systems/environment/weather.js';
+import {
+    AdvertisingBillboardSystem,
+    BILLBOARD_DEFINITIONS,
+    BILLBOARD_SAMPLE_OPTIONS,
+} from './systems/environment/advertising-billboards.js';
 import { prepareMountainRiverScene } from './systems/environment/mountain-river-scene.js';
 import { MainMapFacilitySystem, selectFacilityMinimumLOD } from './systems/environment/facility-lod.js';
 import { FacilityInteriorTransition } from './systems/environment/facility-interior.js';
@@ -737,6 +742,59 @@ const perfStats = {
     geometries: 0,
     textures: 0,
 };
+const billboardDebugSettings = Object.fromEntries(
+    BILLBOARD_DEFINITIONS.map((definition) => [
+        definition.id,
+        {
+            enabled: true,
+            sample: definition.defaultSample,
+            media: 'Waiting for Original Main Map',
+            panelSize: '—',
+        },
+    ]),
+);
+
+function syncBillboardDebugState(id, state) {
+    const settings = billboardDebugSettings[id];
+    if (!settings || !state) return;
+    settings.enabled = state.visible;
+    if (state.kind === 'sample') settings.sample = state.source;
+    const upload = state.uploadWidth === state.sourceWidth &&
+        state.uploadHeight === state.sourceHeight
+        ? ''
+        : ` → GPU ${state.uploadWidth}×${state.uploadHeight}`;
+    settings.media = `${state.kind} ${state.sourceWidth}×${state.sourceHeight}${upload}`;
+    settings.panelSize =
+        `${state.panelWidth.toFixed(2)} × ${state.panelHeight.toFixed(2)} m`;
+}
+
+function markBillboardDebugUnavailable() {
+    for (const settings of Object.values(billboardDebugSettings)) {
+        settings.media = 'Waiting for Original Main Map';
+        settings.panelSize = '—';
+    }
+}
+
+function setDebugBillboardVisible(id, enabled) {
+    billboardDebugSettings[id].enabled = Boolean(enabled);
+    if (billboardSystem) billboardSystem.setVisible(id, enabled);
+}
+
+function setDebugBillboardSample(id, sample) {
+    billboardDebugSettings[id].sample = sample;
+    if (billboardSystem) billboardSystem.setSample(id, sample);
+}
+
+function cycleDebugBillboardSample(id) {
+    if (!billboardSystem) {
+        const values = Object.values(BILLBOARD_SAMPLE_OPTIONS);
+        const current = values.indexOf(billboardDebugSettings[id].sample);
+        billboardDebugSettings[id].sample =
+            values[(current + 1 + values.length) % values.length];
+        return;
+    }
+    billboardSystem.cycleSample(id);
+}
 
 function toggleDebugMode() {
     isDebugMode = !isDebugMode;
@@ -843,6 +901,35 @@ function toggleDebugMode() {
                 }
             };
             envFolder.add(exportData, 'exportCurrentScene').name('Download Edited GLB');
+
+            const billboardFolder = gui.addFolder('Dynamic Advertising Billboards');
+            for (const definition of BILLBOARD_DEFINITIONS) {
+                const settings = billboardDebugSettings[definition.id];
+                const folder = billboardFolder.addFolder(definition.label);
+                folder.add(settings, 'enabled')
+                    .name('Enabled')
+                    .onChange((enabled) => {
+                        setDebugBillboardVisible(definition.id, enabled);
+                    })
+                    .listen();
+                folder.add(settings, 'sample', BILLBOARD_SAMPLE_OPTIONS)
+                    .name('Sample Resolution')
+                    .onChange((sample) => {
+                        setDebugBillboardSample(definition.id, sample);
+                    })
+                    .listen();
+                folder.add({
+                    cycleResolution: () => cycleDebugBillboardSample(definition.id),
+                }, 'cycleResolution').name('Cycle Resolution');
+                const mediaController = folder.add(settings, 'media')
+                    .name('Active Media')
+                    .listen();
+                const sizeController = folder.add(settings, 'panelSize')
+                    .name('Physical Panel')
+                    .listen();
+                if (mediaController.disable) mediaController.disable();
+                if (sizeController.disable) sizeController.disable();
+            }
 
             const editorFolder = gui.addFolder('World, Road & River Editor');
             sceneEditor?.installGui(editorFolder);
@@ -1300,6 +1387,7 @@ Promise.all(henLODUrls.map((url, lodIndex) => loader.loadAsync(url).then((gltf) 
 let currentBgScene = null;
 let sceneLoadToken = 0;
 let facilitySystem = null;
+let billboardSystem = null;
 let interiorTransition = null;
 // Fires once after the next loadScene() finishes building its collider. Used by
 // the interior exit path to place the player only after the exterior world is
@@ -1307,6 +1395,33 @@ let interiorTransition = null;
 let onSceneReadyOnce = null;
 window.getFacilityLODState = () => facilitySystem?.getDebugState() ?? null;
 window.getFacilityInteriorState = () => interiorTransition?.getDebugState() ?? null;
+window.getBillboardState = (id = null) => billboardSystem?.getState(id) ?? null;
+window.setBillboardVisible = (id, visible) => {
+    if (!billboardSystem) throw new Error('Load the Original Main Map first.');
+    const settings = billboardDebugSettings[id];
+    if (!settings) throw new Error(`Unknown billboard: ${id}`);
+    settings.enabled = Boolean(visible);
+    return billboardSystem.setVisible(id, visible);
+};
+window.setBillboardSample = (id, sample) => {
+    if (!billboardSystem) throw new Error('Load the Original Main Map first.');
+    const settings = billboardDebugSettings[id];
+    if (!settings) throw new Error(`Unknown billboard: ${id}`);
+    settings.sample = sample;
+    return billboardSystem.setSample(id, sample);
+};
+window.setBillboardImage = (id, url) => {
+    if (!billboardSystem) {
+        return Promise.reject(new Error('Load the Original Main Map first.'));
+    }
+    return billboardSystem.setImage(id, url);
+};
+window.setBillboardVideo = (id, url, options = {}) => {
+    if (!billboardSystem) {
+        return Promise.reject(new Error('Load the Original Main Map first.'));
+    }
+    return billboardSystem.setVideo(id, url, options);
+};
 const grassUniforms = { uTime: { value: 0 } };
 const waterUniforms = {
     uTime: { value: 0 },
@@ -1393,6 +1508,7 @@ function getGraphicsState() {
         precipitationScale: activeGraphicsProfile.precipitationScale,
         animalMinimumLOD: activeGraphicsProfile.animalMinimumLOD,
         facilityMinimumLOD: activeGraphicsProfile.facilityMinimumLOD,
+        billboardTextureSize: activeGraphicsProfile.billboardTextureSize,
         celShadingChoice: graphicsSettings.celShading,
         celBands: stylization.celBands,
         classicCelBands: stylization.classicCelBands,
@@ -1439,6 +1555,9 @@ function applyGraphicsQuality(choice, { persist = true } = {}) {
         selectFacilityMinimumLOD(),
         activeGraphicsProfile.facilityMinimumLOD,
     ));
+    billboardSystem?.setTextureSizeCap(
+        activeGraphicsProfile.billboardTextureSize,
+    );
     applyGraphicsQualityToEffects();
     applyStylization({ persist: false });
     lastGraphicsRenderTime = -Infinity;
@@ -1555,6 +1674,9 @@ function disposeCurrentEnvironment() {
     playerMotion.reset();
     sceneEditor?.detachScene();
     resetMountainRiverRuntime();
+    billboardSystem?.dispose();
+    billboardSystem = null;
+    markBillboardDebugUnavailable();
     facilitySystem?.dispose();
     facilitySystem = null;
     if (!currentBgScene) return;
@@ -1942,6 +2064,17 @@ function loadScene(filename) {
                             interiorTransition?.watchEntryTrigger(id, gate, back);
                         }
                     },
+                });
+                billboardSystem = new AdvertisingBillboardSystem({
+                    root: facilityRoot,
+                    renderer,
+                    initialState: billboardDebugSettings,
+                    maxAnisotropy: Math.min(
+                        renderer.capabilities.getMaxAnisotropy(),
+                        activeGraphicsProfile.maxAnisotropy,
+                    ),
+                    textureSizeCap: activeGraphicsProfile.billboardTextureSize,
+                    onChange: syncBillboardDebugState,
                 });
             }
 

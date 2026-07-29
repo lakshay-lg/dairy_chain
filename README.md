@@ -161,6 +161,45 @@ These choices are stored in `localStorage`. Startup overrides include
 
 These presets do not require redesigning the current models. They primarily reduce pixels, shadows, effects, animation, and select existing LODs. For a large production world, separate low-poly LOD models and compressed/resized textures are still the next major memory and loading optimization. Three.js uses WebGL, so a machine with no hardware GPU can run only if its browser supplies software WebGL; if WebGL itself is unavailable, the 3D game cannot render and shows a compatibility message.
 
+## Dynamic advertising billboards
+
+The Original Main Map has exactly four runtime advertising billboards: one
+outside each of Cold Storage, MCC, and MPP, plus one beside the city parking
+district. Open `Shift+G` → **Dynamic Advertising Billboards**. Every billboard
+has its own **Enabled**, **Sample Resolution**, and **Cycle Resolution**
+controls. The bundled generated samples cover landscape `1920×1080`, square
+`1200×1200`, portrait `1080×1920`, and ultra-wide `2560×720`.
+
+The panel does not stretch media into a fixed rectangle. It reads the source's
+real pixel width and height, preserves that aspect ratio, fits it into a safe
+maximum `12×7 m` footprint, and rebuilds the backing, border, posts, and
+footings around the resulting dimensions. The debug panel reports both the
+source resolution and physical panel size. GPU uploads are independently
+capped by graphics profile (`512`, `768`, `1024`, or `2048` maximum pixels per
+edge), so a large campaign image does not automatically consume its full source
+resolution on a low-end Android device.
+
+Public/signed media URLs can already be applied at runtime:
+
+```js
+getBillboardState();
+setBillboardVisible('mcc', true);
+setBillboardSample('mcc', 'portrait');
+await setBillboardImage('city', 'https://cdn.example.com/campaign.jpg');
+await setBillboardVideo('mpp', 'https://cdn.example.com/campaign.mp4', {
+  muted: true,
+  loop: true,
+  autoplay: true,
+});
+```
+
+Valid IDs are `coldStorage`, `mcc`, `mpp`, and `city`. Remote servers must allow
+CORS. Video uses `THREE.VideoTexture`, is inline/muted by default for browser
+autoplay compatibility, preserves `videoWidth/videoHeight`, and is stopped and
+released during scene changes. A production campaign API should return a media
+type, signed/CDN URL, optional poster, duration, and targeting metadata; the app
+can then route that response to `setBillboardImage` or `setBillboardVideo`.
+
 ## River builder
 
 Toggle debug mode with `Shift+G`, then use the editor mode menu:
