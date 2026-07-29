@@ -107,7 +107,9 @@ Facility core files are runtime-only and never rendered. Their collider,
 trigger, interaction, pivot, and process-flow helper meshes remain available
 to gameplay systems without appearing in the scene. The MCC visual contract
 also hides the front ceiling, rear ceiling, and height-transition slabs in
-every LOD so the third-person camera retains an unobstructed interior view.
+every LOD so the third-person camera retains an unobstructed interior view. It
+also disables the stale dispatch-tank collider left at the pre-V3 position over
+the revised process-pipe walkway.
 
 MPP has no LOD1, so mid-range and lower graphics profiles select LOD2. Its cold
 room is currently reachable through an initially-open airlock: the two authored

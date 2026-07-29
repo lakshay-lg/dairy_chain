@@ -28,6 +28,7 @@ const DEFAULT_CONTRACT = Object.freeze({
     spawnOffset: Object.freeze([0, 0, 0]),
     entryCameraOffset: null,
     exitTriggerPosition: null,
+    disabledColliderNames: Object.freeze([]),
     hiddenVisualNames: Object.freeze([]),
     hiddenVisualSuffixes: Object.freeze([]),
 });
@@ -293,6 +294,7 @@ export class FacilityInterior {
         this.pivots = new Map();
         this.lighting = null;
         this.openPassages = [];
+        this.disabledColliderNames = [];
         this.hiddenVisualNames = [];
         this.spawn = null;
         this.exitTrigger = null;
@@ -355,6 +357,12 @@ export class FacilityInterior {
         this.group.add(visual);
         this.lighting = createRuntimeLighting(this.contract.runtimeLighting);
         if (this.lighting) this.group.add(this.lighting);
+        for (const name of this.contract.disabledColliderNames) {
+            const collider = core.getObjectByName(name);
+            if (!collider || !isCollider(collider)) continue;
+            collider.userData.ignoreCollision = true;
+            this.disabledColliderNames.push(name);
+        }
         const passageResult = applyOpenPassages(
             core,
             visual,
@@ -362,7 +370,10 @@ export class FacilityInterior {
         );
         this.openPassages = passageResult.states;
         const disabledColliders = new Set(
-            this.openPassages.flatMap((passage) => passage.disabledColliderNames),
+            [
+                ...this.disabledColliderNames,
+                ...this.openPassages.flatMap((passage) => passage.disabledColliderNames),
+            ],
         );
         this.colliders = this.colliders.filter((collider) => !disabledColliders.has(collider.name));
         this.colliders.push(...passageResult.replacementColliders);
@@ -439,6 +450,7 @@ export class FacilityInterior {
             screenNames: [...this.screens.keys()],
             pivotCount: this.pivots.size,
             runtimeLightCount: this.lighting?.children.filter((object) => object.isLight).length ?? 0,
+            disabledColliderNames: [...this.disabledColliderNames],
             hiddenVisualNames: [...this.hiddenVisualNames],
             openPassages: this.openPassages.map((passage) => ({
                 id: passage.id,
@@ -467,6 +479,7 @@ export class FacilityInterior {
         this.lighting?.clear();
         this.lighting = null;
         this.openPassages = [];
+        this.disabledColliderNames = [];
         this.hiddenVisualNames = [];
         this.spawn = null;
         this.exitTrigger = null;
