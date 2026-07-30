@@ -1,53 +1,53 @@
 name: Azure Static Web Apps CI/CD
 
-  on:
-    push:
-      branches:
-        - main
-    workflow_dispatch:
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
 
-  permissions:
-    contents: read
+permissions:
+  contents: read
 
-  jobs:
-    build_and_deploy_job:
-      runs-on: ubuntu-latest
-      name: Build and Deploy Job
+jobs:
+  build_and_deploy_job:
+    runs-on: ubuntu-latest
+    name: Build and Deploy Job
 
-      steps:
-        - name: Checkout repository
-          uses: actions/checkout@v4
-          with:
-            lfs: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          lfs: true
 
-        - name: Prepare static deployment
-          shell: bash
-          run: |
-            git lfs pull
+      - name: Prepare static deployment
+        shell: bash
+        run: |
+          git lfs pull
 
-            mkdir -p dist
-            cp index.html dist/
-            cp -R src public dist/
+          mkdir -p dist
+          cp index.html dist/
+          cp -R src public dist/
 
-            test -s dist/index.html
-            test -s dist/public/assets/models/environments/original-main-map.glb
+          test -s dist/index.html
+          test -s dist/public/assets/models/environments/original-main-map.glb
 
-            if grep -q '^version https://git-lfs.github.com/spec/v1' \
-              dist/public/assets/models/environments/original-main-map.glb; then
-              echo "GLB is still a Git LFS pointer"
-              exit 1
-            fi
+          if grep -q '^version https://git-lfs.github.com/spec/v1' \
+            dist/public/assets/models/environments/original-main-map.glb; then
+            echo "GLB is still a Git LFS pointer"
+            exit 1
+          fi
 
-            du -sh dist
+          du -sh dist
 
-        - name: Deploy to Azure Static Web Apps
-          id: builddeploy
-          uses: Azure/static-web-apps-deploy@v1
-          with:
-            azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_ICY_COAST_03D7ECE00 }}
-            repo_token: ${{ secrets.GITHUB_TOKEN }}
-            action: "upload"
-            app_location: "dist"
-            api_location: ""
-            output_location: ""
-            skip_app_build: true
+      - name: Deploy to Azure Static Web Apps
+        id: builddeploy
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_ICY_COAST_03D7ECE00 }}
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          action: "upload"
+          app_location: "dist"
+          api_location: ""
+          output_location: ""
+          skip_app_build: true
