@@ -2,7 +2,7 @@
   "version": 1,
   "sceneId": "./public/assets/models/environments/original-main-map.glb",
   "sceneKey": "original-main-map-hhiwb9",
-  "savedAt": "2026-07-29T16:35:13.663Z",
+  "savedAt": "2026-07-29T18:16:16.569Z",
   "transforms": [
     {
       "path": [
@@ -91,16 +91,32 @@
         1.1526775360107422,
         1.152677297592163
       ]
+    },
+    {
+      "path": [
+        2181
+      ],
+      "name": "Mesh",
+      "position": [
+        240.3420545261416,
+        0.05,
+        53.67053337658045
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ]
     }
   ],
   "roads": {
     "nodes": [
-      {
-        "id": 0,
-        "x": 129.43926454727833,
-        "y": 0.025,
-        "z": -256.7425847121904
-      },
       {
         "id": 1,
         "x": 113.97732962434509,
@@ -208,16 +224,142 @@
         "x": -98.28932208699675,
         "y": 0.14899259659271066,
         "z": -238.10465844452256
+      },
+      {
+        "id": 21,
+        "x": 129.89122246026707,
+        "y": 0.0249999999999798,
+        "z": -253.2111536489722
+      },
+      {
+        "id": 22,
+        "x": 157.19709110201163,
+        "y": 0.025000000000010104,
+        "z": -258.03243547712987
+      },
+      {
+        "id": 23,
+        "x": 157.07194786980145,
+        "y": 0.025,
+        "z": -175.9763401951298
+      },
+      {
+        "id": 24,
+        "x": 246.41627274351836,
+        "y": 0.025,
+        "z": -257.9379584879979
+      },
+      {
+        "id": 29,
+        "x": 302.07399380008343,
+        "y": 0.025,
+        "z": -257.5459440287052
+      },
+      {
+        "id": 31,
+        "x": 303.47878944408643,
+        "y": 0.025000000000010104,
+        "z": -350.76377883066124
+      },
+      {
+        "id": 32,
+        "x": 301.06737700682095,
+        "y": 0.025,
+        "z": -171.02428993880477
+      },
+      {
+        "id": 33,
+        "x": 247.20738026490093,
+        "y": 0.025,
+        "z": -351.16104568483195
+      },
+      {
+        "id": 34,
+        "x": 372.76478265644346,
+        "y": 0.0249999999999899,
+        "z": -172.82748611501603
+      },
+      {
+        "id": 36,
+        "x": 372.02083977055776,
+        "y": 0.025000000000010104,
+        "z": -351.05529968890687
+      },
+      {
+        "id": 37,
+        "x": 197.77305110266735,
+        "y": 0.025,
+        "z": -173.37997143744445
+      },
+      {
+        "id": 38,
+        "x": 200.91407909471636,
+        "y": 0.025000000000020204,
+        "z": -126.30464546870047
+      },
+      {
+        "id": 39,
+        "x": 215.11803182097032,
+        "y": 0.7047079890966416,
+        "z": -126.59930689714652,
+        "w": 10.5
+      },
+      {
+        "id": 40,
+        "x": 190.92106412285028,
+        "y": 0.02499999999999858,
+        "z": -84.6443161004921
+      },
+      {
+        "id": 42,
+        "x": 399.1368939002648,
+        "y": 0.024999999999977263,
+        "z": -83.51085028951235
+      },
+      {
+        "id": 43,
+        "x": 367.2357773185157,
+        "y": 0.025,
+        "z": -80.17992278985348
+      },
+      {
+        "id": 44,
+        "x": 338.3169482082948,
+        "y": 0.025,
+        "z": -81.5369214547813
+      },
+      {
+        "id": 45,
+        "x": 310.6061804982629,
+        "y": 0.025,
+        "z": -81.5787534465683
+      },
+      {
+        "id": 46,
+        "x": 276.5559352556063,
+        "y": 0.025,
+        "z": -83.88564822939038
+      },
+      {
+        "id": 47,
+        "x": 250.6537161346717,
+        "y": 0.025000000000010104,
+        "z": -90.11937293379167
+      },
+      {
+        "id": 48,
+        "x": 222.48712988686833,
+        "y": 0.025,
+        "z": -84.87120552781717
+      },
+      {
+        "id": 49,
+        "x": 195.31246543443788,
+        "y": 0.025,
+        "z": -91.38666689966718
       }
     ],
     "edges": [
-      {
-        "a": 0,
-        "b": 1,
-        "style": "curved",
-        "bridge": false,
-        "surface": "asphalt"
-      },
       {
         "a": 1,
         "b": 2,
@@ -336,6 +478,181 @@
         "style": "straight",
         "bridge": false,
         "surface": "asphalt"
+      },
+      {
+        "a": 1,
+        "b": 21,
+        "style": "curved",
+        "bridge": false,
+        "surface": "asphalt"
+      },
+      {
+        "a": 21,
+        "b": 22,
+        "style": "curved",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 22,
+        "b": 23,
+        "style": "curved",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 22,
+        "b": 24,
+        "style": "curved",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 24,
+        "b": 29,
+        "style": "curved",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 29,
+        "b": 31,
+        "style": "curved",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 29,
+        "b": 32,
+        "style": "curved",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 24,
+        "b": 33,
+        "style": "curved",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 33,
+        "b": 31,
+        "style": "straight",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 31,
+        "b": 32,
+        "style": "straight",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 32,
+        "b": 34,
+        "style": "straight",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 31,
+        "b": 36,
+        "style": "straight",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 36,
+        "b": 34,
+        "style": "straight",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 32,
+        "b": 37,
+        "style": "straight",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 37,
+        "b": 23,
+        "style": "straight",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 37,
+        "b": 38,
+        "style": "straight",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 38,
+        "b": 39,
+        "style": "straight",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 38,
+        "b": 40,
+        "style": "straight",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 42,
+        "b": 43,
+        "style": "curved",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 43,
+        "b": 44,
+        "style": "curved",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 44,
+        "b": 45,
+        "style": "curved",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 45,
+        "b": 46,
+        "style": "curved",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 46,
+        "b": 47,
+        "style": "curved",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 47,
+        "b": 48,
+        "style": "curved",
+        "bridge": false,
+        "surface": "dirt"
+      },
+      {
+        "a": 48,
+        "b": 49,
+        "style": "curved",
+        "bridge": false,
+        "surface": "dirt"
       }
     ],
     "opts": {
@@ -511,7 +828,23 @@
           398.078829923551,
           -7.105427357601002e-15,
           -64.44236659213074
-        ]
+        ],
+        "terrainPath": [
+          1030
+        ],
+        "materialIndex": 0
+      },
+      {
+        "id": 23,
+        "position": [
+          -336.1419792176048,
+          0,
+          162.90810946732893
+        ],
+        "terrainPath": [
+          1030
+        ],
+        "materialIndex": 0
       }
     ],
     "edges": [
@@ -639,7 +972,21 @@
         "id": 21,
         "from": 21,
         "to": 22,
-        "bankStyle": "terrain"
+        "bankStyle": "terrain",
+        "terrainPath": [
+          1030
+        ],
+        "materialIndex": 0
+      },
+      {
+        "id": 22,
+        "from": 1,
+        "to": 23,
+        "bankStyle": "terrain",
+        "terrainPath": [
+          1030
+        ],
+        "materialIndex": 0
       }
     ],
     "settings": {
@@ -650,7 +997,7 @@
       "waterLift": 0.03,
       "wadingDepth": 0.4,
       "smooth": 16,
-      "naturalness": 0.15,
+      "naturalness": 0.5,
       "flowSpeed": 0.09
     }
   },
