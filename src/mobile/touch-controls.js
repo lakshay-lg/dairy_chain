@@ -20,6 +20,7 @@ export function createTouchControls(callbacks = {}) {
     const input = { moveX: 0, moveY: 0, magnitude: 0, run: false };
     let jumpQueued = false;
     let itemMode = false;
+    let debugActive = false;
 
     const root = document.createElement('div');
     root.id = 'mobile-ui';
@@ -139,21 +140,31 @@ export function createTouchControls(callbacks = {}) {
 
     // Placeholders for controls added in later tasks (kept as no-ops so the
     // interface is stable from Task 2 onward).
+    const syncGameplayControls = () => {
+        // Walking remains available while inspecting normal debug panels.
+        // Only item-transform mode takes ownership of the touch surface.
+        const editingItem = debugActive && itemMode;
+        moveZone.style.display = editingItem ? 'none' : 'block';
+        actions.style.display = editingItem ? 'none' : 'flex';
+        if (editingItem) resetStick();
+    };
+
     const controller = {
         input,
         consumeJump() { const j = jumpQueued; jumpQueued = false; return j; },
         _queueJump() { jumpQueued = true; },
         setDebugActive(active) {
-            moveZone.style.display = active ? 'none' : 'block';
-            actions.style.display = active ? 'none' : 'flex';
+            debugActive = active;
             debugBtn.classList.toggle('active', active);
             debugBtn.setAttribute('aria-pressed', String(active));
             if (!active) { itemMode = false; transform.style.display = 'none'; }
+            syncGameplayControls();
         },
         setItemMode(active) {
             if (itemMode === active) return;
             itemMode = active;
             transform.style.display = active ? 'flex' : 'none';
+            syncGameplayControls();
         },
         get itemMode() { return itemMode; },
         root, moveZone,

@@ -40,15 +40,24 @@ export const MOBILE_STYLES = `
 #mobile-run, #mobile-jump { width: 78px; height: 78px; }
 #mobile-debug {
     position: absolute; width: 52px; height: 52px; font-size: 22px;
-    top: calc(env(safe-area-inset-top, 0px) + 16px);
+    /* Keep the gear below lil-gui's collapsed "Controls" header. */
+    top: calc(env(safe-area-inset-top, 0px) + 70px);
     right: calc(env(safe-area-inset-right, 0px) + 16px);
+}
+#mobile-fps {
+    position: fixed !important;
+    top: calc(env(safe-area-inset-top, 0px) + 70px) !important;
+    left: calc(env(safe-area-inset-left, 0px) + 12px) !important;
+    z-index: 230 !important;
+    transform-origin: top left !important;
 }
 #mobile-transform {
     position: absolute; display: none; flex-direction: column; gap: 12px;
-    top: calc(env(safe-area-inset-top, 0px) + 80px);
+    top: calc(env(safe-area-inset-top, 0px) + 132px);
     right: calc(env(safe-area-inset-right, 0px) + 16px);
 }
 #mobile-transform .mobile-btn { width: 48px; height: 48px; font-size: 18px; }
+#farm-bounds-debug { display: none !important; }
 /* Touch-friendly debug panels */
 .lil-gui.root { --width: 320px; --widget-height: 30px; font-size: 15px; }
 `;

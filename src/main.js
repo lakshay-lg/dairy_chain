@@ -808,7 +808,11 @@ function toggleDebugMode() {
             stats.dom.style.position = 'absolute';
             stats.dom.style.top = '0px';
             document.body.appendChild(stats.dom);
-            if (IS_TOUCH) { stats.dom.style.transformOrigin = 'top left'; stats.dom.style.transform = 'scale(1.6)'; }
+            if (IS_TOUCH) {
+                stats.dom.id = 'mobile-fps';
+                stats.dom.style.transformOrigin = 'top left';
+                stats.dom.style.transform = 'scale(1.6)';
+            }
         } else {
             stats.dom.style.display = 'block';
         }
@@ -1169,33 +1173,38 @@ function toggleDebugMode() {
         }
         gui.show();
 
-        let boundsDiv = document.getElementById('farm-bounds-debug');
-        if (!boundsDiv) {
-            boundsDiv = document.createElement('div');
-            boundsDiv.id = 'farm-bounds-debug';
-            boundsDiv.style.position = 'absolute';
-            boundsDiv.style.bottom = '20px';
-            boundsDiv.style.left = '20px';
-            boundsDiv.style.color = 'white';
-            boundsDiv.style.backgroundColor = 'rgba(0,0,0,0.7)';
-            boundsDiv.style.padding = '10px';
-            boundsDiv.style.fontFamily = 'monospace';
-            boundsDiv.style.pointerEvents = 'none';
-            boundsDiv.style.zIndex = '9999';
-            document.body.appendChild(boundsDiv);
-        }
-        boundsDiv.style.display = 'block';
-
-        let html = '<b>Farm Boundaries:</b><br/>';
-        if (window.farmBounds && Object.keys(window.farmBounds).length > 0) {
-            for (let key in window.farmBounds) {
-                const b = window.farmBounds[key];
-                html += `${key}: Width ${b.width.toFixed(2)} x Length ${b.depth.toFixed(2)}<br/>`;
+        if (!IS_TOUCH) {
+            let boundsDiv = document.getElementById('farm-bounds-debug');
+            if (!boundsDiv) {
+                boundsDiv = document.createElement('div');
+                boundsDiv.id = 'farm-bounds-debug';
+                boundsDiv.style.position = 'absolute';
+                boundsDiv.style.bottom = '20px';
+                boundsDiv.style.left = '20px';
+                boundsDiv.style.color = 'white';
+                boundsDiv.style.backgroundColor = 'rgba(0,0,0,0.7)';
+                boundsDiv.style.padding = '10px';
+                boundsDiv.style.fontFamily = 'monospace';
+                boundsDiv.style.pointerEvents = 'none';
+                boundsDiv.style.zIndex = '9999';
+                document.body.appendChild(boundsDiv);
             }
+            boundsDiv.style.display = 'block';
+
+            let html = '<b>Farm Boundaries:</b><br/>';
+            if (window.farmBounds && Object.keys(window.farmBounds).length > 0) {
+                for (let key in window.farmBounds) {
+                    const b = window.farmBounds[key];
+                    html += `${key}: Width ${b.width.toFixed(2)} x Length ${b.depth.toFixed(2)}<br/>`;
+                }
+            } else {
+                html += 'No farms loaded.';
+            }
+            boundsDiv.innerHTML = html;
         } else {
-            html += 'No farms loaded.';
+            const boundsDiv = document.getElementById('farm-bounds-debug');
+            if (boundsDiv) boundsDiv.style.display = 'none';
         }
-        boundsDiv.innerHTML = html;
 
     } else {
         if (gui) gui.hide();
