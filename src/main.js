@@ -33,7 +33,11 @@ import { WeatherSystem, CONDITIONS } from './systems/environment/weather.js';
 import {
     AdvertisingBillboardSystem,
     BILLBOARD_DEFINITIONS,
+    BILLBOARD_MEDIA_OPTIONS,
     BILLBOARD_SAMPLE_OPTIONS,
+    BILLBOARD_TEST_VIDEOS,
+    BILLBOARD_TEST_YOUTUBE_URL,
+    BILLBOARD_VIDEO_OPTIONS,
 } from './systems/environment/advertising-billboards.js';
 import { prepareMountainRiverScene } from './systems/environment/mountain-river-scene.js';
 import { MainMapFacilitySystem, selectFacilityMinimumLOD } from './systems/environment/facility-lod.js';
@@ -747,8 +751,14 @@ const billboardDebugSettings = Object.fromEntries(
         definition.id,
         {
             enabled: true,
+            mediaMode: 'sample',
             sample: definition.defaultSample,
+            videoPreset: 'landscape',
+            videoUrl: BILLBOARD_TEST_YOUTUBE_URL,
+            videoWidth: BILLBOARD_TEST_VIDEOS.landscape.width,
+            videoHeight: BILLBOARD_TEST_VIDEOS.landscape.height,
             media: 'Waiting for Original Main Map',
+            playback: '—',
             panelSize: '—',
         },
     ]),
@@ -758,12 +768,28 @@ function syncBillboardDebugState(id, state) {
     const settings = billboardDebugSettings[id];
     if (!settings || !state) return;
     settings.enabled = state.visible;
-    if (state.kind === 'sample') settings.sample = state.source;
-    const upload = state.uploadWidth === state.sourceWidth &&
-        state.uploadHeight === state.sourceHeight
+    if (state.kind === 'sample') {
+        settings.sample = state.source;
+        settings.mediaMode = 'sample';
+    } else if (state.kind === 'youtube' || state.kind === 'video') {
+        settings.mediaMode = 'youtube';
+        settings.videoUrl = state.source;
+        settings.videoWidth = state.sourceWidth;
+        settings.videoHeight = state.sourceHeight;
+        const matchingPreset = Object.entries(BILLBOARD_TEST_VIDEOS)
+            .find(([, preset]) => preset.url === state.source);
+        if (matchingPreset) settings.videoPreset = matchingPreset[0];
+    }
+    const resized = state.uploadWidth !== state.sourceWidth ||
+        state.uploadHeight !== state.sourceHeight;
+    const upload = !resized
         ? ''
-        : ` → GPU ${state.uploadWidth}×${state.uploadHeight}`;
+        : state.kind === 'youtube'
+            ? ` → player ${state.uploadWidth}×${state.uploadHeight}`
+            : ` → GPU ${state.uploadWidth}×${state.uploadHeight}`;
     settings.media = `${state.kind} ${state.sourceWidth}×${state.sourceHeight}${upload}`;
+    settings.playback = state.playbackStatus ??
+        (state.videoPlaying ? 'playing' : 'paused');
     settings.panelSize =
         `${state.panelWidth.toFixed(2)} × ${state.panelHeight.toFixed(2)} m`;
 }
@@ -771,6 +797,7 @@ function syncBillboardDebugState(id, state) {
 function markBillboardDebugUnavailable() {
     for (const settings of Object.values(billboardDebugSettings)) {
         settings.media = 'Waiting for Original Main Map';
+        settings.playback = '—';
         settings.panelSize = '—';
     }
 }
@@ -781,11 +808,13 @@ function setDebugBillboardVisible(id, enabled) {
 }
 
 function setDebugBillboardSample(id, sample) {
+    billboardDebugSettings[id].mediaMode = 'sample';
     billboardDebugSettings[id].sample = sample;
     if (billboardSystem) billboardSystem.setSample(id, sample);
 }
 
 function cycleDebugBillboardSample(id) {
+    billboardDebugSettings[id].mediaMode = 'sample';
     if (!billboardSystem) {
         const values = Object.values(BILLBOARD_SAMPLE_OPTIONS);
         const current = values.indexOf(billboardDebugSettings[id].sample);
@@ -794,6 +823,45 @@ function cycleDebugBillboardSample(id) {
         return;
     }
     billboardSystem.cycleSample(id);
+}
+
+function setDebugBillboardVideoPreset(id, presetId) {
+    const settings = billboardDebugSettings[id];
+    const preset = BILLBOARD_TEST_VIDEOS[presetId];
+    if (!settings || !preset) return;
+    settings.videoPreset = presetId;
+    settings.videoUrl = preset.url;
+    settings.videoWidth = preset.width;
+    settings.videoHeight = preset.height;
+    settings.mediaMode = 'youtube';
+    void setDebugBillboardMedia(id, 'youtube');
+}
+
+async function setDebugBillboardMedia(id, mediaMode) {
+    const settings = billboardDebugSettings[id];
+    if (!settings) return;
+    settings.mediaMode = mediaMode;
+    if (!billboardSystem) return;
+
+    try {
+        if (mediaMode === 'youtube') {
+            settings.media = 'YouTube standby — look at billboard to load';
+            settings.playback = 'standby';
+            await billboardSystem.setVideo(id, settings.videoUrl, {
+                muted: true,
+                loop: true,
+                autoplay: true,
+                width: settings.videoWidth,
+                height: settings.videoHeight,
+            });
+        } else {
+            billboardSystem.setSample(id, settings.sample);
+        }
+    } catch (error) {
+        settings.media = `Video error: ${error.message}`;
+        settings.playback = 'error';
+        console.warn(`[billboards] failed to set media for ${id}`, error);
+    }
 }
 
 function toggleDebugMode() {
@@ -916,12 +984,37 @@ function toggleDebugMode() {
                         setDebugBillboardVisible(definition.id, enabled);
                     })
                     .listen();
+                folder.add(settings, 'mediaMode', BILLBOARD_MEDIA_OPTIONS)
+                    .name('Media Type')
+                    .onChange((mediaMode) => {
+                        void setDebugBillboardMedia(definition.id, mediaMode);
+                    })
+                    .listen();
                 folder.add(settings, 'sample', BILLBOARD_SAMPLE_OPTIONS)
                     .name('Sample Resolution')
                     .onChange((sample) => {
                         setDebugBillboardSample(definition.id, sample);
                     })
                     .listen();
+                folder.add(settings, 'videoPreset', BILLBOARD_VIDEO_OPTIONS)
+                    .name('Test Video')
+                    .onChange((presetId) => {
+                        setDebugBillboardVideoPreset(definition.id, presetId);
+                    })
+                    .listen();
+                folder.add(settings, 'videoUrl')
+                    .name('Video URL')
+                    .onFinishChange(() => {
+                        if (settings.mediaMode === 'youtube') {
+                            void setDebugBillboardMedia(definition.id, 'youtube');
+                        }
+                    });
+                folder.add({
+                    reloadVideo: () => {
+                        settings.mediaMode = 'youtube';
+                        void setDebugBillboardMedia(definition.id, 'youtube');
+                    },
+                }, 'reloadVideo').name('Load / Reload Video');
                 folder.add({
                     cycleResolution: () => cycleDebugBillboardSample(definition.id),
                 }, 'cycleResolution').name('Cycle Resolution');
@@ -931,8 +1024,12 @@ function toggleDebugMode() {
                 const sizeController = folder.add(settings, 'panelSize')
                     .name('Physical Panel')
                     .listen();
+                const playbackController = folder.add(settings, 'playback')
+                    .name('Video Playback')
+                    .listen();
                 if (mediaController.disable) mediaController.disable();
                 if (sizeController.disable) sizeController.disable();
+                if (playbackController.disable) playbackController.disable();
             }
 
             const editorFolder = gui.addFolder('World, Road & River Editor');
@@ -1518,6 +1615,9 @@ function getGraphicsState() {
         animalMinimumLOD: activeGraphicsProfile.animalMinimumLOD,
         facilityMinimumLOD: activeGraphicsProfile.facilityMinimumLOD,
         billboardTextureSize: activeGraphicsProfile.billboardTextureSize,
+        billboardVideoMaxActive: activeGraphicsProfile.billboardVideoMaxActive,
+        billboardVideoMaxDistance: activeGraphicsProfile.billboardVideoMaxDistance,
+        billboardVideoQuality: activeGraphicsProfile.billboardVideoQuality,
         celShadingChoice: graphicsSettings.celShading,
         celBands: stylization.celBands,
         classicCelBands: stylization.classicCelBands,
@@ -1567,6 +1667,7 @@ function applyGraphicsQuality(choice, { persist = true } = {}) {
     billboardSystem?.setTextureSizeCap(
         activeGraphicsProfile.billboardTextureSize,
     );
+    billboardSystem?.setPlaybackPolicy(activeGraphicsProfile);
     applyGraphicsQualityToEffects();
     applyStylization({ persist: false });
     lastGraphicsRenderTime = -Infinity;
@@ -2083,6 +2184,7 @@ function loadScene(filename) {
                         activeGraphicsProfile.maxAnisotropy,
                     ),
                     textureSizeCap: activeGraphicsProfile.billboardTextureSize,
+                    videoPolicy: activeGraphicsProfile,
                     onChange: syncBillboardDebugState,
                 });
             }
@@ -2879,6 +2981,7 @@ function animate() {
         elapsedTime - lastGraphicsRenderTime >= renderInterval * 0.9;
     if (shouldRender) {
         adaptiveStylization.render(scene, renderCamera);
+        billboardSystem?.renderOverlay(renderCamera);
         lastGraphicsRenderTime = elapsedTime;
     }
 
@@ -2912,6 +3015,7 @@ function handleViewportResize() {
     camera.updateProjectionMatrix();
     editorViewport.resize(window.innerWidth, window.innerHeight);
     renderer.setSize(window.innerWidth, window.innerHeight);
+    billboardSystem?.resize(window.innerWidth, window.innerHeight);
     applyGraphicsPixelRatio();
 }
 if (IS_TOUCH) {

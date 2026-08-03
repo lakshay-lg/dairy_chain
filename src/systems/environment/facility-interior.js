@@ -32,6 +32,9 @@ const DEFAULT_CONTRACT = Object.freeze({
     tierOpenPassages: Object.freeze({}),
     hiddenVisualNames: Object.freeze([]),
     hiddenVisualSuffixes: Object.freeze([]),
+    disabledColliderNames: Object.freeze([]),
+    visualColliderNames: Object.freeze([]),
+    tierVisualColliderNames: Object.freeze({}),
 });
 
 function isCollider(object) {
@@ -93,18 +96,23 @@ function prepareInteriorCore(root, maxAnisotropy) {
     return colliders;
 }
 
-// The visual tier carries no collision at all. Everything walkable comes from
-// the core's COLLIDER_* volumes, so a re-exported visual can never silently
-// change where the player can stand.
+// Core proxies remain the default collision source. A facility contract can
+// opt specific, named visual batches into collision when their exact visible
+// silhouette is materially better than a broad authored proxy (for example an
+// L-shaped counter). Keeping this list explicit prevents decorative detail or
+// a future re-export from silently becoming collidable.
 function prepareInteriorVisual(
     root,
     tier,
     maxAnisotropy,
     hiddenNames = [],
     hiddenSuffixes = [],
+    colliderNames = [],
 ) {
     const exactHiddenNames = new Set(hiddenNames);
+    const exactColliderNames = new Set(colliderNames);
     const hiddenVisualNames = [];
+    const visualColliders = [];
     root.name = `${root.name || 'Facility_Interior'}_TIER${tier}`;
     root.traverse((object) => {
         object.userData.ignoreEditorSelection = true;
@@ -115,7 +123,9 @@ function prepareInteriorVisual(
             hiddenVisualNames.push(object.name);
         }
         if (!object.isMesh) return;
-        object.userData.ignoreCollision = true;
+        const collider = exactColliderNames.has(object.name);
+        object.userData.ignoreCollision = !collider;
+        if (collider) visualColliders.push(object);
         object.castShadow = tier < 2;
         object.receiveShadow = tier < 2;
         forEachMaterial(object, (material) => {
@@ -126,7 +136,7 @@ function prepareInteriorVisual(
             }
         });
     });
-    return hiddenVisualNames;
+    return { hiddenVisualNames, visualColliders };
 }
 
 // Source interiors contain no authoring lights. A facility may opt into a
@@ -317,6 +327,8 @@ export class FacilityInterior {
         this.lighting = null;
         this.openPassages = [];
         this.hiddenVisualNames = [];
+        this.visualColliderNames = [];
+        this.disabledColliderNames = [];
         this.spawn = null;
         this.exitTrigger = null;
         this.loadedFiles = [];
@@ -366,13 +378,33 @@ export class FacilityInterior {
 
         core.name = `${this.id}_CORE`;
         this.colliders = prepareInteriorCore(core, this.maxAnisotropy);
-        this.hiddenVisualNames = prepareInteriorVisual(
+        const disabledColliderNames = new Set(this.contract.disabledColliderNames ?? []);
+        for (const collider of this.colliders) {
+            if (disabledColliderNames.has(collider.name)) {
+                collider.userData.ignoreCollision = true;
+            }
+        }
+        this.disabledColliderNames = this.colliders
+            .filter((collider) => disabledColliderNames.has(collider.name))
+            .map((collider) => collider.name);
+        this.colliders = this.colliders
+            .filter((collider) => !disabledColliderNames.has(collider.name));
+
+        const visualColliderNames = [
+            ...(this.contract.visualColliderNames ?? []),
+            ...(this.contract.tierVisualColliderNames?.[this.tier] ?? []),
+        ];
+        const visualResult = prepareInteriorVisual(
             visual,
             this.tier,
             this.maxAnisotropy,
             this.contract.hiddenVisualNames,
             this.contract.hiddenVisualSuffixes,
+            visualColliderNames,
         );
+        this.hiddenVisualNames = visualResult.hiddenVisualNames;
+        this.visualColliderNames = visualResult.visualColliders.map((object) => object.name);
+        this.colliders.push(...visualResult.visualColliders);
 
         this.group.add(core);
         this.group.add(visual);
@@ -467,6 +499,8 @@ export class FacilityInterior {
             pivotCount: this.pivots.size,
             runtimeLightCount: this.lighting?.children.filter((object) => object.isLight).length ?? 0,
             hiddenVisualNames: [...this.hiddenVisualNames],
+            visualColliderNames: [...this.visualColliderNames],
+            disabledColliderNames: [...this.disabledColliderNames],
             openPassages: this.openPassages.map((passage) => ({
                 id: passage.id,
                 disabledColliderNames: [...passage.disabledColliderNames],
@@ -495,6 +529,8 @@ export class FacilityInterior {
         this.lighting = null;
         this.openPassages = [];
         this.hiddenVisualNames = [];
+        this.visualColliderNames = [];
+        this.disabledColliderNames = [];
         this.spawn = null;
         this.exitTrigger = null;
         this.loadedFiles = [];

@@ -218,14 +218,39 @@ export const ASSETS = Object.freeze({
                 lod0: `${ASSET_ROOT}/models/facilities/mpp_interior_lod0.glb`,
                 lod2: `${ASSET_ROOT}/models/facilities/mpp_interior_lod2.glb`,
                 contract: Object.freeze({
-                    spawnAnchor: 'MPP_INTERIOR_SPAWN_MAIN',
-                    exitTrigger: 'TRIGGER_MPP_INTERIOR_EXIT',
+                    // Enter and leave through the raw-receiving door selected
+                    // in the authored MPP scene. The pivot is centred vertically
+                    // in the door, so the offset moves the capsule down to the
+                    // floor and 2.9 m inward instead of spawning it in the leaf.
+                    spawnAnchor: 'PIVOT_MPP_RAW_RECEIVING_DOOR',
+                    spawnOffset: Object.freeze([0, -3, -2.9]),
+                    exitTrigger: 'COLLIDER_MPP_RAW_RECEIVING_DOOR',
                     exteriorEntryTrigger: 'MPP_GATE_ENTRY_TRIGGER',
                     exteriorReturnAnchor: 'MPP_EXTERIOR_RETURN_MAIN',
                     interactionPrefixes: Object.freeze(['INTERACT_MPP_']),
                     focusPrefixes: Object.freeze(['FOCUS_MPP_']),
                     screenPrefixes: Object.freeze(['SCREEN_MPP_']),
                     tierFallbacks: Object.freeze({ 1: 2 }),
+                    // The old reception proxy is one solid rectangle around an
+                    // L-shaped counter. Use the named visible batches below so
+                    // collision follows the actual counter and equipment.
+                    disabledColliderNames: Object.freeze([
+                        'COLLIDER_MPP_RECEPTION_DESK',
+                    ]),
+                    tierVisualColliderNames: Object.freeze({
+                        0: Object.freeze([
+                            'MPP_STATIC_RAW_RECEPTION',
+                            'MPP_STATIC_PASTEURIZATION',
+                            'MPP_STATIC_PACKAGING',
+                            'MPP_STATIC_CHILLING_STORAGE',
+                        ]),
+                        2: Object.freeze([
+                            'MPP_LOD2_RAW_RECEPTION_PROXY',
+                            'MPP_LOD2_PASTEURIZATION_PROXY',
+                            'MPP_LOD2_PACKAGING_PROXY',
+                            'MPP_LOD2_HOLDING_CHILLING_PROXY',
+                        ]),
+                    }),
                     openPassages: Object.freeze([
                         Object.freeze({
                             id: 'cold-storage-airlock',

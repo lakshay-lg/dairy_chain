@@ -702,9 +702,9 @@ absent.
 |---|---|
 | exterior entry | `MPP_GATE_ENTRY_TRIGGER` |
 | exterior return | `MPP_EXTERIOR_RETURN_MAIN` |
-| interior spawn | `MPP_INTERIOR_SPAWN_MAIN` |
-| interior exit | `TRIGGER_MPP_INTERIOR_EXIT` |
-| collision | `COLLIDER_MPP_*` (41 meshes) |
+| interior spawn | `PIVOT_MPP_RAW_RECEIVING_DOOR` + `(0, -3, -2.9)` inward offset |
+| interior exit | `COLLIDER_MPP_RAW_RECEIVING_DOOR` |
+| collision | `COLLIDER_MPP_*` proxies plus explicit visible equipment batches |
 | process interactions | `INTERACT_MPP_*` (18 anchors) |
 | camera focus | `FOCUS_MPP_*` (5 anchors) |
 | animation pivots | `PIVOT_*` (16 anchors) |
@@ -713,14 +713,23 @@ absent.
 The interior group stays at position `(0, 0, 0)`, rotation `(0, 0, 0)`, and
 scale `(1, 1, 1)`. Its measured footprint remains approximately
 132.5 × 60 m with a 13.125 m height, and its entry spawn resolves to
-`(6.25, 0.0625, 26.875)`. This matches the existing 1.8 m player capsule and
+`(71.25, 0.0625, 26.875)`, immediately inside `MPP_RAW_RECEIVING_DOOR`.
+This matches the existing 1.8 m player capsule and
 requires no corrective scale or axis rotation.
 
-The core is the sole collision/navigation source. Visual meshes are marked
-`ignoreCollision`; collider proxy objects remain visible to raycasting while
-their single proxy material is non-rendering. This lets player navigation and
-the indoor follow-camera blocker use the same collision volumes. Locked labs,
-IoT, and Automation rooms remain excluded through the authored core colliders.
+The core is the default collision/navigation source. Visual meshes are marked
+`ignoreCollision` unless explicitly selected by the facility contract; collider
+proxy objects remain visible to raycasting while their single proxy material is
+non-rendering. This lets player navigation and the indoor follow-camera blocker
+use the same collision volumes. Locked labs, IoT, and Automation rooms remain
+excluded through the authored core colliders.
+
+The MPP is the one deliberate exception for named equipment batches. Its old
+`COLLIDER_MPP_RECEPTION_DESK` was a solid rectangle around an L-shaped counter,
+so the runtime disables that proxy and uses the exact visible raw-reception
+batch instead. Pasteurization, packaging, and chilling equipment use the same
+explicit opt-in on LOD0; LOD2 uses the corresponding lightweight visual proxy
+meshes. Unlisted visual detail remains non-collidable.
 
 LOD0 and LOD2 preserve the embedded atlas materials and contain no cameras or
 authoring lights. In addition to the app's day/night lighting, the MPP contract

@@ -1,4 +1,195 @@
 import * as THREE from 'three';
+import {
+    CSS3DObject,
+    CSS3DRenderer,
+} from 'three/examples/jsm/renderers/CSS3DRenderer.js';
+
+export const BILLBOARD_TEST_VIDEOS = Object.freeze({
+    landscape: Object.freeze({
+        label: 'Landscape — Country Delight',
+        url: 'https://www.youtube.com/embed/YlP__UO0cHs',
+        width: 1280,
+        height: 720,
+    }),
+    portrait: Object.freeze({
+        label: 'Portrait — YouTube Short',
+        url: 'https://www.youtube.com/shorts/KFBNeGpr2f8',
+        width: 720,
+        height: 1280,
+    }),
+});
+
+export const BILLBOARD_TEST_YOUTUBE_URL =
+    BILLBOARD_TEST_VIDEOS.landscape.url;
+
+export const BILLBOARD_VIDEO_OPTIONS = Object.freeze(
+    Object.fromEntries(
+        Object.entries(BILLBOARD_TEST_VIDEOS)
+            .map(([id, preset]) => [preset.label, id]),
+    ),
+);
+
+export const BILLBOARD_MEDIA_OPTIONS = Object.freeze({
+    'Sample image': 'sample',
+    'YouTube test video': 'youtube',
+});
+
+const DEFAULT_VIDEO_POLICY = Object.freeze({
+    maxActive: 1,
+    maxDistance: 90,
+    lookThreshold: 0.78,
+    checkInterval: 0.25,
+    unloadDelay: 30,
+    playbackQuality: 'medium',
+    embedWidth: 640,
+    embedHeight: 360,
+});
+
+let youtubeApiPromise = null;
+
+function loadYouTubeIframeAPI() {
+    if (window.YT?.Player) return Promise.resolve(window.YT);
+    if (youtubeApiPromise) return youtubeApiPromise;
+
+    youtubeApiPromise = new Promise((resolve, reject) => {
+        let settled = false;
+        const timeout = window.setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            youtubeApiPromise = null;
+            reject(new Error('Timed out loading the YouTube IFrame API.'));
+        }, 15000);
+        const finishResolve = () => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(timeout);
+            resolve(window.YT);
+        };
+        const finishReject = (error) => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(timeout);
+            youtubeApiPromise = null;
+            reject(error);
+        };
+        const previousReady = window.onYouTubeIframeAPIReady;
+        window.onYouTubeIframeAPIReady = () => {
+            try {
+                previousReady?.();
+            } finally {
+                if (window.YT?.Player) finishResolve();
+                else finishReject(new Error(
+                    'YouTube IFrame API loaded without YT.Player.',
+                ));
+            }
+        };
+
+        const existing = document.querySelector(
+            'script[src="https://www.youtube.com/iframe_api"]',
+        );
+        if (existing) {
+            existing.addEventListener('error', () => {
+                finishReject(new Error('Unable to load the YouTube IFrame API.'));
+            }, { once: true });
+            return;
+        }
+
+        const script = document.createElement('script');
+        script.src = 'https://www.youtube.com/iframe_api';
+        script.async = true;
+        script.onerror = () => {
+            finishReject(new Error('Unable to load the YouTube IFrame API.'));
+        };
+        document.head.appendChild(script);
+    });
+    return youtubeApiPromise;
+}
+
+function extractYouTubeVideoId(input) {
+    let source = String(input ?? '').trim();
+    const iframeSource = source.match(/<iframe[^>]+src=["']([^"']+)["']/i)?.[1];
+    if (iframeSource) source = iframeSource;
+    if (/^[A-Za-z0-9_-]{11}$/.test(source)) return source;
+
+    try {
+        const url = new URL(source, window.location.href);
+        const host = url.hostname.replace(/^www\./, '');
+        if (host === 'youtu.be') return url.pathname.split('/').filter(Boolean)[0] ?? null;
+        if (!host.endsWith('youtube.com') && !host.endsWith('youtube-nocookie.com')) {
+            return null;
+        }
+        if (url.pathname === '/watch') return url.searchParams.get('v');
+        const parts = url.pathname.split('/').filter(Boolean);
+        if (['embed', 'shorts', 'live'].includes(parts[0])) return parts[1] ?? null;
+    } catch (_) {
+        return null;
+    }
+    return null;
+}
+
+function resolveVideoPolicy(settings = {}) {
+    return {
+        maxActive: Math.max(0, Math.floor(
+            settings.billboardVideoMaxActive ?? settings.maxActive ??
+            DEFAULT_VIDEO_POLICY.maxActive,
+        )),
+        maxDistance: Math.max(0,
+            settings.billboardVideoMaxDistance ?? settings.maxDistance ??
+            DEFAULT_VIDEO_POLICY.maxDistance,
+        ),
+        lookThreshold: THREE.MathUtils.clamp(
+            settings.billboardVideoLookThreshold ?? settings.lookThreshold ??
+            DEFAULT_VIDEO_POLICY.lookThreshold,
+            -1,
+            1,
+        ),
+        checkInterval: Math.max(0.1,
+            settings.billboardVideoCheckInterval ?? settings.checkInterval ??
+            DEFAULT_VIDEO_POLICY.checkInterval,
+        ),
+        unloadDelay: Math.max(5,
+            settings.billboardVideoUnloadDelay ?? settings.unloadDelay ??
+            DEFAULT_VIDEO_POLICY.unloadDelay,
+        ),
+        playbackQuality:
+            settings.billboardVideoQuality ?? settings.playbackQuality ??
+            DEFAULT_VIDEO_POLICY.playbackQuality,
+        embedWidth: Math.max(356, Math.round(
+            settings.billboardVideoEmbedWidth ?? settings.embedWidth ??
+            DEFAULT_VIDEO_POLICY.embedWidth,
+        )),
+        embedHeight: Math.max(200, Math.round(
+            settings.billboardVideoEmbedHeight ?? settings.embedHeight ??
+            DEFAULT_VIDEO_POLICY.embedHeight,
+        )),
+    };
+}
+
+function inferYouTubeDimensions(url, width, height) {
+    const resolvedWidth = Number(width);
+    const resolvedHeight = Number(height);
+    if (resolvedWidth > 0 && resolvedHeight > 0) {
+        return { width: resolvedWidth, height: resolvedHeight };
+    }
+    return /(?:youtube\.com\/shorts\/|youtu\.be\/shorts\/)/i.test(String(url))
+        ? { width: 720, height: 1280 }
+        : { width: 1280, height: 720 };
+}
+
+function fitVideoEmbedSize(sourceWidth, sourceHeight, policy) {
+    const aspect = Math.max(0.01, sourceWidth / Math.max(1, sourceHeight));
+    const longEdge = Math.max(policy.embedWidth, policy.embedHeight);
+    if (aspect >= 1) {
+        return {
+            width: longEdge,
+            height: Math.max(200, Math.round(longEdge / aspect)),
+        };
+    }
+    return {
+        width: Math.max(200, Math.round(longEdge * aspect)),
+        height: longEdge,
+    };
+}
 
 export const BILLBOARD_SAMPLE_PRESETS = Object.freeze({
     landscape: Object.freeze({
@@ -185,6 +376,62 @@ function createSampleTexture({
     };
 }
 
+function createVideoStandbyTexture({
+    label,
+    accent,
+    maxTextureSize,
+    sourceWidth = 1280,
+    sourceHeight = 720,
+}) {
+    const uploadScale = Math.min(
+        1,
+        maxTextureSize / sourceWidth,
+        maxTextureSize / sourceHeight,
+    );
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(sourceWidth * uploadScale));
+    canvas.height = Math.max(1, Math.round(sourceHeight * uploadScale));
+    const context = canvas.getContext('2d');
+    const width = canvas.width;
+    const height = canvas.height;
+    const shortest = Math.min(width, height);
+
+    const gradient = context.createLinearGradient(0, 0, width, height);
+    gradient.addColorStop(0, '#07131d');
+    gradient.addColorStop(1, '#193247');
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, width, height);
+
+    context.strokeStyle = accent;
+    context.lineWidth = Math.max(4, height * 0.012);
+    context.strokeRect(width * 0.035, height * 0.06, width * 0.93, height * 0.88);
+
+    context.fillStyle = accent;
+    context.beginPath();
+    context.moveTo(width * 0.46, height * 0.34);
+    context.lineTo(width * 0.46, height * 0.66);
+    context.lineTo(width * 0.67, height * 0.5);
+    context.closePath();
+    context.fill();
+
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.fillStyle = '#ffffff';
+    context.font = `800 ${Math.max(22, shortest * 0.085)}px system-ui, sans-serif`;
+    context.fillText(`${label.toUpperCase()} VIDEO`, width * 0.5, height * 0.18);
+    context.fillStyle = 'rgba(255,255,255,0.78)';
+    context.font = `600 ${Math.max(16, shortest * 0.045)}px system-ui, sans-serif`;
+    context.fillText('LOOK AT THE BILLBOARD TO PLAY', width * 0.5, height * 0.82);
+
+    return {
+        texture: configureColorTexture(new THREE.CanvasTexture(canvas), 1, true),
+        sourceWidth,
+        sourceHeight,
+        uploadWidth: canvas.width,
+        uploadHeight: canvas.height,
+    };
+}
+
 function textureFromImage(image, maxTextureSize, anisotropy) {
     const width = image.naturalWidth || image.width || 1;
     const height = image.naturalHeight || image.height || 1;
@@ -231,16 +478,37 @@ class DynamicAdvertisingBillboard {
         geometries,
         maxTextureSize,
         anisotropy,
+        videoPolicy,
+        ensureOverlay,
         onChange,
     }) {
         this.definition = definition;
         this.maxTextureSize = maxTextureSize;
         this.anisotropy = anisotropy;
         this.onChange = onChange;
+        this.ensureOverlay = ensureOverlay;
+        this.videoPolicy = resolveVideoPolicy(videoPolicy);
         this.mediaGeneration = 0;
         this.mediaTexture = null;
         this.mediaElement = null;
+        this.videoPlayPending = false;
         this.resumeVideoWhenVisible = false;
+        this.desiredVideoPlayback = false;
+        this.youtubeVideoId = null;
+        this.youtubeSource = null;
+        this.youtubePlayer = null;
+        this.youtubePlayerReady = false;
+        this.youtubePlayerPromise = null;
+        this.youtubeLoadToken = 0;
+        this.youtubeLoadFailed = false;
+        this.youtubeElement = null;
+        this.youtubeObject = null;
+        this.youtubeInactiveSince = null;
+        this.worldPosition = new THREE.Vector3();
+        this.worldNormal = new THREE.Vector3();
+        this.toPanel = new THREE.Vector3();
+        this.cameraDirection = new THREE.Vector3();
+        this.worldQuaternion = new THREE.Quaternion();
         this.state = {
             id: definition.id,
             label: definition.label,
@@ -255,6 +523,8 @@ class DynamicAdvertisingBillboard {
             panelWidth: 1,
             panelHeight: 1,
             videoPlaying: false,
+            playbackStatus: 'image',
+            viewActivated: false,
         };
 
         this.group = new THREE.Group();
@@ -323,7 +593,29 @@ class DynamicAdvertisingBillboard {
         this.onChange?.(this.definition.id, this.getState());
     }
 
+    destroyYouTubeSurface({ preserveConfig = false } = {}) {
+        this.youtubeLoadToken += 1;
+        try {
+            this.youtubePlayer?.destroy?.();
+        } catch (_) {
+            // A partially initialized cross-origin player may already be gone.
+        }
+        this.youtubeObject?.removeFromParent();
+        this.youtubeElement?.remove();
+        this.youtubePlayer = null;
+        this.youtubePlayerReady = false;
+        this.youtubePlayerPromise = null;
+        this.youtubeElement = null;
+        this.youtubeObject = null;
+        this.youtubeLoadFailed = false;
+        if (!preserveConfig) {
+            this.youtubeVideoId = null;
+            this.youtubeSource = null;
+        }
+    }
+
     releaseMedia() {
+        this.destroyYouTubeSurface();
         this.mediaTexture?.dispose();
         this.mediaTexture = null;
         if (this.mediaElement?.pause) {
@@ -332,7 +624,10 @@ class DynamicAdvertisingBillboard {
             this.mediaElement.load();
         }
         this.mediaElement = null;
+        this.videoPlayPending = false;
         this.resumeVideoWhenVisible = false;
+        this.desiredVideoPlayback = false;
+        this.youtubeInactiveSince = null;
         this.mediaMaterial.map = null;
         this.mediaMaterial.needsUpdate = true;
     }
@@ -364,6 +659,8 @@ class DynamicAdvertisingBillboard {
             uploadWidth,
             uploadHeight,
             videoPlaying,
+            playbackStatus: ['video', 'youtube'].includes(kind) ? 'standby' : 'image',
+            viewActivated: false,
         });
         this.notify();
     }
@@ -418,36 +715,35 @@ class DynamicAdvertisingBillboard {
             panelWidth: panel.width,
             panelHeight: panel.height,
         });
+        this.syncYouTubeSurfaceSize();
+    }
+
+    syncYouTubeSurfaceSize() {
+        if (!this.youtubeObject || !this.youtubeElement) return;
+        const { width, height } = this.getVideoEmbedSize();
+        this.youtubeElement.style.width = `${width}px`;
+        this.youtubeElement.style.height = `${height}px`;
+        this.youtubeObject.position.copy(this.screen.position);
+        this.youtubeObject.scale.set(
+            this.state.panelWidth / width,
+            this.state.panelHeight / height,
+            1,
+        );
+        if (this.youtubePlayerReady) this.youtubePlayer?.setSize?.(width, height);
+    }
+
+    getVideoEmbedSize() {
+        return fitVideoEmbedSize(
+            this.state.sourceWidth,
+            this.state.sourceHeight,
+            this.videoPolicy,
+        );
     }
 
     setVisible(visible) {
         this.state.visible = Boolean(visible);
         this.group.visible = this.state.visible;
-        if (this.state.kind === 'video' && this.mediaElement) {
-            if (!this.state.visible) {
-                this.mediaElement.pause();
-                this.state.videoPlaying = false;
-            } else if (this.resumeVideoWhenVisible) {
-                const video = this.mediaElement;
-                void video.play()
-                    .then(() => {
-                        if (
-                            this.mediaElement === video &&
-                            this.state.kind === 'video' &&
-                            this.state.visible
-                        ) {
-                            this.state.videoPlaying = true;
-                            this.notify();
-                        }
-                    })
-                    .catch((error) => {
-                        console.warn(
-                            `[billboards] autoplay blocked for ${this.definition.id}`,
-                            error,
-                        );
-                    });
-            }
-        }
+        if (!this.state.visible) this.setPlaybackActive(false);
         this.notify();
         return this.getState();
     }
@@ -458,6 +754,316 @@ class DynamicAdvertisingBillboard {
         this.maxTextureSize = resolved;
         if (this.state.kind === 'sample') return this.setSample(this.state.source);
         return this.getState();
+    }
+
+    setVideoPolicy(settings = {}) {
+        this.videoPolicy = resolveVideoPolicy(settings);
+        if (this.state.kind === 'youtube') {
+            const embed = this.getVideoEmbedSize();
+            this.state.uploadWidth = embed.width;
+            this.state.uploadHeight = embed.height;
+            this.syncYouTubeSurfaceSize();
+            if (this.youtubePlayerReady) {
+                this.youtubePlayer?.setPlaybackQuality?.(
+                    this.videoPolicy.playbackQuality,
+                );
+            }
+        }
+        if (this.videoPolicy.maxActive <= 0) this.setPlaybackActive(false);
+        this.notify();
+        return this.getState();
+    }
+
+    getPlaybackCandidate(camera, frustum) {
+        if (
+            !this.resumeVideoWhenVisible ||
+            !this.state.visible ||
+            !this.group.visible ||
+            !['video', 'youtube'].includes(this.state.kind) ||
+            this.videoPolicy.maxActive <= 0 ||
+            document.hidden
+        ) return null;
+
+        this.screen.getWorldPosition(this.worldPosition);
+        camera.getWorldPosition(this.toPanel);
+        this.toPanel.subVectors(this.worldPosition, this.toPanel);
+        const distance = this.toPanel.length();
+        if (distance <= 0.01 || distance > this.videoPolicy.maxDistance) return null;
+
+        this.screen.updateWorldMatrix(true, false);
+        if (!frustum.intersectsObject(this.screen)) return null;
+
+        this.toPanel.multiplyScalar(1 / distance);
+        camera.getWorldDirection(this.cameraDirection);
+        const lookDot = this.cameraDirection.dot(this.toPanel);
+        if (lookDot < this.videoPolicy.lookThreshold) return null;
+
+        this.screen.getWorldQuaternion(this.worldQuaternion);
+        this.worldNormal.set(0, 0, 1).applyQuaternion(this.worldQuaternion);
+        const facingDot = this.worldNormal.dot(
+            this.cameraDirection.copy(this.toPanel).multiplyScalar(-1),
+        );
+        if (facingDot <= 0.04) return null;
+
+        return {
+            billboard: this,
+            distance,
+            score: lookDot * 2.5 + facingDot - distance / this.videoPolicy.maxDistance,
+        };
+    }
+
+    setPlaybackState(playing, status) {
+        const changed = this.state.videoPlaying !== playing ||
+            this.state.playbackStatus !== status ||
+            this.state.viewActivated !== this.desiredVideoPlayback;
+        this.state.videoPlaying = playing;
+        this.state.playbackStatus = status;
+        this.state.viewActivated = this.desiredVideoPlayback;
+        if (changed) this.notify();
+    }
+
+    setPlaybackActive(active, timeSeconds = performance.now() / 1000) {
+        const shouldPlay = Boolean(
+            active && this.state.visible && this.resumeVideoWhenVisible,
+        );
+        const changed = this.desiredVideoPlayback !== shouldPlay;
+        this.desiredVideoPlayback = shouldPlay;
+
+        if (this.state.kind === 'youtube') {
+            if (shouldPlay) {
+                this.youtubeInactiveSince = null;
+                if (changed) this.youtubeLoadFailed = false;
+                if (this.youtubeObject) this.youtubeObject.visible = true;
+                if (this.youtubePlayerReady && this.youtubePlayer) {
+                    this.youtubePlayer.mute?.();
+                    if (
+                        !this.state.videoPlaying &&
+                        !['starting', 'buffering'].includes(this.state.playbackStatus)
+                    ) {
+                        this.youtubePlayer.playVideo?.();
+                        this.setPlaybackState(false, 'starting');
+                    }
+                } else if (!this.youtubeLoadFailed) {
+                    this.setPlaybackState(false, 'loading');
+                    void this.ensureYouTubeSurface().catch((error) => {
+                        if (!this.desiredVideoPlayback) return;
+                        console.warn(
+                            `[billboards] YouTube player failed for ${this.definition.id}`,
+                            error,
+                        );
+                        this.setPlaybackState(false, 'error');
+                    });
+                }
+            } else {
+                if (this.youtubeObject) this.youtubeObject.visible = false;
+                if (this.youtubePlayerReady) this.youtubePlayer?.pauseVideo?.();
+                if (this.youtubeInactiveSince == null) {
+                    this.youtubeInactiveSince = timeSeconds;
+                }
+                this.setPlaybackState(false, this.youtubePlayer ? 'paused' : 'standby');
+            }
+            return;
+        }
+
+        if (this.state.kind === 'video' && this.mediaElement) {
+            const video = this.mediaElement;
+            if (!shouldPlay) {
+                video.pause();
+                this.setPlaybackState(false, 'paused');
+            } else if (video.paused) {
+                if (this.videoPlayPending) {
+                    this.setPlaybackState(false, 'loading');
+                    return;
+                }
+                this.videoPlayPending = true;
+                this.setPlaybackState(false, 'loading');
+                void video.play()
+                    .then(() => {
+                        if (this.mediaElement === video && this.desiredVideoPlayback) {
+                            this.setPlaybackState(true, 'playing');
+                        } else {
+                            video.pause();
+                        }
+                    })
+                    .catch((error) => {
+                        console.warn(
+                            `[billboards] autoplay blocked for ${this.definition.id}`,
+                            error,
+                        );
+                        if (this.mediaElement === video && this.desiredVideoPlayback) {
+                            this.setPlaybackState(false, 'blocked');
+                        }
+                    })
+                    .finally(() => {
+                        if (this.mediaElement === video) this.videoPlayPending = false;
+                    });
+            } else {
+                this.setPlaybackState(true, 'playing');
+            }
+        }
+    }
+
+    updateInactiveMedia(timeSeconds) {
+        if (
+            this.state.kind !== 'youtube' ||
+            this.desiredVideoPlayback ||
+            !this.youtubePlayerReady ||
+            !this.youtubePlayer ||
+            this.youtubeInactiveSince == null ||
+            timeSeconds - this.youtubeInactiveSince < this.videoPolicy.unloadDelay
+        ) return;
+
+        this.destroyYouTubeSurface({ preserveConfig: true });
+        this.youtubeInactiveSince = null;
+        this.setPlaybackState(false, 'unloaded');
+    }
+
+    ensureYouTubeSurface() {
+        if (this.youtubePlayerReady && this.youtubePlayer) {
+            return Promise.resolve(this.youtubePlayer);
+        }
+        if (this.youtubePlayerPromise) return this.youtubePlayerPromise;
+        if (!this.youtubeVideoId) {
+            return Promise.reject(new Error('No YouTube video is configured.'));
+        }
+
+        this.ensureOverlay?.();
+        const generation = this.mediaGeneration;
+        const loadToken = ++this.youtubeLoadToken;
+        const { width, height } = this.getVideoEmbedSize();
+        const wrapper = document.createElement('div');
+        wrapper.className = 'billboard-youtube-surface';
+        wrapper.style.cssText = [
+            `width:${width}px`,
+            `height:${height}px`,
+            'overflow:hidden',
+            'background:#000',
+            'pointer-events:none',
+            'backface-visibility:hidden',
+        ].join(';');
+        const mount = document.createElement('div');
+        mount.style.width = '100%';
+        mount.style.height = '100%';
+        wrapper.appendChild(mount);
+
+        this.youtubeElement = wrapper;
+        this.youtubeObject = new CSS3DObject(wrapper);
+        this.youtubeObject.name = `${this.group.name}_YOUTUBE`;
+        this.youtubeObject.visible = this.desiredVideoPlayback;
+        markRuntimeObject(this.youtubeObject);
+        this.panelGroup.add(this.youtubeObject);
+        this.syncYouTubeSurfaceSize();
+
+        this.youtubePlayerPromise = loadYouTubeIframeAPI().then((YT) => (
+            new Promise((resolve, reject) => {
+                let settled = false;
+                const finishReject = (error) => {
+                    if (settled) return;
+                    settled = true;
+                    reject(error);
+                };
+                const playerVars = {
+                    autoplay: 0,
+                    controls: 0,
+                    disablekb: 1,
+                    fs: 0,
+                    iv_load_policy: 3,
+                    loop: 1,
+                    playlist: this.youtubeVideoId,
+                    playsinline: 1,
+                    rel: 0,
+                    cc_load_policy: 0,
+                };
+                if (/^https?:/.test(window.location.origin)) {
+                    playerVars.origin = window.location.origin;
+                }
+
+                const player = new YT.Player(mount, {
+                    width,
+                    height,
+                    videoId: this.youtubeVideoId,
+                    playerVars,
+                    events: {
+                        onReady: (event) => {
+                            if (
+                                generation !== this.mediaGeneration ||
+                                loadToken !== this.youtubeLoadToken
+                            ) {
+                                event.target.destroy?.();
+                                finishReject(new Error('Stale YouTube player load.'));
+                                return;
+                            }
+                            this.youtubePlayer = event.target;
+                            this.youtubePlayerReady = true;
+                            this.youtubeLoadFailed = false;
+                            const iframe = event.target.getIframe?.();
+                            if (iframe) {
+                                iframe.title = `${this.definition.label} billboard video`;
+                                iframe.tabIndex = -1;
+                                iframe.style.pointerEvents = 'none';
+                                iframe.setAttribute(
+                                    'allow',
+                                    'autoplay; encrypted-media; picture-in-picture',
+                                );
+                            }
+                            event.target.mute?.();
+                            event.target.setPlaybackQuality?.(
+                                this.videoPolicy.playbackQuality,
+                            );
+                            if (this.desiredVideoPlayback) {
+                                event.target.playVideo?.();
+                                this.setPlaybackState(false, 'starting');
+                            } else {
+                                event.target.pauseVideo?.();
+                                if (this.youtubeObject) this.youtubeObject.visible = false;
+                            }
+                            if (!settled) {
+                                settled = true;
+                                resolve(event.target);
+                            }
+                        },
+                        onStateChange: (event) => {
+                            if (
+                                generation !== this.mediaGeneration ||
+                                loadToken !== this.youtubeLoadToken
+                            ) return;
+                            if (event.data === YT.PlayerState.ENDED && this.desiredVideoPlayback) {
+                                event.target.playVideo?.();
+                            }
+                            if (event.data === YT.PlayerState.PLAYING) {
+                                this.setPlaybackState(true, 'playing');
+                            } else if (event.data === YT.PlayerState.BUFFERING) {
+                                this.setPlaybackState(false, 'buffering');
+                            } else if (!this.desiredVideoPlayback) {
+                                this.setPlaybackState(false, 'paused');
+                            }
+                        },
+                        onError: (event) => {
+                            this.youtubeLoadFailed = true;
+                            const error = new Error(`YouTube player error ${event.data}.`);
+                            this.setPlaybackState(false, 'error');
+                            finishReject(error);
+                        },
+                        onAutoplayBlocked: () => {
+                            this.setPlaybackState(false, 'blocked');
+                        },
+                    },
+                });
+                this.youtubePlayer = player;
+            })
+        )).catch((error) => {
+            if (
+                generation === this.mediaGeneration &&
+                loadToken === this.youtubeLoadToken
+            ) {
+                this.youtubeLoadFailed = true;
+                this.youtubePlayerPromise = null;
+                this.destroyYouTubeSurface({ preserveConfig: true });
+                this.youtubeLoadFailed = true;
+            }
+            throw error;
+        });
+        return this.youtubePlayerPromise;
     }
 
     setSample(presetId) {
@@ -523,12 +1129,56 @@ class DynamicAdvertisingBillboard {
         return this.getState();
     }
 
+    setYouTube(url, {
+        autoplay = true,
+        width = null,
+        height = null,
+    } = {}) {
+        const videoId = extractYouTubeVideoId(url);
+        if (!videoId) throw new Error(`Invalid YouTube URL or video ID: ${url}`);
+        const dimensions = inferYouTubeDimensions(url, width, height);
+        const embed = fitVideoEmbedSize(
+            dimensions.width,
+            dimensions.height,
+            this.videoPolicy,
+        );
+        this.mediaGeneration += 1;
+        const standby = createVideoStandbyTexture({
+            label: this.definition.label,
+            accent: this.definition.accent,
+            maxTextureSize: this.maxTextureSize,
+            sourceWidth: dimensions.width,
+            sourceHeight: dimensions.height,
+        });
+        this.applyMedia({
+            texture: standby.texture,
+            kind: 'youtube',
+            source: url,
+            width: standby.sourceWidth,
+            height: standby.sourceHeight,
+            uploadWidth: embed.width,
+            uploadHeight: embed.height,
+            videoPlaying: false,
+            resumeVideoWhenVisible: autoplay,
+        });
+        this.youtubeVideoId = videoId;
+        this.youtubeSource = url;
+        this.state.playbackStatus = 'standby';
+        this.notify();
+        return Promise.resolve(this.getState());
+    }
+
     async setVideo(url, {
         muted = true,
         loop = true,
         autoplay = true,
+        width = null,
+        height = null,
     } = {}) {
         if (!url) throw new Error('A video URL is required.');
+        if (extractYouTubeVideoId(url)) {
+            return this.setYouTube(url, { autoplay, width, height });
+        }
         const generation = ++this.mediaGeneration;
         const video = document.createElement('video');
         video.crossOrigin = 'anonymous';
@@ -567,24 +1217,8 @@ class DynamicAdvertisingBillboard {
             videoPlaying: false,
             resumeVideoWhenVisible: autoplay,
         });
-
-        if (autoplay && this.state.visible) {
-            try {
-                await video.play();
-                if (
-                    generation === this.mediaGeneration &&
-                    this.mediaElement === video
-                ) {
-                    this.state.videoPlaying = true;
-                }
-            } catch (error) {
-                console.warn(
-                    `[billboards] autoplay blocked for ${this.definition.id}`,
-                    error,
-                );
-            }
-            if (generation === this.mediaGeneration) this.notify();
-        }
+        // Playback is deliberately deferred until the billboard passes the
+        // view/distance gate in AdvertisingBillboardSystem.update().
         return this.getState();
     }
 
@@ -609,12 +1243,26 @@ export class AdvertisingBillboardSystem {
         initialState = {},
         maxAnisotropy = 1,
         textureSizeCap = 2048,
+        videoPolicy = {},
         onChange = null,
     }) {
         this.root = root;
         this.renderer = renderer;
         this.onChange = onChange;
+        this.videoPolicy = resolveVideoPolicy(videoPolicy);
         this.billboards = new Map();
+        this.cssRenderer = null;
+        this.lastPlaybackCheck = -Infinity;
+        this.projectionView = new THREE.Matrix4();
+        this.frustum = new THREE.Frustum();
+        this.handleVisibilityChange = () => {
+            if (!document.hidden) return;
+            const now = performance.now() / 1000;
+            for (const billboard of this.billboards.values()) {
+                billboard.setPlaybackActive(false, now);
+            }
+        };
+        document.addEventListener('visibilitychange', this.handleVisibilityChange);
         this.geometries = {
             plane: new THREE.PlaneGeometry(1, 1),
             box: new THREE.BoxGeometry(1, 1, 1),
@@ -644,14 +1292,100 @@ export class AdvertisingBillboardSystem {
                 geometries: this.geometries,
                 maxTextureSize: this.maxTextureSize,
                 anisotropy: this.maxAnisotropy,
+                videoPolicy: this.videoPolicy,
+                ensureOverlay: () => this.ensureOverlayRenderer(),
                 onChange: (id, state) => this.onChange?.(id, state),
             });
             parent.add(billboard.group);
             this.billboards.set(definition.id, billboard);
             const state = initialState[definition.id] ?? {};
-            billboard.setSample(state.sample ?? definition.defaultSample);
+            if (state.mediaMode === 'youtube' && state.videoUrl) {
+                void billboard.setVideo(state.videoUrl, {
+                    width: state.videoWidth,
+                    height: state.videoHeight,
+                }).catch((error) => {
+                    console.warn(
+                        `[billboards] unable to restore video for ${definition.id}`,
+                        error,
+                    );
+                    billboard.setSample(state.sample ?? definition.defaultSample);
+                });
+            } else {
+                billboard.setSample(state.sample ?? definition.defaultSample);
+            }
             billboard.setVisible(state.enabled ?? true);
         }
+    }
+
+    ensureOverlayRenderer() {
+        if (this.cssRenderer) return this.cssRenderer;
+        const cssRenderer = new CSS3DRenderer();
+        cssRenderer.domElement.id = 'billboard-video-layer';
+        cssRenderer.domElement.style.cssText = [
+            'position:fixed',
+            'inset:0',
+            'overflow:hidden',
+            'pointer-events:none',
+            'z-index:2',
+        ].join(';');
+        document.body.appendChild(cssRenderer.domElement);
+        this.cssRenderer = cssRenderer;
+        this.resize();
+        return cssRenderer;
+    }
+
+    resize(width = window.innerWidth, height = window.innerHeight) {
+        this.cssRenderer?.setSize(width, height);
+    }
+
+    setPlaybackPolicy(settings = {}) {
+        this.videoPolicy = resolveVideoPolicy(settings);
+        for (const billboard of this.billboards.values()) {
+            billboard.setVideoPolicy(this.videoPolicy);
+        }
+        this.lastPlaybackCheck = -Infinity;
+        return this.getState();
+    }
+
+    update(camera, timeSeconds = performance.now() / 1000) {
+        if (
+            timeSeconds - this.lastPlaybackCheck <
+            this.videoPolicy.checkInterval
+        ) return;
+        this.lastPlaybackCheck = timeSeconds;
+
+        camera.updateMatrixWorld();
+        this.projectionView.multiplyMatrices(
+            camera.projectionMatrix,
+            camera.matrixWorldInverse,
+        );
+        this.frustum.setFromProjectionMatrix(this.projectionView);
+
+        const candidates = [];
+        for (const billboard of this.billboards.values()) {
+            const candidate = billboard.getPlaybackCandidate(camera, this.frustum);
+            if (candidate) candidates.push(candidate);
+        }
+        candidates.sort((a, b) => b.score - a.score);
+        const selected = new Set(
+            candidates.slice(0, this.videoPolicy.maxActive)
+                .map((candidate) => candidate.billboard),
+        );
+
+        for (const billboard of this.billboards.values()) {
+            billboard.setPlaybackActive(selected.has(billboard), timeSeconds);
+            billboard.updateInactiveMedia(timeSeconds);
+        }
+    }
+
+    renderOverlay(camera, timeSeconds) {
+        this.update(camera, timeSeconds);
+        if (!this.cssRenderer) return;
+        const activeYouTube = [...this.billboards.values()].some(
+            (billboard) => billboard.youtubeObject?.visible,
+        );
+        this.cssRenderer.domElement.style.display = activeYouTube ? 'block' : 'none';
+        if (activeYouTube) this.cssRenderer.render(this.root, camera);
     }
 
     requireBillboard(id) {
@@ -705,8 +1439,11 @@ export class AdvertisingBillboardSystem {
     }
 
     dispose() {
+        document.removeEventListener('visibilitychange', this.handleVisibilityChange);
         for (const billboard of this.billboards.values()) billboard.dispose();
         this.billboards.clear();
+        this.cssRenderer?.domElement.remove();
+        this.cssRenderer = null;
         this.geometries.plane.dispose();
         this.geometries.box.dispose();
     }
