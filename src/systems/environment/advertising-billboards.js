@@ -236,6 +236,7 @@ export const BILLBOARD_DEFINITIONS = Object.freeze([
         position: Object.freeze([0, 0.12, 23.5]),
         rotationY: 0,
         defaultSample: 'landscape',
+        defaultVideo: 'landscape',
         accent: '#40c4ff',
     }),
     Object.freeze({
@@ -245,6 +246,7 @@ export const BILLBOARD_DEFINITIONS = Object.freeze([
         position: Object.freeze([-6.5, 0.11, 16.5]),
         rotationY: 0,
         defaultSample: 'square',
+        defaultVideo: 'portrait',
         accent: '#ffca28',
     }),
     Object.freeze({
@@ -254,6 +256,7 @@ export const BILLBOARD_DEFINITIONS = Object.freeze([
         position: Object.freeze([3, 0.11, 31.5]),
         rotationY: 0,
         defaultSample: 'portrait',
+        defaultVideo: 'landscape',
         accent: '#8bd450',
     }),
     Object.freeze({
@@ -262,6 +265,7 @@ export const BILLBOARD_DEFINITIONS = Object.freeze([
         position: Object.freeze([-105, 0.55, -237]),
         rotationY: 0,
         defaultSample: 'ultrawide',
+        defaultVideo: 'portrait',
         accent: '#ff6f91',
     }),
 ]);

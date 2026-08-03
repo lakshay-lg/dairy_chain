@@ -36,7 +36,6 @@ import {
     BILLBOARD_MEDIA_OPTIONS,
     BILLBOARD_SAMPLE_OPTIONS,
     BILLBOARD_TEST_VIDEOS,
-    BILLBOARD_TEST_YOUTUBE_URL,
     BILLBOARD_VIDEO_OPTIONS,
 } from './systems/environment/advertising-billboards.js';
 import { prepareMountainRiverScene } from './systems/environment/mountain-river-scene.js';
@@ -226,7 +225,7 @@ const initialGraphicsChoice = normalizeGraphicsChoice(
 const initialCelShadingChoice = normalizeCelShadingChoice(
     graphicsQueryParams.get('cel') ??
     localStorage.getItem(CEL_SHADING_STORAGE_KEY) ??
-    'auto',
+    'off',
 );
 const initialAbetoCelChoice = normalizeAbetoCelChoice(
     graphicsQueryParams.get('abeto') ??
@@ -748,21 +747,23 @@ const perfStats = {
     textures: 0,
 };
 const billboardDebugSettings = Object.fromEntries(
-    BILLBOARD_DEFINITIONS.map((definition) => [
-        definition.id,
-        {
+    BILLBOARD_DEFINITIONS.map((definition) => {
+        const videoPreset = definition.defaultVideo ?? 'landscape';
+        const video = BILLBOARD_TEST_VIDEOS[videoPreset] ??
+            BILLBOARD_TEST_VIDEOS.landscape;
+        return [definition.id, {
             enabled: true,
-            mediaMode: 'sample',
+            mediaMode: 'youtube',
             sample: definition.defaultSample,
-            videoPreset: 'landscape',
-            videoUrl: BILLBOARD_TEST_YOUTUBE_URL,
-            videoWidth: BILLBOARD_TEST_VIDEOS.landscape.width,
-            videoHeight: BILLBOARD_TEST_VIDEOS.landscape.height,
+            videoPreset,
+            videoUrl: video.url,
+            videoWidth: video.width,
+            videoHeight: video.height,
             media: 'Waiting for Original Main Map',
             playback: '—',
             panelSize: '—',
-        },
-    ]),
+        }];
+    }),
 );
 
 function syncBillboardDebugState(id, state) {

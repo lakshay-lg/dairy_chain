@@ -172,7 +172,8 @@ persist under `farmCelShading` and `farmAbetoCel`; `?graphics=<preset>`,
 `?cel=<off|2|3|4|auto>`, and `?abeto=<off|on|auto>` are startup overrides.
 Gameplay simulation and collision are never reduced. Compatibility still
 requires a working WebGL context, either hardware-backed or supplied by the
-browser through software rendering.
+browser through software rendering. With no saved or query-string override,
+standard cel shading now starts **Off**.
 
 ### `src/systems/environment/advertising-billboards.js`
 
@@ -182,6 +183,11 @@ positions `(0, 0.12, 23.5)`, `(-6.5, 0.11, 16.5)`, and
 `(3, 0.11, 31.5)` respectively, so their placement follows the same rotation as
 the streamed facility exterior. The city display is placed in world space at
 `(-105, 0.55, -237)` beside the existing parking/supermarket district.
+
+All four billboards now start in YouTube mode: Cold Storage and MPP use the
+landscape test video, while MCC and City use the portrait test video. This does
+not start four simultaneous players—the existing gaze, distance, device-tier,
+and maximum-active-video policy still creates/plays media only when relevant.
 
 `DynamicAdvertisingBillboard` retains a unit plane/box mesh set and changes
 transforms rather than rebuilding geometry. Media width/height determine an
