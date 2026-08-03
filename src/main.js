@@ -53,6 +53,7 @@ import { applyCropGroundMaterial } from './systems/crops/crop-ground-materials.j
 import { Windmills } from './systems/props/windmills.js';
 import { isTouchDevice, onViewportChange } from './mobile/device.js';
 import { createTouchControls } from './mobile/touch-controls.js';
+import { MapSignpostSystem } from './systems/environment/map-signposts.js';
 
 function faceted(g) {
     const n = g.toNonIndexed();
@@ -1494,6 +1495,7 @@ let currentBgScene = null;
 let sceneLoadToken = 0;
 let facilitySystem = null;
 let billboardSystem = null;
+let mapSignpostSystem = null;
 let interiorTransition = null;
 // Fires once after the next loadScene() finishes building its collider. Used by
 // the interior exit path to place the player only after the exterior world is
@@ -1502,6 +1504,7 @@ let onSceneReadyOnce = null;
 window.getFacilityLODState = () => facilitySystem?.getDebugState() ?? null;
 window.getFacilityInteriorState = () => interiorTransition?.getDebugState() ?? null;
 window.getBillboardState = (id = null) => billboardSystem?.getState(id) ?? null;
+window.getMapSignpostState = () => mapSignpostSystem?.getState() ?? null;
 window.setBillboardVisible = (id, visible) => {
     if (!billboardSystem) throw new Error('Load the Original Main Map first.');
     const settings = billboardDebugSettings[id];
@@ -1784,6 +1787,8 @@ function disposeCurrentEnvironment() {
     playerMotion.reset();
     sceneEditor?.detachScene();
     resetMountainRiverRuntime();
+    mapSignpostSystem?.dispose();
+    mapSignpostSystem = null;
     billboardSystem?.dispose();
     billboardSystem = null;
     markBillboardDebugUnavailable();
@@ -1924,6 +1929,13 @@ function loadScene(filename) {
             if (filename === SCENES.ORIGINAL_MAIN_MAP || filename === SCENES.OPTIMIZED_MAIN_MAP) {
                 spawnOriginalSceneWater(currentBgScene);
                 spawnOriginalSceneCrops(currentBgScene);
+                mapSignpostSystem = new MapSignpostSystem({
+                    root: currentBgScene,
+                    maxAnisotropy: Math.min(
+                        renderer.capabilities.getMaxAnisotropy(),
+                        activeGraphicsProfile.maxAnisotropy,
+                    ),
+                });
 
                 // Initialize the dynamic river system on the main scene so it doesn't get baked into the collision Octree!
                 // You can change the shape of the river by modifying these points:

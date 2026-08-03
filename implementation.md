@@ -53,6 +53,7 @@ Because the import map points at unpkg, the first application load requires inte
 │       │   ├── pumpkins.js
 │       │   └── sunflowers.js
 │       ├── environment/
+│       │   ├── map-signposts.js
 │       │   ├── mountain-river-scene.js
 │       │   ├── mountain-river-water.js
 │       │   ├── water-interaction.js
@@ -139,6 +140,17 @@ The world/road editor bypasses the follow update and keeps its free orbit/pan/zo
 Owns companion movement and state independently of the current visual model. It has `follow`, `wait`, and `guide` modes, uses its own `CapsuleController` against the active world collider, accelerates through `PlayerMotion`, waits when it gets too far ahead while guiding, and recovers if environment streaming or a doorway leaves it trapped. The buddy is suspended during interior enter/exit transitions and relocated beside the player when the active environment is ready.
 
 `main.js` provides the current code-built visual, animation mixer, debug UI, and scripting helpers. Environment objects named `BUDDY_GUIDE_<label>` are discovered as guide anchors. Quest or interior-process code should call `buddyGuideToMarker('<label>')` rather than hard-coding coordinates. This keeps future authored buddy models, dialogue, and process logic separate from locomotion.
+
+### `src/systems/environment/map-signposts.js`
+
+Builds four physical roadside signposts at useful junctions in the saved road
+network. Each post has a metal pole and multiple green, white-bordered arrow
+boards labelled for MPP, MCC, Cold Storage, the city, waterfall, and relevant
+crop farms. Every board is rotated in world space toward its destination.
+Facility and waterfall positions come from authored scene anchors; crop and
+city fallbacks reuse runtime placement coordinates already used elsewhere. The
+signposts are visual-only, ignored by collision/editor selection, and disposed
+with the current environment.
 
 ### `src/core/graphics-quality.js`
 
