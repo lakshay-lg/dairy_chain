@@ -15,6 +15,10 @@
     "test:graphics": "node scripts/graphics-quality-test.mjs",
     "test:mobile": "node scripts/mobile-smoke.mjs",
     "test:interior": "node scripts/facility-interior-test.mjs",
+    "test:mcc": "node scripts/mcc-process-test.mjs",
+    "test:farm-life": "node scripts/farm-life-test.mjs",
+    "test:orchard": "node scripts/regional-fruit-orchard-test.mjs",
+    "test:warehouses": "node scripts/facility-warehouse-test.mjs",
     "test:vegetation": "node scripts/vegetation-test.mjs"
   },
   "dependencies": {

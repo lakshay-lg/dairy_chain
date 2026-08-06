@@ -77,11 +77,11 @@ For future interiors, add empty objects to the interior GLB with names beginning
 
 The Original Main Map has enterable MCC, Cold Storage/DC, and MPP facilities.
 Their exterior cores stream near the player; crossing the named gate swaps the
-full exterior environment for one complete interior quality tier.
+full exterior environment for one complete interior visual.
 `window.getFacilityInteriorState()` reports the registered gates, transition
-state, active interior, selected tier, collider/anchor counts, opened passages,
-and loaded files. Run `npm run test:interior` for the headless asset-contract,
-navigation, and enter/exit lifecycle checks.
+state, active interior, collider/anchor counts, opened passages, and loaded
+files. Run `npm run test:interior` for the headless asset-contract, navigation,
+and enter/exit lifecycle checks.
 
 For a quick development preview after the current scene has finished loading,
 run one of:
@@ -95,32 +95,52 @@ await __enterFacilityInterior('mppInterior');
 Return with `await __exitFacilityInterior()`. Normal gameplay still enters only
 by crossing the streamed exterior gate.
 
-The finalized runtime sets have these visual triangle budgets:
+The finalized full interior visuals have these triangle budgets:
 
-| Facility | LOD0 | LOD1 | LOD2 |
-| --- | ---: | ---: | ---: |
-| MCC | 37,840 | 2,540 | 1,620 |
-| Cold Storage/DC | 247,080 | 228 | 108 |
-| MPP | 142,760 | — | 27,084 |
+| Facility | Full visual |
+| --- | ---: |
+| MCC | 37,840 |
+| Cold Storage/DC | 247,080 |
+| MPP | 293,740 |
 
 Facility core files are runtime-only and never rendered. Their collider,
 trigger, interaction, pivot, and process-flow helper meshes remain available
 to gameplay systems without appearing in the scene. The MCC visual contract
-also hides the front ceiling, rear ceiling, and height-transition slabs in
-every LOD so the third-person camera retains an unobstructed interior view. It
-also opens the LOD0-only dispatch expansion by removing the old x=-11 divider
-and the stale pre-V3 process-equipment boxes, then extending the collidable
-floor to the revised outer wall. The old layout and its matching collision
-remain intact for LOD1 and LOD2. Tight replacement volumes follow the visible
-LOD0 trough, pump, filter, plate exchanger, and horizontal dispatch tank; thin
-process pipes intentionally remain non-colliding.
+also hides the front ceiling, rear ceiling, height-transition slabs, and stale
+pre-V3 process-equipment boxes so the third-person camera retains an
+unobstructed view. Its expanded dispatch area receives tight replacement
+colliders around the trough, pump, filter, plate exchanger, and horizontal
+dispatch tank; thin process pipes intentionally remain non-colliding.
 
-MPP has no LOD1, so mid-range and lower graphics profiles select LOD2. Its cold
-room is currently reachable through an initially-open airlock: the two authored
-door colliders and their matching visual leaves/proxy are disabled together by
-the MPP asset contract. The pivots remain available for a future animated door
-interlock. Interior process simulation, animated equipment, and screen content
-remain future gameplay work.
+The MPP cold room is reachable through an initially-open airlock: the two
+authored door colliders and their matching visual leaves/proxy are disabled
+together by the MPP asset contract. The pivots remain available for a future
+animated door interlock. Interior quality and device-memory settings do not
+select alternate interior assets; LOD remains exclusive to exterior facilities.
+
+### MCC collection workflow
+
+The MCC runs a continuous collection cycle with one alternating male/female
+farmer, two laboratory technicians, and a seated supervisor. Each farmer brings
+a randomized one-to-three-can batch on a trolley, weighs it collectively, and
+waits while the two-sample workflow runs. Technician 2 starts the analyzer branch
+as soon as Technician 1 places its beaker, while Technician 1 continues colour,
+aroma, and clean-spoon tasting checks. Both branches currently pass; only then
+does the farmer pour every can into the dump tank and leave for the next cycle.
+
+NPCs follow authored clear lanes and expose moving blockers to the player. An
+NPC pauses when the player occupies its swept path, and continuous circle tests
+prevent fast player motion from tunnelling through an NPC, the supervisor chair,
+the milk trolley, or the dispatch tanker.
+
+After leaving the MCC, the existing exterior tanker waits for the player to
+approach, sounds a synthesized horn, and follows the authored road chain to the
+MPP. The objective panel prompts the player to follow it and the tanker slows if
+the player falls far behind. Runtime probes are `getMCCProcessState()`,
+`getMCCDispatchState()`, `setMCCProcessTimeScale(value)`, and
+`setMCCDispatchTimeScale(value)`. Run `npm run test:mcc` for the asset contract,
+complete approved batch, continuous dynamic collision, and MCC-to-MPP dispatch
+checks.
 
 Cold Storage/DC also starts with its reception-to-cold-room gate open. The
 authored core contains a solid partition collider behind that gate, so the

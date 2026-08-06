@@ -2,13 +2,15 @@ const ASSET_ROOT = './public/assets';
 
 export const ASSETS = Object.freeze({
     models: Object.freeze({
+        characters: Object.freeze({
+            // Modular articulated MCC cast and process props authored in
+            // assets/blender/mcc_npcs.blend. Runtime motion is intentionally
+            // procedural so the same clean rigs can blend walking, carrying,
+            // sampling, sensory tests, pouring, and seated supervision.
+            mccNpcs: `${ASSET_ROOT}/models/characters/mcc_npcs.glb`,
+        }),
         environments: Object.freeze({
-            lowPolyFarm: `${ASSET_ROOT}/models/environments/low-poly-farm-scene.glb`,
             originalMainMap: `${ASSET_ROOT}/models/environments/original-main-map.glb`,
-            optimizedMainMap: `${ASSET_ROOT}/models/environments/optimized-main-map.glb`,
-            finalFarm: `${ASSET_ROOT}/models/environments/final-farm-scene.glb`,
-            finalFarmCopy: `${ASSET_ROOT}/models/environments/final-farm-scene-copy.glb`,
-            mountainRiver: `${ASSET_ROOT}/models/environments/mountain-river-runtime.glb`,
         }),
         facilities: Object.freeze({
             coldStorageExterior: Object.freeze({
@@ -19,9 +21,7 @@ export const ASSETS = Object.freeze({
             }),
             coldStorageInterior: Object.freeze({
                 core: `${ASSET_ROOT}/models/facilities/cold_storage_dc_interior_core.glb`,
-                lod0: `${ASSET_ROOT}/models/facilities/cold_storage_dc_interior_lod0.glb`,
-                lod1: `${ASSET_ROOT}/models/facilities/cold_storage_dc_interior_lod1.glb`,
-                lod2: `${ASSET_ROOT}/models/facilities/cold_storage_dc_interior_lod2.glb`,
+                visual: `${ASSET_ROOT}/models/facilities/cold_storage_dc_interior.glb`,
                 contract: Object.freeze({
                     spawnAnchor: 'DC_INTERIOR_SPAWN_MAIN',
                     exitTrigger: 'TRIGGER_DC_INTERIOR_EXIT',
@@ -56,9 +56,6 @@ export const ASSETS = Object.freeze({
                                 'DC_COLD_STORAGE_GATE_SEAM_01',
                                 'DC_COLD_STORAGE_GATE_SEAM_02',
                                 'DC_COLD_STORAGE_GATE_SEAM_03',
-                                'DC_LOD1_PARTITION_FRONT',
-                                'DC_LOD1_PARTITION_REAR',
-                                'DC_LOD2_PARTITION',
                             ]),
                             // The authored front partition is one solid box
                             // behind the door. Replace it with a side section
@@ -87,13 +84,34 @@ export const ASSETS = Object.freeze({
                         }),
                     ]),
                     runtimeLighting: Object.freeze({
-                        hemisphereSky: 0xeaf6ff,
-                        hemisphereGround: 0x394957,
-                        hemisphereIntensity: 0.8,
-                        keyColor: 0xe8f5ff,
-                        keyIntensity: 1,
+                        hemisphereSky: 0xdaf4ff,
+                        hemisphereGround: 0x263b49,
+                        hemisphereIntensity: 0.92,
+                        keyColor: 0xc8efff,
+                        keyIntensity: 1.15,
                         keyPosition: Object.freeze([8, 18, 10]),
                         keyTarget: Object.freeze([0, 1, 0]),
+                    }),
+                    visualEnhancement: Object.freeze({
+                        coldAtmosphere: Object.freeze({
+                            // The reception remains neutral; the chilled zone
+                            // begins through the insulated gate at local x=1.
+                            bounds: Object.freeze({
+                                min: Object.freeze([-14, 1.02, -13.1]),
+                                max: Object.freeze([1, 7.35, 7]),
+                            }),
+                            particleCount: 92,
+                            particleSize: 0.105,
+                            particleOpacity: 0.25,
+                            hazeOpacity: 0.06,
+                            lightColor: 0x94e5ff,
+                            lightIntensity: 5.5,
+                            lightDistance: 25,
+                            lights: Object.freeze([
+                                Object.freeze([-10, 6.45, -7.5]),
+                                Object.freeze([-4, 6.45, 2.5]),
+                            ]),
+                        }),
                     }),
                 }),
             }),
@@ -103,16 +121,11 @@ export const ASSETS = Object.freeze({
                 lod1: `${ASSET_ROOT}/models/facilities/mcc_exterior_industrial_lod1.glb`,
                 lod2: `${ASSET_ROOT}/models/facilities/mcc_exterior_industrial_lod2.glb`,
             }),
-            // The MCC interior is a separate ENVIRONMENT, not a facility LOD set.
-            // It is never streamed by proximity and is never parented to the
-            // exterior facility root or its THREE.LOD — entering is an explicit
-            // transition. `lod0/1/2` here are complete alternative interiors
-            // chosen once at load time by device tier, not distance.
+            // Facility interiors use one complete visual. LOD selection is
+            // reserved for exterior facility streaming.
             mccInterior: Object.freeze({
                 core: `${ASSET_ROOT}/models/facilities/mcc_interior_core.glb`,
-                lod0: `${ASSET_ROOT}/models/facilities/mcc_interior_lod0.glb`,
-                lod1: `${ASSET_ROOT}/models/facilities/mcc_interior_lod1.glb`,
-                lod2: `${ASSET_ROOT}/models/facilities/mcc_interior_lod2.glb`,
+                visual: `${ASSET_ROOT}/models/facilities/mcc_interior.glb`,
                 contract: Object.freeze({
                     spawnAnchor: 'MCC_INTERIOR_SPAWN_MAIN',
                     exitTrigger: 'TRIGGER_MCC_INTERIOR_EXIT',
@@ -120,14 +133,12 @@ export const ASSETS = Object.freeze({
                     exteriorReturnAnchor: 'MCC_EXTERIOR_RETURN_MAIN',
                     interactionPrefixes: Object.freeze(['INTERACT_MCC_']),
                     screenPrefixes: Object.freeze(['DISPLAY_MCC_', 'SCREEN_MCC_']),
-                    // Only LOD0 uses the spacious V3 dispatch expansion. Its
-                    // visual walls moved from x=-11 to x=-26, while the core
-                    // retained the old divider and equipment boxes. Open that
-                    // divider and extend the collidable floor into the room.
-                    tierOpenPassages: Object.freeze({
-                        0: Object.freeze([
+                    // The visual uses the spacious V3 dispatch expansion. Its
+                    // walls moved from x=-11 to x=-26 while the core retained
+                    // the old divider; open it and extend the collidable floor.
+                    openPassages: Object.freeze([
                             Object.freeze({
-                                id: 'mcc-lod0-dispatch-expansion',
+                                id: 'mcc-dispatch-expansion',
                                 colliderNames: Object.freeze([
                                     'COLLIDER_MCC_DISPATCH_CONTROL',
                                     'COLLIDER_MCC_DISPATCH_TANK',
@@ -176,16 +187,35 @@ export const ASSETS = Object.freeze({
                                     }),
                                 ]),
                             }),
-                        ]),
-                    }),
-                    // These large authored ceiling slabs obstruct the
-                    // third-person interior camera. Hide their equivalent
-                    // nodes in every visual tier while retaining the roof,
-                    // walls, and the separate IoT-room ceiling.
+                    ]),
+                    // The MCC is presented as an open-roof gameplay set. Hide
+                    // every overhead slab as well as the LOD0 light-fixture
+                    // batch, which otherwise survives as disconnected strips.
+                    hiddenVisualNames: Object.freeze([
+                        'MCC_COMPLETE_ROOF',
+                        'MCC_LOD0_L_COUNTER_FRONT_BODY_MESH_2',
+                        // Replaced at runtime by the modular V2 workstation.
+                        'MCC_LOD0_L_COUNTER_EQUIPMENT_STATIC',
+                        'MCC_LOD0_L_COUNTER_SAMPLE_PROPS',
+                    ]),
                     hiddenVisualSuffixes: Object.freeze([
                         '_ARCH_CEILING_FRONT',
                         '_ARCH_CEILING_REAR',
                         '_ARCH_HEIGHT_TRANSITION',
+                        '_ARCH_LIGHT_FIXTURES',
+                        '_ARCH_UPPER_FLOOR',
+                        '_ARCH_WINDOW_FRAMES',
+                        '_IOT_ROOM_CEILING',
+                        '_UPPER_MAINTENANCE_RAIL',
+                    ]),
+                    // Match collision to the open-roof visual. Keeping these
+                    // invisible slabs active can put the player or camera on
+                    // top of the removed roof during recovery.
+                    disabledColliderNames: Object.freeze([
+                        'COLLIDER_MCC_CEILING_FRONT',
+                        'COLLIDER_MCC_CEILING_REAR',
+                        'COLLIDER_MCC_COMPLETE_ROOF',
+                        'COLLIDER_MCC_UPPER_FLOOR',
                     ]),
                     // The authored marker sits only ~1 m inside the front wall.
                     // Step into the room before framing the third-person camera,
@@ -210,13 +240,10 @@ export const ASSETS = Object.freeze({
                 lod1: `${ASSET_ROOT}/models/facilities/mpp_exterior_lod1.glb`,
                 lod2: `${ASSET_ROOT}/models/facilities/mpp_exterior_lod2.glb`,
             }),
-            // The MPP interior follows the same full-environment lifecycle as
-            // the MCC interior. Its source intentionally has no LOD1; medium
-            // quality therefore selects the complete mobile LOD2 alternative.
+            // The MPP interior follows the same single-visual lifecycle.
             mppInterior: Object.freeze({
                 core: `${ASSET_ROOT}/models/facilities/mpp_interior_core.glb`,
-                lod0: `${ASSET_ROOT}/models/facilities/mpp_interior_lod0.glb`,
-                lod2: `${ASSET_ROOT}/models/facilities/mpp_interior_lod2.glb`,
+                visual: `${ASSET_ROOT}/models/facilities/mpp_interior.glb`,
                 contract: Object.freeze({
                     // Enter and leave through the raw-receiving door selected
                     // in the authored MPP scene. The pivot is centred vertically
@@ -230,27 +257,18 @@ export const ASSETS = Object.freeze({
                     interactionPrefixes: Object.freeze(['INTERACT_MPP_']),
                     focusPrefixes: Object.freeze(['FOCUS_MPP_']),
                     screenPrefixes: Object.freeze(['SCREEN_MPP_']),
-                    tierFallbacks: Object.freeze({ 1: 2 }),
                     // The old reception proxy is one solid rectangle around an
                     // L-shaped counter. Use the named visible batches below so
                     // collision follows the actual counter and equipment.
                     disabledColliderNames: Object.freeze([
                         'COLLIDER_MPP_RECEPTION_DESK',
                     ]),
-                    tierVisualColliderNames: Object.freeze({
-                        0: Object.freeze([
-                            'MPP_STATIC_RAW_RECEPTION',
-                            'MPP_STATIC_PASTEURIZATION',
-                            'MPP_STATIC_PACKAGING',
-                            'MPP_STATIC_CHILLING_STORAGE',
-                        ]),
-                        2: Object.freeze([
-                            'MPP_LOD2_RAW_RECEPTION_PROXY',
-                            'MPP_LOD2_PASTEURIZATION_PROXY',
-                            'MPP_LOD2_PACKAGING_PROXY',
-                            'MPP_LOD2_HOLDING_CHILLING_PROXY',
-                        ]),
-                    }),
+                    visualColliderNames: Object.freeze([
+                        'MPP_STATIC_RAW_RECEPTION',
+                        'MPP_STATIC_PASTEURIZATION',
+                        'MPP_STATIC_PACKAGING',
+                        'MPP_STATIC_CHILLING_STORAGE',
+                    ]),
                     openPassages: Object.freeze([
                         Object.freeze({
                             id: 'cold-storage-airlock',
@@ -261,18 +279,38 @@ export const ASSETS = Object.freeze({
                             visualNames: Object.freeze([
                                 'MPP_COLD_AIRLOCK_INNER_DOOR',
                                 'MPP_COLD_AIRLOCK_OUTER_DOOR',
-                                'MPP_LOD2_AIRLOCK_PROXY',
                             ]),
                         }),
                     ]),
                     runtimeLighting: Object.freeze({
-                        hemisphereSky: 0xf4f7ff,
-                        hemisphereGround: 0x46515b,
-                        hemisphereIntensity: 0.85,
+                        hemisphereSky: 0xe8f7ff,
+                        hemisphereGround: 0x293b46,
+                        hemisphereIntensity: 1.02,
                         keyColor: 0xfff4dd,
-                        keyIntensity: 1.1,
+                        keyIntensity: 1.28,
                         keyPosition: Object.freeze([35, 45, 20]),
                         keyTarget: Object.freeze([10, 0, 0]),
+                    }),
+                    visualEnhancement: Object.freeze({
+                        coldAtmosphere: Object.freeze({
+                            // Bounds measured from MPP_STATIC_COLD_STORAGE and
+                            // MPP_DETAIL_COLD_STORAGE in the authored GLB.
+                            bounds: Object.freeze({
+                                min: Object.freeze([-42, 0.08, -23]),
+                                max: Object.freeze([-7.5, 10.6, 19.5]),
+                            }),
+                            particleCount: 132,
+                            particleSize: 0.115,
+                            particleOpacity: 0.22,
+                            hazeOpacity: 0.045,
+                            lightColor: 0x92e5ff,
+                            lightIntensity: 6,
+                            lightDistance: 34,
+                            lights: Object.freeze([
+                                Object.freeze([-34, 8.8, -12]),
+                                Object.freeze([-17, 8.8, 9]),
+                            ]),
+                        }),
                     }),
                 }),
             }),
@@ -302,6 +340,10 @@ export const ASSETS = Object.freeze({
             skCow: `${ASSET_ROOT}/models/animals/sk-cow.glb`,
         }),
         props: Object.freeze({
+            // Modular MCC reception-testing kit. Plant-specific rapid-test
+            // inserts remain replaceable until the real facility confirms
+            // which tests it performs.
+            mccTestingWorkstationV2: `${ASSET_ROOT}/models/props/mcc_testing_workstation_v2.glb`,
             windmill: `${ASSET_ROOT}/models/props/windmill-spinning.glb`,
         }),
     }),
@@ -323,28 +365,10 @@ export const ASSETS = Object.freeze({
 
 export const SCENES = Object.freeze({
     ORIGINAL_MAIN_MAP: ASSETS.models.environments.originalMainMap,
-    OPTIMIZED_MAIN_MAP: ASSETS.models.environments.optimizedMainMap,
-    LOW_POLY_FARM: ASSETS.models.environments.lowPolyFarm,
-    FINAL_FARM: ASSETS.models.environments.finalFarm,
-    MOUNTAIN_RIVER: ASSETS.models.environments.mountainRiver,
-    GRASS_TEST: 'procedural:grass-test',
-    LOW_POLY_HILL: 'procedural:low-poly-hill',
-    SMALL_HILL_BASE: 'procedural:small-hill-base',
-    WATER_POND_TEST: 'procedural:water-pond-test',
-    CROP_FARM_TEST: 'procedural:crop-farm-test',
 });
 
 export const SCENE_OPTIONS = Object.freeze({
     'Original Main Map': SCENES.ORIGINAL_MAIN_MAP,
-    'Optimized Main Map': SCENES.OPTIMIZED_MAIN_MAP,
-    'Low-Poly Farm': SCENES.LOW_POLY_FARM,
-    'Final Farm': SCENES.FINAL_FARM,
-    'Mountain River Waterfall': SCENES.MOUNTAIN_RIVER,
-    'Grass Test': SCENES.GRASS_TEST,
-    'Low-Poly Hill': SCENES.LOW_POLY_HILL,
-    'Small Hill Base': SCENES.SMALL_HILL_BASE,
-    'Water Pond Test': SCENES.WATER_POND_TEST,
-    'Crop Farm Test': SCENES.CROP_FARM_TEST,
 });
 
-export const DEFAULT_SCENE = SCENES.LOW_POLY_FARM;
+export const DEFAULT_SCENE = SCENES.ORIGINAL_MAIN_MAP;

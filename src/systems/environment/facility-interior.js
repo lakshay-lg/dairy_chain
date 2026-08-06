@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FacilityInteriorVisualEnhancement } from './facility-interior-visuals.js';
 
 // Facility interiors are separate ENVIRONMENTS, not facility LODs.
 //
@@ -9,10 +10,9 @@ import * as THREE from 'three';
 // loaded because the player walked near the building — only an explicit
 // trigger crossing brings it in.
 //
-// The available `lodN` files are COMPLETE alternative interiors, picked once
-// by device tier at load time. There is no distance switching between them: the
-// player is always within a few metres of every piece of equipment, so a
-// distance LOD would pop constantly and buy nothing.
+// Every interior has one complete visual asset. LOD belongs to the exterior
+// facility system only: once the player enters a room, no reduced proxy scene
+// can be selected by graphics quality or distance.
 
 const COLLIDER_PREFIXES = ['COLLIDER_', 'COL_MPP_'];
 const RESERVED_PREFIXES = ['COLLIDER_', 'COL_MPP_', 'TRIGGER_', 'PIVOT_', 'DISPLAY_'];
@@ -24,17 +24,14 @@ const DEFAULT_CONTRACT = Object.freeze({
     interactionPrefixes: Object.freeze(['MCC_']),
     focusPrefixes: Object.freeze([]),
     screenPrefixes: Object.freeze(['DISPLAY_']),
-    tierFallbacks: Object.freeze({}),
     spawnOffset: Object.freeze([0, 0, 0]),
     entryCameraOffset: null,
     exitTriggerPosition: null,
     openPassages: Object.freeze([]),
-    tierOpenPassages: Object.freeze({}),
     hiddenVisualNames: Object.freeze([]),
     hiddenVisualSuffixes: Object.freeze([]),
     disabledColliderNames: Object.freeze([]),
     visualColliderNames: Object.freeze([]),
-    tierVisualColliderNames: Object.freeze({}),
 });
 
 function isCollider(object) {
@@ -103,7 +100,6 @@ function prepareInteriorCore(root, maxAnisotropy) {
 // a future re-export from silently becoming collidable.
 function prepareInteriorVisual(
     root,
-    tier,
     maxAnisotropy,
     hiddenNames = [],
     hiddenSuffixes = [],
@@ -113,7 +109,7 @@ function prepareInteriorVisual(
     const exactColliderNames = new Set(colliderNames);
     const hiddenVisualNames = [];
     const visualColliders = [];
-    root.name = `${root.name || 'Facility_Interior'}_TIER${tier}`;
+    root.name = `${root.name || 'Facility_Interior'}_VISUAL`;
     root.traverse((object) => {
         object.userData.ignoreEditorSelection = true;
         const hideObject = exactHiddenNames.has(object.name) ||
@@ -126,8 +122,8 @@ function prepareInteriorVisual(
         const collider = exactColliderNames.has(object.name);
         object.userData.ignoreCollision = !collider;
         if (collider) visualColliders.push(object);
-        object.castShadow = tier < 2;
-        object.receiveShadow = tier < 2;
+        object.castShadow = true;
+        object.receiveShadow = true;
         forEachMaterial(object, (material) => {
             for (const value of Object.values(material)) {
                 if (!value?.isTexture) continue;
@@ -270,9 +266,8 @@ function collectNamedObjects(root, prefixes, {
     return anchors;
 }
 
-// Screen meshes live in the VISUAL tier, not the core, so discovery has to run
-// against whichever tier was loaded. Exposed by name only — no CanvasTexture or
-// video-texture logic here yet, by design.
+// Screen meshes live in the full visual, not the core. Exposed by name only —
+// no CanvasTexture or video-texture logic here yet, by design.
 function collectScreens(root, prefixes) {
     return collectNamedObjects(root, prefixes, { meshesOnly: true, excludeReserved: false });
 }
@@ -299,15 +294,12 @@ export class FacilityInterior {
         assets,
         loader,
         maxAnisotropy = 1,
-        tier = 0,
         onCollidersChanged = () => {},
     }) {
         this.id = id;
         this.assets = assets;
         this.loader = loader;
         this.maxAnisotropy = maxAnisotropy;
-        this.requestedTier = tier;
-        this.tier = tier;
         this.contract = { ...DEFAULT_CONTRACT, ...(assets.contract ?? {}) };
         this.onCollidersChanged = onCollidersChanged;
 
@@ -325,6 +317,7 @@ export class FacilityInterior {
         this.screens = new Map();
         this.pivots = new Map();
         this.lighting = null;
+        this.visualEnhancement = null;
         this.openPassages = [];
         this.hiddenVisualNames = [];
         this.visualColliderNames = [];
@@ -336,28 +329,10 @@ export class FacilityInterior {
         this.disposed = false;
     }
 
-    resolveTier() {
-        const fallbackTier = this.contract.tierFallbacks?.[this.requestedTier];
-        const candidates = [
-            fallbackTier,
-            this.requestedTier,
-            2,
-            1,
-            0,
-        ].filter((tier, index, all) => Number.isInteger(tier) && all.indexOf(tier) === index);
-        const tier = candidates.find((candidate) => this.assets[`lod${candidate}`]);
-        return {
-            tier: tier ?? 0,
-            path: this.assets[`lod${tier}`] ?? this.assets.lod0,
-        };
-    }
-
     async load() {
         if (this.disposed) return false;
         const corePath = this.assets.core;
-        const visualSelection = this.resolveTier();
-        const visualPath = visualSelection.path;
-        this.tier = visualSelection.tier;
+        const visualPath = this.assets.visual;
 
         // Both in flight together; the group stays invisible until both land.
         const [core, visual] = await Promise.all([
@@ -390,13 +365,9 @@ export class FacilityInterior {
         this.colliders = this.colliders
             .filter((collider) => !disabledColliderNames.has(collider.name));
 
-        const visualColliderNames = [
-            ...(this.contract.visualColliderNames ?? []),
-            ...(this.contract.tierVisualColliderNames?.[this.tier] ?? []),
-        ];
+        const visualColliderNames = this.contract.visualColliderNames ?? [];
         const visualResult = prepareInteriorVisual(
             visual,
-            this.tier,
             this.maxAnisotropy,
             this.contract.hiddenVisualNames,
             this.contract.hiddenVisualSuffixes,
@@ -410,14 +381,16 @@ export class FacilityInterior {
         this.group.add(visual);
         this.lighting = createRuntimeLighting(this.contract.runtimeLighting);
         if (this.lighting) this.group.add(this.lighting);
-        const openPassages = [
-            ...this.contract.openPassages,
-            ...(this.contract.tierOpenPassages?.[this.tier] ?? []),
-        ];
+        this.visualEnhancement = new FacilityInteriorVisualEnhancement({
+            id: this.id,
+            visual,
+            config: this.contract.visualEnhancement,
+        });
+        if (this.visualEnhancement.group) this.group.add(this.visualEnhancement.group);
         const passageResult = applyOpenPassages(
             core,
             visual,
-            openPassages,
+            this.contract.openPassages,
         );
         this.openPassages = passageResult.states;
         const disabledColliders = new Set(
@@ -450,7 +423,7 @@ export class FacilityInterior {
         this.ready = true;
         this.group.visible = true;
         this.onCollidersChanged();
-        console.info(`[interior] ${this.id} ready: tier ${this.tier}, ${this.colliders.length} colliders, ${this.anchors.size} anchors, ${this.screens.size} screens`);
+        console.info(`[interior] ${this.id} ready: full visual, ${this.colliders.length} colliders, ${this.anchors.size} anchors, ${this.screens.size} screens`);
         return true;
     }
 
@@ -482,11 +455,13 @@ export class FacilityInterior {
         return target;
     }
 
+    update(delta) {
+        this.visualEnhancement?.update(delta);
+    }
+
     getDebugState() {
         return {
             id: this.id,
-            requestedTier: this.requestedTier,
-            tier: this.tier,
             ready: this.ready,
             loadedFiles: [...this.loadedFiles],
             colliderCount: this.colliders.length,
@@ -498,6 +473,7 @@ export class FacilityInterior {
             screenNames: [...this.screens.keys()],
             pivotCount: this.pivots.size,
             runtimeLightCount: this.lighting?.children.filter((object) => object.isLight).length ?? 0,
+            visualEnhancement: this.visualEnhancement?.getDebugState() ?? null,
             hiddenVisualNames: [...this.hiddenVisualNames],
             visualColliderNames: [...this.visualColliderNames],
             disabledColliderNames: [...this.disabledColliderNames],
@@ -516,6 +492,8 @@ export class FacilityInterior {
         this.ready = false;
         this.group.visible = false;
         this.group.removeFromParent();
+        this.visualEnhancement?.dispose();
+        this.visualEnhancement = null;
         disposeObject(this.core);
         disposeObject(this.visual);
         this.core = null;
@@ -577,7 +555,6 @@ export class FacilityInteriorTransition {
         exitEnvironment,
         placePlayer,
         onStateChange = () => {},
-        getQualityTier = () => 0,
     }) {
         this.scene = scene;
         this.loader = loader;
@@ -587,7 +564,6 @@ export class FacilityInteriorTransition {
         this.exitEnvironment = exitEnvironment;
         this.placePlayer = placePlayer;
         this.onStateChange = onStateChange;
-        this.getQualityTier = getQualityTier;
 
         this.state = 'exterior';   // exterior | entering | interior | exiting
         this.activeId = null;
@@ -638,8 +614,9 @@ export class FacilityInteriorTransition {
     }
 
     /** Per-frame trigger test. Cheap: one Box3 containment per facility gate. */
-    update(playerPosition) {
+    update(playerPosition, delta = 0) {
         this.lastPlayerPosition.copy(playerPosition);
+        this.interior?.update(delta);
         if (this.disposed || this.locked) return;
         let activeEntry = null;
         let trigger = this.interior?.exitTrigger;
@@ -719,7 +696,6 @@ export class FacilityInteriorTransition {
             assets,
             loader: this.loader,
             maxAnisotropy: this.maxAnisotropy,
-            tier: Math.max(selectInteriorTier(), Number(this.getQualityTier()) || 0),
             onCollidersChanged: () => this.onStateChange('interior-colliders'),
         });
         this.scene.add(interior.group);
@@ -849,20 +825,4 @@ export class FacilityInteriorTransition {
         this.returnState = null;
         this.state = 'exterior';
     }
-}
-
-/**
- * Device tier for a complete interior. Mirrors selectFacilityMinimumLOD()'s
- * policy deliberately — same thresholds, separate function, because an interior
- * tier is a one-shot quality choice and an exterior minimum LOD is a floor for
- * distance streaming. Collapsing them would couple two unrelated decisions.
- *
- * navigator.deviceMemory is absent on iOS Safari and Firefox; the `undefined`
- * path falls through to tier 0, matching the existing exterior behaviour.
- */
-export function selectInteriorTier() {
-    const memory = navigator.deviceMemory;
-    if (Number.isFinite(memory) && memory <= 2) return 2;
-    if (Number.isFinite(memory) && memory <= 4) return 1;
-    return 0;
 }

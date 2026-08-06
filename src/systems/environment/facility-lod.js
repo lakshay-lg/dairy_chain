@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createFacilityWarehouse } from './facility-warehouse.js';
 
 const COLLIDER_PREFIXES = ['COLLIDER_', 'COL_MPP_'];
 const DEFAULT_LOD_DISTANCES = Object.freeze({ 0: 0, 1: 60, 2: 150 });
@@ -147,6 +148,7 @@ class FacilitySite {
         this.levels = new Map();
         this.levelPromises = new Map();
         this.markerMaterialRecord = null;
+        this.warehouse = createFacilityWarehouse(config.warehouse, maxAnisotropy);
 
         this.group = new THREE.Group();
         this.group.name = `${config.id}_FACILITY_RUNTIME`;
@@ -158,6 +160,7 @@ class FacilitySite {
         this.lod.name = `${config.id}_VISUAL_LOD`;
         this.lod.autoUpdate = false;
         this.group.add(this.lod);
+        if (this.warehouse) this.group.add(this.warehouse);
         root.add(this.group);
 
         this.aliasRecords = [];
@@ -367,6 +370,10 @@ class FacilitySite {
         this.unload(false);
         this.disposed = true;
         this.generation += 1;
+        if (this.warehouse) {
+            disposeObject(this.warehouse);
+            this.warehouse = null;
+        }
         this.root.remove(this.group);
         for (const record of this.aliasRecords) {
             record.object.visible = record.visible;
@@ -384,6 +391,7 @@ class FacilitySite {
             core: Boolean(this.core),
             vehicles: Boolean(this.vehicles),
             levels: [...this.levels.keys()].sort(),
+            warehouse: this.warehouse?.userData.warehouseDebug ?? null,
         };
     }
 }

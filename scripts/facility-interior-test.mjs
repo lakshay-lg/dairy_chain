@@ -1,10 +1,8 @@
 // Facility-interior integration checks.
 //
-// Covers what can be verified headlessly: device-tier selection, that the
-// interior's colliders come only from the core, that visual meshes never become
-// collidable, that the documented anchors/triggers exist, that loading is
-// idempotent, and that disposal releases GPU resources rather than just
-// dropping references.
+// Covers what can be verified headlessly: each facility loads its one complete
+// interior visual, colliders come from the core/explicit visual contracts,
+// documented anchors and triggers exist, and disposal releases GPU resources.
 //
 // Set PUPPETEER_EXECUTABLE_PATH if puppeteer's bundled Chrome is not installed.
 import assert from 'node:assert/strict';
@@ -29,26 +27,6 @@ try {
     await page.goto(`http://127.0.0.1:${port}/scripts/fixtures/river-geometry.html`, {
         waitUntil: 'domcontentloaded', timeout: 60_000,
     });
-
-    // --- device tier policy -------------------------------------------------
-    const tiers = await page.evaluate(async () => {
-        const { selectInteriorTier } = await import('/src/systems/environment/facility-interior.js');
-        const original = Object.getOwnPropertyDescriptor(navigator, 'deviceMemory');
-        const set = (value) => Object.defineProperty(navigator, 'deviceMemory', { value, configurable: true });
-        const out = {};
-        for (const memory of [undefined, 8, 4, 3, 2, 1]) {
-            set(memory);
-            out[String(memory)] = selectInteriorTier();
-        }
-        if (original) Object.defineProperty(navigator, 'deviceMemory', original);
-        return out;
-    });
-    check(tiers['8'] === 0, `8GB should select tier 0, got ${tiers['8']}`);
-    check(tiers['undefined'] === 0, `absent deviceMemory should fall back to tier 0, got ${tiers['undefined']}`);
-    check(tiers['4'] === 1, `4GB should select tier 1, got ${tiers['4']}`);
-    check(tiers['3'] === 1, `3GB should select tier 1, got ${tiers['3']}`);
-    check(tiers['2'] === 2, `2GB should select tier 2, got ${tiers['2']}`);
-    check(tiers['1'] === 2, `1GB should select tier 2, got ${tiers['1']}`);
 
     // --- load, inspect, dispose --------------------------------------------
     const result = await page.evaluate(async () => {
@@ -77,7 +55,6 @@ try {
             id: 'mccInterior',
             assets: rebase(ASSETS.models.facilities.mccInterior),
             loader,
-            tier: 0,
             onCollidersChanged: () => { colliderEvents += 1; },
         });
         scene.add(interior.group);
@@ -157,12 +134,11 @@ try {
         const parentBefore = interior.group.parent !== null;
         interior.dispose();
 
-        const inspectFacility = async (id, assetDefinition, requestedTier) => {
+        const inspectFacility = async (id, assetDefinition) => {
             const facility = new FacilityInterior({
                 id,
                 assets: rebase(assetDefinition),
                 loader,
-                tier: requestedTier,
             });
             scene.add(facility.group);
             const loaded = await facility.load();
@@ -314,7 +290,6 @@ try {
             facility.dispose();
             return {
                 loaded,
-                requestedTier,
                 debug,
                 transform,
                 spawnPosition: spawnPosition?.toArray() ?? null,
@@ -343,43 +318,35 @@ try {
             };
         };
 
-        const mccMedium = await inspectFacility(
+        const mccRepeat1 = await inspectFacility(
             'mccInterior',
             ASSETS.models.facilities.mccInterior,
-            1,
         );
-        const mccLow = await inspectFacility(
+        const mccRepeat2 = await inspectFacility(
             'mccInterior',
             ASSETS.models.facilities.mccInterior,
-            2,
         );
-        const coldHigh = await inspectFacility(
+        const coldInitial = await inspectFacility(
             'coldStorageInterior',
             ASSETS.models.facilities.coldStorageInterior,
-            0,
         );
-        const coldMedium = await inspectFacility(
+        const coldRepeat1 = await inspectFacility(
             'coldStorageInterior',
             ASSETS.models.facilities.coldStorageInterior,
-            1,
         );
-        const coldLow = await inspectFacility(
+        const coldRepeat2 = await inspectFacility(
             'coldStorageInterior',
             ASSETS.models.facilities.coldStorageInterior,
-            2,
         );
 
-        // MPP deliberately has no LOD1. High quality gets LOD0; a requested
-        // medium tier must resolve to its complete mobile LOD2 alternative.
-        const mppHigh = await inspectFacility(
+        // Repeated loads must resolve to the same full visual.
+        const mppInitial = await inspectFacility(
             'mppInterior',
             ASSETS.models.facilities.mppInterior,
-            0,
         );
-        const mppMedium = await inspectFacility(
+        const mppRepeat = await inspectFacility(
             'mppInterior',
             ASSETS.models.facilities.mppInterior,
-            1,
         );
 
         return {
@@ -402,13 +369,13 @@ try {
             renderableCoreMeshNames,
             coreAfterDispose: interior.core,
             interactionsAfterDispose: interior.anchors.size,
-            mccMedium,
-            mccLow,
-            coldHigh,
-            coldMedium,
-            coldLow,
-            mppHigh,
-            mppMedium,
+            mccRepeat1,
+            mccRepeat2,
+            coldInitial,
+            coldRepeat1,
+            coldRepeat2,
+            mppInitial,
+            mppRepeat,
         };
     });
 
@@ -421,31 +388,43 @@ try {
     check(result.colliderEvents === 1, `onCollidersChanged should fire exactly once, fired ${result.colliderEvents}`);
     check(result.state.colliderCount > 0, 'interior must register COLLIDER_* nodes');
     check(result.collidersInCore === true, 'every collider must come from the interior core');
-    check(result.visualMeshes > 0, 'the visual tier should contain meshes');
-    check(result.visualTriangles === 37_840, `MCC LOD0 should contain 37,840 triangles, got ${result.visualTriangles}`);
+    check(result.visualMeshes > 0, 'the full visual should contain meshes');
+    check(result.visualTriangles === 37_840, `MCC full visual should contain 37,840 triangles, got ${result.visualTriangles}`);
     check(result.visualCollidable === 0, `visual meshes must never be collidable, ${result.visualCollidable} were`);
     check(result.hasSpawn === true, 'MCC_INTERIOR_SPAWN_MAIN must resolve to a world position');
-    check(result.state.colliderCount === 41, `MCC must register 41 core colliders, got ${result.state.colliderCount}`);
+    check(result.state.colliderCount === 34, `MCC must register 34 active colliders, got ${result.state.colliderCount}`);
     check(result.state.interactionCount === 17, `MCC must register 17 INTERACT_MCC_* anchors, got ${result.state.interactionCount}`);
-    check(result.state.screenCount === 9, `MCC LOD0 must expose 9 display/screen meshes, got ${result.state.screenCount}`);
+    check(result.state.screenCount === 9, `MCC visual must expose 9 display/screen meshes, got ${result.state.screenCount}`);
     check(result.state.pivotCount === 11, `MCC must register 11 animation pivots, got ${result.state.pivotCount}`);
     check(result.state.runtimeLightCount === 2, `MCC must install two runtime lights, got ${result.state.runtimeLightCount}`);
     check(
         result.renderableCoreMeshNames.length === 0,
         `MCC core helpers must not render: ${JSON.stringify(result.renderableCoreMeshNames)}`,
     );
+    const requiredMccHiddenVisuals = [
+        'MCC_COMPLETE_ROOF',
+        'MCC_LOD0_ARCH_CEILING_FRONT',
+        'MCC_LOD0_ARCH_CEILING_REAR',
+        'MCC_LOD0_ARCH_HEIGHT_TRANSITION',
+        'MCC_LOD0_ARCH_LIGHT_FIXTURES',
+        'MCC_LOD0_ARCH_UPPER_FLOOR',
+        'MCC_LOD0_ARCH_WINDOW_FRAMES',
+        'MCC_LOD0_IOT_ROOM_CEILING',
+        'MCC_LOD0_UPPER_MAINTENANCE_RAIL',
+        'MCC_LOD0_L_COUNTER_FRONT_BODY_MESH_2',
+    ];
     check(
-        result.state.hiddenVisualNames.length === 3,
-        `MCC LOD0 must hide its three camera-blocking ceiling slabs: ${JSON.stringify(result.state.hiddenVisualNames)}`,
+        requiredMccHiddenVisuals.every((name) => result.state.hiddenVisualNames.includes(name)),
+        `MCC full visual must expose a clean open-roof set: ${JSON.stringify(result.state.hiddenVisualNames)}`,
     );
-    check(result.state.loadedFiles.length === 2, `expected core + one visual tier, got ${result.state.loadedFiles.length}`);
+    check(result.state.loadedFiles.length === 2, `expected core + one full visual, got ${result.state.loadedFiles.length}`);
     check(
-        result.state.loadedFiles.some((f) => f.includes('mcc_interior_lod0')),
-        `tier 0 should load lod0, loaded ${result.state.loadedFiles.join(', ')}`,
+        result.state.loadedFiles.some((f) => f.includes('mcc_interior.glb')),
+        `MCC should load its full visual, loaded ${result.state.loadedFiles.join(', ')}`,
     );
     check(
-        !result.state.loadedFiles.some((f) => f.includes('lod1') || f.includes('lod2')),
-        'exactly one visual tier may be loaded — no distance switching between complete interiors',
+        !result.state.loadedFiles.some((f) => /_lod[012]\.glb/.test(f)),
+        'interior loading must not reference an LOD-suffixed visual',
     );
     check(
         result.interiorColliderTriangles > 0,
@@ -469,14 +448,13 @@ try {
     check(result.coreAfterDispose === null, 'dispose() must clear the core reference');
     check(result.interactionsAfterDispose === 0, 'dispose() must clear interaction registrations');
 
-    for (const [label, mcc, expectedTier, expectedTriangles] of [
-        ['medium', result.mccMedium, 1, 2_540],
-        ['low', result.mccLow, 2, 1_620],
+    for (const [label, mcc] of [
+        ['repeat-1', result.mccRepeat1],
+        ['repeat-2', result.mccRepeat2],
     ]) {
-        check(mcc.loaded === true, `MCC ${label} tier must load`);
-        check(mcc.debug.tier === expectedTier, `MCC ${label} should use LOD${expectedTier}, got LOD${mcc.debug.tier}`);
-        check(mcc.visualTriangles === expectedTriangles, `MCC LOD${expectedTier} should contain ${expectedTriangles} triangles, got ${mcc.visualTriangles}`);
-        check(mcc.debug.colliderCount === 41, `MCC ${label} must register 41 colliders, got ${mcc.debug.colliderCount}`);
+        check(mcc.loaded === true, `MCC ${label} must load`);
+        check(mcc.visualTriangles === 37_840, `MCC ${label} must load the full visual, got ${mcc.visualTriangles} triangles`);
+        check(mcc.debug.colliderCount === 34, `MCC ${label} must register 34 active colliders, got ${mcc.debug.colliderCount}`);
         check(mcc.debug.interactionCount === 17, `MCC ${label} must register 17 interaction anchors, got ${mcc.debug.interactionCount}`);
         check(mcc.debug.pivotCount === 11, `MCC ${label} must register 11 pivots, got ${mcc.debug.pivotCount}`);
         check(mcc.debug.runtimeLightCount === 2, `MCC ${label} must install two runtime lights, got ${mcc.debug.runtimeLightCount}`);
@@ -484,9 +462,16 @@ try {
             mcc.renderableCoreMeshNames.length === 0,
             `MCC ${label} core helpers must not render: ${JSON.stringify(mcc.renderableCoreMeshNames)}`,
         );
+        const requiredHiddenVisuals = [
+            'MCC_COMPLETE_ROOF',
+            'MCC_LOD0_ARCH_CEILING_FRONT',
+            'MCC_LOD0_ARCH_CEILING_REAR',
+            'MCC_LOD0_ARCH_HEIGHT_TRANSITION',
+            'MCC_LOD0_ARCH_UPPER_FLOOR',
+        ];
         check(
-            mcc.debug.hiddenVisualNames.length === 3,
-            `MCC ${label} must hide its three camera-blocking ceiling slabs: ${JSON.stringify(mcc.debug.hiddenVisualNames)}`,
+            requiredHiddenVisuals.every((name) => mcc.debug.hiddenVisualNames.includes(name)),
+            `MCC ${label} must expose a clean open-roof set: ${JSON.stringify(mcc.debug.hiddenVisualNames)}`,
         );
         check(mcc.visualCollidable === 0, `MCC ${label} visual geometry must be non-collidable`);
         check(mcc.disposed === true, `MCC ${label} must release and detach cleanly`);
@@ -495,15 +480,10 @@ try {
     for (const [
         label,
         cold,
-        expectedTier,
-        expectedTriangles,
-        expectedScreens,
-        expectedGateHiddenVisuals,
-        expectedExitHiddenVisuals,
     ] of [
-        ['high', result.coldHigh, 0, 247_080, 4, 9, 1],
-        ['medium', result.coldMedium, 1, 228, 0, 2, 0],
-        ['low', result.coldLow, 2, 108, 0, 1, 0],
+        ['initial', result.coldInitial],
+        ['repeat-1', result.coldRepeat1],
+        ['repeat-2', result.coldRepeat2],
     ]) {
         const receptionPassage = cold.debug.openPassages?.find(
             (passage) => passage.id === 'reception-cold-storage-gate',
@@ -512,14 +492,17 @@ try {
             (passage) => passage.id === 'exterior-exit-dock-03',
         );
 
-        check(cold.loaded === true, `Cold Storage/DC ${label} tier must load`);
-        check(cold.debug.tier === expectedTier, `Cold Storage/DC ${label} should use LOD${expectedTier}, got LOD${cold.debug.tier}`);
-        check(cold.visualTriangles === expectedTriangles, `Cold Storage/DC LOD${expectedTier} should contain ${expectedTriangles} triangles, got ${cold.visualTriangles}`);
+        check(cold.loaded === true, `Cold Storage/DC ${label} must load`);
+        check(cold.visualTriangles === 247_080, `Cold Storage/DC ${label} must load the full visual, got ${cold.visualTriangles} triangles`);
         check(cold.debug.colliderCount === 24, `Cold Storage/DC ${label} must register 24 colliders, got ${cold.debug.colliderCount}`);
         check(cold.debug.interactionCount === 2, `Cold Storage/DC ${label} must register 2 interaction anchors, got ${cold.debug.interactionCount}`);
         check(cold.debug.pivotCount === 5, `Cold Storage/DC ${label} must register 5 pivots, got ${cold.debug.pivotCount}`);
-        check(cold.debug.screenCount === expectedScreens, `Cold Storage/DC ${label} should expose ${expectedScreens} screen meshes, got ${cold.debug.screenCount}`);
+        check(cold.debug.screenCount === 4, `Cold Storage/DC ${label} should expose 4 screen meshes, got ${cold.debug.screenCount}`);
         check(cold.debug.runtimeLightCount === 2, `Cold Storage/DC ${label} must install two runtime lights, got ${cold.debug.runtimeLightCount}`);
+        check(cold.debug.visualEnhancement?.coldAtmosphere === true, `Cold Storage/DC ${label} must install its chilled-room atmosphere`);
+        check(cold.debug.visualEnhancement?.particleCount === 92, `Cold Storage/DC ${label} should use 92 subtle frost particles, got ${cold.debug.visualEnhancement?.particleCount}`);
+        check(cold.debug.visualEnhancement?.coldLightCount === 2, `Cold Storage/DC ${label} must install two cold-zone lights`);
+        check(cold.debug.visualEnhancement?.adjustedMaterialCount >= 4, `Cold Storage/DC ${label} must separate cold panels, floor and refrigeration equipment`);
         check(cold.visualCollidable === 0, `Cold Storage/DC ${label} visual geometry must be non-collidable`);
         check(cold.exitTriggerName === 'TRIGGER_DC_INTERIOR_EXIT', `Cold Storage/DC ${label} exit trigger was not resolved`);
         check(cold.embeddedLights === 0, `Cold Storage/DC ${label} must rely on runtime lighting`);
@@ -535,16 +518,16 @@ try {
             `Cold Storage/DC ${label} must rebuild the partition around the door opening: ${JSON.stringify(cold.debug.openPassages)}`,
         );
         check(
-            receptionPassage?.hiddenVisualNames?.length === expectedGateHiddenVisuals,
-            `Cold Storage/DC ${label} must hide its closed gate/partition proxy, expected ${expectedGateHiddenVisuals}: ${JSON.stringify(cold.debug.openPassages)}`,
+            receptionPassage?.hiddenVisualNames?.length === 9,
+            `Cold Storage/DC ${label} must hide its closed gate/partition geometry: ${JSON.stringify(cold.debug.openPassages)}`,
         );
         check(
             exitPassage?.disabledColliderNames?.length === 1,
             `Cold Storage/DC ${label} must disable the Dock 03 door collider: ${JSON.stringify(cold.debug.openPassages)}`,
         );
         check(
-            exitPassage?.hiddenVisualNames?.length === expectedExitHiddenVisuals,
-            `Cold Storage/DC ${label} must hide the closed Dock 03 door where present, expected ${expectedExitHiddenVisuals}: ${JSON.stringify(cold.debug.openPassages)}`,
+            exitPassage?.hiddenVisualNames?.length === 1,
+            `Cold Storage/DC ${label} must hide the closed Dock 03 door: ${JSON.stringify(cold.debug.openPassages)}`,
         );
         check(
             cold.roomPassageBlockers.length === 0,
@@ -573,24 +556,34 @@ try {
             `Cold Storage/DC ${label} spawn transform is incorrect: ${JSON.stringify(cold.spawnPosition)}`,
         );
         check(
-            cold.debug.loadedFiles.some((path) => path.includes(`cold_storage_dc_interior_lod${expectedTier}.glb`)),
+            cold.debug.loadedFiles.some((path) => path.includes('cold_storage_dc_interior.glb')),
             `Cold Storage/DC ${label} loaded the wrong visual: ${cold.debug.loadedFiles.join(', ')}`,
         );
     }
 
-    for (const [label, mpp] of [['high', result.mppHigh], ['medium', result.mppMedium]]) {
-        check(mpp.loaded === true, `MPP ${label} tier must load`);
-        check(mpp.debug.colliderCount === 39, `MPP ${label} must register 39 active colliders after opening the two airlock doors, got ${mpp.debug.colliderCount}`);
-        check(mpp.debug.interactionCount === 18, `MPP ${label} must register 18 INTERACT_MPP_* anchors, got ${mpp.debug.interactionCount}`);
+    for (const [label, mpp] of [['initial', result.mppInitial], ['repeat', result.mppRepeat]]) {
+        check(mpp.loaded === true, `MPP ${label} must load`);
+        check(mpp.debug.colliderCount === 41, `MPP ${label} must register 41 active colliders, got ${mpp.debug.colliderCount}`);
+        check(mpp.debug.interactionCount === 29, `MPP ${label} must register 29 INTERACT_MPP_* anchors, got ${mpp.debug.interactionCount}`);
         check(mpp.debug.focusCount === 5, `MPP ${label} must register 5 FOCUS_MPP_* anchors, got ${mpp.debug.focusCount}`);
-        check(mpp.debug.pivotCount === 16, `MPP ${label} must register 16 animation pivots, got ${mpp.debug.pivotCount}`);
+        check(mpp.debug.pivotCount === 14, `MPP ${label} must register 14 animation pivots, got ${mpp.debug.pivotCount}`);
         check(mpp.visualMeshCount > 0, `MPP ${label} visual must contain meshes`);
-        check(mpp.visualCollidable === 0, `MPP ${label} visual geometry must be non-collidable`);
-        check(mpp.exitTriggerName === 'TRIGGER_MPP_INTERIOR_EXIT', `MPP ${label} exit trigger was not resolved`);
+        check(mpp.visualCollidable === 4, `MPP ${label} must expose its four explicit visual collider batches`);
+        check(mpp.exitTriggerName === 'COLLIDER_MPP_RAW_RECEIVING_DOOR', `MPP ${label} exit trigger was not resolved`);
         check(mpp.embeddedLights === 0, `MPP ${label} must rely on runtime lighting, found ${mpp.embeddedLights} embedded lights`);
         check(mpp.embeddedCameras === 0, `MPP ${label} must not import authoring cameras, found ${mpp.embeddedCameras}`);
         check(mpp.debug.runtimeLightCount === 2, `MPP ${label} must install its two shadow-free runtime lights, got ${mpp.debug.runtimeLightCount}`);
-        check(mpp.materialCount > 0 && mpp.materialCount <= 14, `MPP ${label} material count must stay within the authored cap, got ${mpp.materialCount}`);
+        check(mpp.debug.visualEnhancement?.coldAtmosphere === true, `MPP ${label} must install its cold-room atmosphere`);
+        check(mpp.debug.visualEnhancement?.particleCount === 132, `MPP ${label} should use 132 subtle frost particles, got ${mpp.debug.visualEnhancement?.particleCount}`);
+        check(mpp.debug.visualEnhancement?.coldLightCount === 2, `MPP ${label} must install two cold-room lights`);
+        check(mpp.debug.visualEnhancement?.adjustedMaterialCount >= 9, `MPP ${label} must apply the wall/equipment contrast palette`);
+        check(
+            mpp.debug.visualEnhancement?.adjustedMaterialNames?.includes('MPP_MAT_YardConcrete')
+                && mpp.debug.visualEnhancement?.adjustedMaterialNames?.includes('MPP_MAT_EquipmentSteel')
+                && mpp.debug.visualEnhancement?.adjustedMaterialNames?.includes('MPP_MAT_DarkMetal'),
+            `MPP ${label} must distinguish architecture, stainless equipment and dark machinery`,
+        );
+        check(mpp.materialCount > 0 && mpp.materialCount <= 15, `MPP ${label} material count must stay within the authored cap, got ${mpp.materialCount}`);
         check(mpp.textureCount > 0, `MPP ${label} must load its embedded material atlases`);
         check(mpp.texturesReady === true, `MPP ${label} contains an undecoded material texture`);
         check(mpp.disposed === true, `MPP ${label} must release and detach cleanly`);
@@ -615,40 +608,37 @@ try {
         );
         check(
             mpp.spawnPosition
-                && Math.abs(mpp.spawnPosition[0] - 6.25) < 1e-4
+                && Math.abs(mpp.spawnPosition[0] - 71.25) < 1e-4
                 && Math.abs(mpp.spawnPosition[1] - 0.0625) < 1e-4
                 && Math.abs(mpp.spawnPosition[2] - 26.875) < 1e-4,
             `MPP ${label} spawn transform is incorrect: ${JSON.stringify(mpp.spawnPosition)}`,
         );
         check(
             mpp.size[0] > 125 && mpp.size[0] < 140
-                && mpp.size[1] > 12 && mpp.size[1] < 16
-                && mpp.size[2] > 55 && mpp.size[2] < 65,
+                && mpp.size[1] > 17 && mpp.size[1] < 20
+                && mpp.size[2] > 60 && mpp.size[2] < 65,
             `MPP ${label} bounds do not match the authored 132.5 x 60 x 13.125 m plant: ${JSON.stringify(mpp.size)}`,
         );
     }
-    check(result.mppHigh.debug.tier === 0, `MPP high quality should use LOD0, got LOD${result.mppHigh.debug.tier}`);
-    check(result.mppHigh.visualTriangles === 142_760, `MPP LOD0 should contain 142,760 triangles, got ${result.mppHigh.visualTriangles}`);
-    check(result.mppHigh.debug.screenCount === 10, `MPP LOD0 should expose 10 SCREEN_MPP_* meshes, got ${result.mppHigh.debug.screenCount}`);
+    check(result.mppInitial.visualTriangles === 293_740, `MPP full visual should contain 293,740 triangles, got ${result.mppInitial.visualTriangles}`);
+    check(result.mppInitial.debug.screenCount === 10, `MPP full visual should expose 10 SCREEN_MPP_* meshes, got ${result.mppInitial.debug.screenCount}`);
     check(
-        result.mppHigh.debug.openPassages?.[0]?.hiddenVisualNames?.length === 2,
-        `MPP LOD0 must hide both opened door leaves: ${JSON.stringify(result.mppHigh.debug.openPassages)}`,
+        result.mppInitial.debug.openPassages?.[0]?.hiddenVisualNames?.length === 2,
+        `MPP visual must hide both opened door leaves: ${JSON.stringify(result.mppInitial.debug.openPassages)}`,
     );
     check(
-        result.mppHigh.debug.loadedFiles.some((path) => path.includes('mpp_interior_lod0.glb')),
-        `MPP high quality loaded the wrong visual: ${result.mppHigh.debug.loadedFiles.join(', ')}`,
+        result.mppInitial.debug.loadedFiles.some((path) => path.includes('mpp_interior.glb')),
+        `MPP loaded the wrong visual: ${result.mppInitial.debug.loadedFiles.join(', ')}`,
     );
-    check(result.mppMedium.debug.requestedTier === 1, 'MPP medium test must exercise requested tier 1');
-    check(result.mppMedium.debug.tier === 2, `MPP requested tier 1 must fall back to LOD2, got LOD${result.mppMedium.debug.tier}`);
-    check(result.mppMedium.visualTriangles === 27_084, `MPP LOD2 should contain 27,084 triangles, got ${result.mppMedium.visualTriangles}`);
-    check(result.mppMedium.debug.screenCount === 0, `MPP LOD2 intentionally contains no screen meshes, got ${result.mppMedium.debug.screenCount}`);
+    check(result.mppRepeat.visualTriangles === 293_740, `MPP repeated load should use the same full visual, got ${result.mppRepeat.visualTriangles}`);
+    check(result.mppRepeat.debug.screenCount === 10, `MPP repeated load should expose 10 screen meshes, got ${result.mppRepeat.debug.screenCount}`);
     check(
-        result.mppMedium.debug.openPassages?.[0]?.hiddenVisualNames?.includes('MPP_LOD2_AIRLOCK_PROXY'),
-        `MPP LOD2 must hide its consolidated airlock proxy: ${JSON.stringify(result.mppMedium.debug.openPassages)}`,
+        result.mppRepeat.debug.openPassages?.[0]?.hiddenVisualNames?.length === 2,
+        `MPP repeated load must hide both opened door leaves: ${JSON.stringify(result.mppRepeat.debug.openPassages)}`,
     );
     check(
-        result.mppMedium.debug.loadedFiles.some((path) => path.includes('mpp_interior_lod2.glb')),
-        `MPP medium quality must load LOD2: ${result.mppMedium.debug.loadedFiles.join(', ')}`,
+        result.mppRepeat.debug.loadedFiles.some((path) => path.includes('mpp_interior.glb')),
+        `MPP repeated load must use the one full visual: ${result.mppRepeat.debug.loadedFiles.join(', ')}`,
     );
 
     // --- trigger detection --------------------------------------------------
@@ -844,7 +834,6 @@ try {
             interiors: {
                 mppInterior: rebase(ASSETS.models.facilities.mppInterior),
             },
-            getQualityTier: () => 1,
             enterEnvironment: async () => {
                 enterCalls += 1;
                 exterior.removeFromParent();
@@ -888,13 +877,17 @@ try {
     check(lifecycle.enterOk === true && lifecycle.exitOk === true, 'MPP enter and exit should both complete successfully');
     check(lifecycle.enterCalls === 1 && lifecycle.exitCalls === 1, `MPP environment callbacks should run once each: ${JSON.stringify(lifecycle)}`);
     check(lifecycle.during.activeEnvironment === 'interior:mppInterior', `MPP must become the active environment: ${JSON.stringify(lifecycle.during)}`);
-    check(lifecycle.during.interior?.tier === 2, `medium graphics must use MPP LOD2 during the actual transition, got ${lifecycle.during.interior?.tier}`);
+    check(
+        lifecycle.during.interior?.loadedFiles?.some((path) => path.includes('mpp_interior.glb')),
+        `MPP transition must load its full visual: ${JSON.stringify(lifecycle.during.interior?.loadedFiles)}`,
+    );
     check(lifecycle.childrenDuring.length === 1 && lifecycle.childrenDuring[0] === 'mppInterior_INTERIOR', `exterior must not remain behind the MPP interior: ${JSON.stringify(lifecycle.childrenDuring)}`);
     check(
         lifecycle.placedAt
-            && Math.abs(lifecycle.placedAt[0] - 6.25) < 1e-4
+            && Math.abs(lifecycle.placedAt[0] - 71.25) < 1e-4
+            && Math.abs(lifecycle.placedAt[1] - 0.0625) < 1e-4
             && Math.abs(lifecycle.placedAt[2] - 26.875) < 1e-4,
-        `transition must place the player at MPP_INTERIOR_SPAWN_MAIN, got ${JSON.stringify(lifecycle.placedAt)}`,
+        `transition must place the player at the MPP raw-receiving entry, got ${JSON.stringify(lifecycle.placedAt)}`,
     );
     check(lifecycle.returnedState?.anchorName === 'MPP_EXTERIOR_RETURN_MAIN', `MPP exit must retain its own return-anchor contract: ${JSON.stringify(lifecycle.returnedState)}`);
     check(
@@ -914,8 +907,6 @@ try {
 
     // --- complete Cold Storage/DC enter/exit lifecycle ---------------------
     const coldLifecycle = await page.evaluate(async () => {
-        // Medium graphics on a capable device should select the authored LOD1.
-        Object.defineProperty(navigator, 'deviceMemory', { value: 8, configurable: true });
         const THREE = await import('three');
         const { GLTFLoader } = await import('https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js');
         const { FacilityInteriorTransition } = await import('/src/systems/environment/facility-interior.js');
@@ -950,7 +941,6 @@ try {
             interiors: {
                 coldStorageInterior: rebase(ASSETS.models.facilities.coldStorageInterior),
             },
-            getQualityTier: () => 1,
             enterEnvironment: async () => {
                 enterCalls += 1;
                 exterior.removeFromParent();
@@ -1012,8 +1002,8 @@ try {
         `Cold Storage/DC must become the active environment: ${JSON.stringify(coldLifecycle.during)}`,
     );
     check(
-        coldLifecycle.during.interior?.tier === 1,
-        `medium graphics must use Cold Storage/DC LOD1, got ${coldLifecycle.during.interior?.tier}`,
+        coldLifecycle.during.interior?.loadedFiles?.some((path) => path.includes('cold_storage_dc_interior.glb')),
+        `Cold Storage/DC transition must load its full visual: ${JSON.stringify(coldLifecycle.during.interior?.loadedFiles)}`,
     );
     check(
         coldLifecycle.childrenDuring.length === 1
@@ -1060,7 +1050,6 @@ try {
         `Cold Storage/DC lifecycle did not emit all expected states: ${JSON.stringify(coldLifecycle.stateChanges)}`,
     );
 
-    console.log('  tier policy:', JSON.stringify(tiers));
     console.log('  triggers:', JSON.stringify(triggers));
     console.log('  MPP lifecycle:', JSON.stringify(lifecycle.stateChanges));
     console.log('  Cold Storage/DC lifecycle:', JSON.stringify(coldLifecycle.stateChanges));
@@ -1068,9 +1057,8 @@ try {
     console.log('  camera blockers from spawn:', JSON.stringify(result.blockingByDirection));
     console.log(`  interior: ${result.state.colliderCount} colliders, ${result.state.interactionCount} anchors, ${result.state.screenCount} screens, ${result.state.pivotCount} pivots`);
     console.log(`  anchors: ${result.state.interactionNames.slice(0, 6).join(', ')}...`);
-    console.log(`  Cold Storage/DC: LOD0=${result.coldHigh.visualTriangles}, LOD1=${result.coldMedium.visualTriangles}, LOD2=${result.coldLow.visualTriangles} triangles`);
-    console.log(`  MPP high: ${result.mppHigh.debug.colliderCount} active colliders, ${result.mppHigh.visualTriangles} triangles, ${result.mppHigh.debug.screenCount} screens`);
-    console.log(`  MPP medium: requested LOD1 -> LOD${result.mppMedium.debug.tier}, ${result.mppMedium.visualTriangles} triangles`);
+    console.log(`  Cold Storage/DC full visual: ${result.coldInitial.visualTriangles} triangles`);
+    console.log(`  MPP full visual: ${result.mppInitial.debug.colliderCount} active colliders, ${result.mppInitial.visualTriangles} triangles, ${result.mppInitial.debug.screenCount} screens`);
 } finally {
     if (browser) await browser.close();
     await new Promise((resolve) => server.close(resolve));

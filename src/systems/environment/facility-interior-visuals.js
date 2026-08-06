@@ -1,0 +1,228 @@
+import * as THREE from 'three';
+
+const MPP_MATERIAL_TREATMENT = Object.freeze({
+    MPP_MAT_YardConcrete: Object.freeze({ color: 0xc7d3d2, roughness: 0.94, metalness: 0 }),
+    MPP_MAT_EquipmentSteel: Object.freeze({ color: 0xa9c0c5, roughness: 0.3, metalness: 0.68 }),
+    MPP_MAT_DarkMetal: Object.freeze({ color: 0x1c3039, roughness: 0.46, metalness: 0.62 }),
+    MPP_MAT_DarkBlue: Object.freeze({ color: 0x16536d, roughness: 0.48, metalness: 0.34 }),
+    MPP_MAT_PaleBluePanel: Object.freeze({ color: 0xa9d9e5, roughness: 0.68, metalness: 0.08 }),
+    MPP_MAT_VehicleWhite: Object.freeze({ color: 0xf0f5ef, roughness: 0.5, metalness: 0.2 }),
+    MPP_MAT_SafetyYellow: Object.freeze({ color: 0xf0ae35, roughness: 0.58, metalness: 0.08 }),
+    MPP_MAT_TintedGlass: Object.freeze({ color: 0x4f8fa2, roughness: 0.2, metalness: 0.05 }),
+    MPP_MAT_BrandNeutral: Object.freeze({ color: 0x2b887f, roughness: 0.55, metalness: 0.18 }),
+    MPP_MAT_ScreenGlow: Object.freeze({
+        color: 0x85f6ef,
+        emissive: 0x2cc9c4,
+        emissiveIntensity: 1.7,
+        roughness: 0.25,
+        metalness: 0,
+        toneMapped: false,
+    }),
+});
+
+const COLD_STORAGE_MATERIAL_TREATMENT = Object.freeze({
+    DC_MAT_InsulatedColdPanel: Object.freeze({ color: 0xc8e4e9, roughness: 0.76, metalness: 0.04 }),
+    DC_MAT_AntiSlipFloor: Object.freeze({ color: 0x425c67, roughness: 0.96, metalness: 0.05 }),
+    DC_MAT_RefrigerationSteel: Object.freeze({ color: 0xa6c7cf, roughness: 0.34, metalness: 0.66 }),
+    COLD_MAT_RefrigerationSteel: Object.freeze({ color: 0xa6c7cf, roughness: 0.34, metalness: 0.66 }),
+    COLD_MAT_BlueGreyMetal: Object.freeze({ color: 0x426778, roughness: 0.52, metalness: 0.48 }),
+    DC_MAT_LED_Emission: Object.freeze({
+        color: 0xbcefff,
+        emissive: 0x56cce9,
+        emissiveIntensity: 1.5,
+        toneMapped: false,
+    }),
+});
+
+function applyMaterialProperties(material, properties) {
+    if (properties.color != null && material.color) material.color.setHex(properties.color);
+    if (properties.emissive != null && material.emissive) material.emissive.setHex(properties.emissive);
+    for (const key of ['roughness', 'metalness', 'emissiveIntensity', 'toneMapped']) {
+        if (properties[key] != null && key in material) material[key] = properties[key];
+    }
+    material.needsUpdate = true;
+}
+
+function applyMaterialTreatment(visual, treatment) {
+    const adjusted = new Set();
+    visual.traverse((object) => {
+        if (!object.material) return;
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of materials) {
+            const properties = treatment[material.name];
+            if (!properties || adjusted.has(material)) continue;
+            applyMaterialProperties(material, properties);
+            adjusted.add(material);
+        }
+    });
+    return [...adjusted].map((material) => material.name).sort();
+}
+
+function seededRandom(seed = 0x434f4c44) {
+    let value = seed >>> 0;
+    return () => {
+        value += 0x6d2b79f5;
+        let result = value;
+        result = Math.imul(result ^ (result >>> 15), result | 1);
+        result ^= result + Math.imul(result ^ (result >>> 7), result | 61);
+        return ((result ^ (result >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+function createColdAtmosphere(config) {
+    if (!config?.bounds) return null;
+    const min = new THREE.Vector3().fromArray(config.bounds.min);
+    const max = new THREE.Vector3().fromArray(config.bounds.max);
+    const center = new THREE.Vector3().addVectors(min, max).multiplyScalar(0.5);
+    const size = new THREE.Vector3().subVectors(max, min);
+    const particleCount = Math.max(24, Number(config.particleCount) || 96);
+    const rng = seededRandom(Number(config.seed) || 0x434f4c44);
+    const positions = new Float32Array(particleCount * 3);
+    for (let index = 0; index < particleCount; index += 1) {
+        positions[index * 3] = (rng() - 0.5) * size.x;
+        positions[index * 3 + 1] = (rng() - 0.5) * size.y;
+        positions[index * 3 + 2] = (rng() - 0.5) * size.z;
+    }
+
+    const group = new THREE.Group();
+    group.name = 'INTERIOR_CHILL_ATMOSPHERE';
+    group.position.copy(center);
+    group.userData.ignoreCollision = true;
+    group.userData.ignoreEditorSelection = true;
+
+    const particleGeometry = new THREE.BufferGeometry();
+    particleGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    particleGeometry.computeBoundingSphere();
+    const particleMaterial = new THREE.PointsMaterial({
+        color: config.particleColor ?? 0xc5efff,
+        size: Number(config.particleSize) || 0.1,
+        sizeAttenuation: true,
+        transparent: true,
+        opacity: Number(config.particleOpacity) || 0.24,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+    });
+    const particles = new THREE.Points(particleGeometry, particleMaterial);
+    particles.name = 'INTERIOR_CHILL_CRYSTALS';
+    particles.userData.ignoreCollision = true;
+    particles.frustumCulled = true;
+    group.add(particles);
+
+    const hazeGeometry = new THREE.PlaneGeometry(size.x * 0.94, size.z * 0.94);
+    const hazeMaterial = new THREE.MeshBasicMaterial({
+        color: config.hazeColor ?? 0x7bc9df,
+        transparent: true,
+        opacity: Number(config.hazeOpacity) || 0.055,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+    });
+    const haze = new THREE.Mesh(hazeGeometry, hazeMaterial);
+    haze.name = 'INTERIOR_CHILL_FLOOR_HAZE';
+    haze.rotation.x = -Math.PI * 0.5;
+    haze.position.y = -size.y * 0.5 + 0.08;
+    haze.userData.ignoreCollision = true;
+    group.add(haze);
+
+    const lights = [];
+    for (const [index, position] of (config.lights ?? []).entries()) {
+        const light = new THREE.PointLight(
+            config.lightColor ?? 0x9de8ff,
+            Number(config.lightIntensity) || 5,
+            Number(config.lightDistance) || 30,
+            2,
+        );
+        light.name = `INTERIOR_CHILL_LIGHT_${String(index + 1).padStart(2, '0')}`;
+        light.position.fromArray(position).sub(center);
+        light.castShadow = false;
+        light.userData.baseIntensity = light.intensity;
+        group.add(light);
+        lights.push(light);
+
+        const fixture = new THREE.Mesh(
+            new THREE.BoxGeometry(2.8, 0.08, 0.16),
+            new THREE.MeshBasicMaterial({ color: config.fixtureColor ?? 0xcaf5ff }),
+        );
+        fixture.name = `INTERIOR_CHILL_FIXTURE_${String(index + 1).padStart(2, '0')}`;
+        fixture.position.copy(light.position);
+        fixture.userData.ignoreCollision = true;
+        group.add(fixture);
+    }
+
+    return {
+        group,
+        particles,
+        lights,
+        particleCount,
+        baseOpacity: particleMaterial.opacity,
+        update(time, delta) {
+            particles.position.y = Math.sin(time * 0.55) * 0.045;
+            particles.position.x = Math.sin(time * 0.19) * 0.025;
+            particleMaterial.opacity = this.baseOpacity * (0.88 + Math.sin(time * 0.7) * 0.12);
+            for (let index = 0; index < lights.length; index += 1) {
+                const light = lights[index];
+                light.intensity = light.userData.baseIntensity * (
+                    0.97 + Math.sin(time * 0.9 + index * 1.7) * 0.03
+                );
+            }
+            particles.rotation.y += Math.min(0.0015, Math.max(0, delta) * 0.012);
+        },
+        dispose() {
+            group.removeFromParent();
+            group.traverse((object) => {
+                object.geometry?.dispose?.();
+                const materials = Array.isArray(object.material) ? object.material : [object.material];
+                for (const material of materials) material?.dispose?.();
+            });
+        },
+    };
+}
+
+export class FacilityInteriorVisualEnhancement {
+    constructor({ id, visual, config = null } = {}) {
+        this.id = id;
+        this.visual = visual;
+        this.config = config ?? {};
+        this.time = 0;
+        this.adjustedMaterialNames = [];
+        this.atmosphere = null;
+
+        if (id === 'mppInterior') {
+            this.adjustedMaterialNames = applyMaterialTreatment(visual, MPP_MATERIAL_TREATMENT);
+        } else if (id === 'coldStorageInterior') {
+            this.adjustedMaterialNames = applyMaterialTreatment(visual, COLD_STORAGE_MATERIAL_TREATMENT);
+        }
+
+        this.atmosphere = createColdAtmosphere(this.config.coldAtmosphere);
+    }
+
+    get group() {
+        return this.atmosphere?.group ?? null;
+    }
+
+    update(delta) {
+        if (!this.atmosphere || !(delta > 0)) return;
+        this.time += Math.min(delta, 0.1);
+        this.atmosphere.update(this.time, delta);
+    }
+
+    getDebugState() {
+        return {
+            id: this.id,
+            adjustedMaterialCount: this.adjustedMaterialNames.length,
+            adjustedMaterialNames: [...this.adjustedMaterialNames],
+            coldAtmosphere: Boolean(this.atmosphere),
+            particleCount: this.atmosphere?.particleCount ?? 0,
+            coldLightCount: this.atmosphere?.lights.length ?? 0,
+            bounds: this.config.coldAtmosphere?.bounds ?? null,
+        };
+    }
+
+    dispose() {
+        this.atmosphere?.dispose();
+        this.atmosphere = null;
+        this.visual = null;
+        this.adjustedMaterialNames = [];
+    }
+}
+

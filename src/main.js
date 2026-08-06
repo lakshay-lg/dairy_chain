@@ -49,10 +49,14 @@ import { Fireflies, Dandelions, BirdFlock, Rainbow } from './systems/environment
 import { Sunflowers } from './systems/crops/sunflowers.js';
 import { Pumpkins } from './systems/crops/pumpkins.js';
 import { applyCropGroundMaterial } from './systems/crops/crop-ground-materials.js';
+import { RegionalFruitOrchard } from './systems/crops/regional-fruit-orchard.js';
 import { Windmills } from './systems/props/windmills.js';
 import { isTouchDevice, onViewportChange } from './mobile/device.js';
 import { createTouchControls } from './mobile/touch-controls.js';
 import { MapSignpostSystem } from './systems/environment/map-signposts.js';
+import { MCCProcessDirector } from './systems/gameplay/mcc-process.js';
+import { MCCDispatchDirector } from './systems/gameplay/mcc-dispatch.js';
+import { FarmLifeDirector } from './systems/gameplay/farm-life.js';
 
 function faceted(g) {
     const n = g.toNonIndexed();
@@ -1395,6 +1399,13 @@ const MAIN_MAP_FACILITIES = Object.freeze([
         ]),
         sourceMarkerPosition: [0, -0.11, 0],
         core: facilityAssets.mccExteriorIndustrial.core,
+        warehouse: Object.freeze({
+            id: 'MCC',
+            label: 'MCC MILK WAREHOUSE',
+            position: Object.freeze([23.5, 0, 0]),
+            size: Object.freeze([13, 6.4, 13]),
+            accent: 0x1b9d8b,
+        }),
         lods: Object.freeze({
             0: facilityAssets.mccExteriorIndustrial.lod0,
             1: facilityAssets.mccExteriorIndustrial.lod1,
@@ -1412,6 +1423,13 @@ const MAIN_MAP_FACILITIES = Object.freeze([
         sourceMarkerPosition: [0, -0.11, 0],
         core: facilityAssets.mppExterior.core,
         vehicles: facilityAssets.mppExterior.vehicles,
+        warehouse: Object.freeze({
+            id: 'MPP',
+            label: 'MPP PACKAGING WAREHOUSE',
+            position: Object.freeze([50, 0, 0]),
+            size: Object.freeze([20, 8, 20]),
+            accent: 0x247a9f,
+        }),
         lods: Object.freeze({
             0: facilityAssets.mppExterior.lod0,
             1: facilityAssets.mppExterior.lod1,
@@ -1456,6 +1474,7 @@ Promise.all(cowLODUrls.map((url, lodIndex) => loader.loadAsync(url).then((gltf) 
         cow.rotationY,
         cow.rotationX,
         cow.rotationZ,
+        cow.options,
     ));
 }).catch((error) => {
     console.error('[animals] failed to load refined dairy-cow LODs', error);
@@ -1498,6 +1517,11 @@ let facilitySystem = null;
 let billboardSystem = null;
 let mapSignpostSystem = null;
 let interiorTransition = null;
+let mccProcessDirector = null;
+let mccDispatchDirector = null;
+let farmLifeDirector = null;
+let regionalFruitOrchard = null;
+let pendingMccDispatch = false;
 // Fires once after the next loadScene() finishes building its collider. Used by
 // the interior exit path to place the player only after the exterior world is
 // actually ready.
@@ -1506,6 +1530,13 @@ window.getFacilityLODState = () => facilitySystem?.getDebugState() ?? null;
 window.getFacilityInteriorState = () => interiorTransition?.getDebugState() ?? null;
 window.getBillboardState = (id = null) => billboardSystem?.getState(id) ?? null;
 window.getMapSignpostState = () => mapSignpostSystem?.getState() ?? null;
+window.getMCCProcessState = () => mccProcessDirector?.getDebugState() ?? null;
+window.getMCCDispatchState = () => mccDispatchDirector?.getDebugState() ?? null;
+window.getFarmLifeState = () => farmLifeDirector?.getDebugState() ?? null;
+window.getRegionalFruitOrchardState = () => regionalFruitOrchard?.getDebugState() ?? null;
+window.talkToGrassFarmer = () => farmLifeDirector?.talkToCaretaker() ?? false;
+window.setMCCProcessTimeScale = (value) => mccProcessDirector?.setTimeScale(value) ?? null;
+window.setMCCDispatchTimeScale = (value) => mccDispatchDirector?.setTimeScale(value) ?? null;
 window.setBillboardVisible = (id, visible) => {
     if (!billboardSystem) throw new Error('Load the Original Main Map first.');
     const settings = billboardDebugSettings[id];
@@ -1786,6 +1817,14 @@ function attachSceneEditor(sceneId, root) {
 // the loader caches source scenes and they are reused across loads.
 function disposeCurrentEnvironment() {
     playerMotion.reset();
+    farmLifeDirector?.dispose();
+    farmLifeDirector = null;
+    regionalFruitOrchard?.dispose();
+    regionalFruitOrchard = null;
+    mccProcessDirector?.dispose();
+    mccProcessDirector = null;
+    mccDispatchDirector?.dispose();
+    mccDispatchDirector = null;
     sceneEditor?.detachScene();
     resetMountainRiverRuntime();
     mapSignpostSystem?.dispose();
@@ -1814,72 +1853,15 @@ function disposeCurrentEnvironment() {
 }
 
 function loadScene(filename) {
+    if (filename !== SCENES.ORIGINAL_MAIN_MAP) {
+        console.warn('[scene] Only Original Main Map is available; ignoring alternate scene request.', filename);
+        filename = SCENES.ORIGINAL_MAIN_MAP;
+        envSettings.sceneFile = filename;
+    }
     const requestedLoad = ++sceneLoadToken;
     disposeCurrentEnvironment();
 
-    if (filename === SCENES.GRASS_TEST) {
-        currentBgScene = new THREE.Group();
-        const groundGeo = new THREE.PlaneGeometry(100, 100);
-        const groundMat = new THREE.MeshStandardMaterial({ color: 0x3d8c40 });
-        const groundMesh = new THREE.Mesh(groundGeo, groundMat);
-        groundMesh.rotation.x = -Math.PI / 2;
-        currentBgScene.add(groundMesh);
-        scene.add(currentBgScene);
-
-        // Better canvas texture for grass fallback with individual blades
-        const canvas = document.createElement('canvas');
-        canvas.width = 128; canvas.height = 128;
-        const ctx = canvas.getContext('2d');
-        ctx.clearRect(0, 0, 128, 128);
-        for (let i = 0; i < 20; i++) {
-            ctx.beginPath();
-            let bx = Math.random() * 120 + 4;
-            let by = 128;
-            let h = 40 + Math.random() * 80;
-            let tx = bx + (Math.random() - 0.5) * 50;
-            let ty = 128 - h;
-            ctx.moveTo(bx, by);
-            ctx.quadraticCurveTo(bx, ty + 20, tx, ty);
-            ctx.quadraticCurveTo(bx + 12, ty + 20, bx + 12, by);
-            ctx.fillStyle = i % 2 === 0 ? '#3a7d3a' : '#5ba85b';
-            ctx.fill();
-        }
-        const grassTexture = new THREE.CanvasTexture(canvas);
-        grassTexture.colorSpace = THREE.SRGBColorSpace;
-
-        spawnOptimizedGrass(
-            currentBgScene,
-            grassTexture,
-            Math.max(500, Math.round(5000 * activeGraphicsProfile.vegetationScale)),
-        );
-        worldCollider = buildWorldCollider(currentBgScene);
-        attachSceneEditor(filename, currentBgScene);
-    } else if (filename === SCENES.LOW_POLY_HILL) {
-        currentBgScene = new THREE.Group();
-        scene.add(currentBgScene);
-        spawnLowPolyHill(currentBgScene);
-        worldCollider = buildWorldCollider(currentBgScene);
-        attachSceneEditor(filename, currentBgScene);
-    } else if (filename === SCENES.SMALL_HILL_BASE) {
-        currentBgScene = new THREE.Group();
-        scene.add(currentBgScene);
-        spawnSmallHillBase(currentBgScene);
-        worldCollider = buildWorldCollider(currentBgScene);
-        attachSceneEditor(filename, currentBgScene);
-    } else if (filename === SCENES.WATER_POND_TEST) {
-        currentBgScene = new THREE.Group();
-        scene.add(currentBgScene);
-        spawnWaterPondTest(currentBgScene);
-        worldCollider = buildWorldCollider(currentBgScene);
-        attachSceneEditor(filename, currentBgScene);
-    } else if (filename === SCENES.CROP_FARM_TEST) {
-        currentBgScene = new THREE.Group();
-        scene.add(currentBgScene);
-        spawnCropFarmTest(currentBgScene);
-        worldCollider = buildWorldCollider(currentBgScene);
-        attachSceneEditor(filename, currentBgScene);
-    } else {
-        loader.load(filename, (gltf) => {
+    loader.load(filename, (gltf) => {
             if (requestedLoad !== sceneLoadToken) return;
             currentBgScene = gltf.scene;
 
@@ -1907,8 +1889,7 @@ function loadScene(filename) {
             // Support both the standalone waterfall scene and a Mountain River
             // hierarchy embedded in any combined GLB. The exact parent name is
             // the scene-authoring contract used by the Blender export.
-            let mountainRiverRoot = currentBgScene.getObjectByName('MountainRiver_Runtime') ??
-                (filename === SCENES.MOUNTAIN_RIVER ? currentBgScene : null);
+            let mountainRiverRoot = currentBgScene.getObjectByName('MountainRiver_Runtime');
             // A re-export/merge of a combined map can flatten the hierarchy,
             // reparenting the RT_* water meshes onto the scene root and leaving
             // MountainRiver_Runtime as an empty node. Detect that and fall back to
@@ -1927,9 +1908,24 @@ function loadScene(filename) {
             }
 
             scene.add(currentBgScene);
-            if (filename === SCENES.ORIGINAL_MAIN_MAP || filename === SCENES.OPTIMIZED_MAIN_MAP) {
+            if (filename === SCENES.ORIGINAL_MAIN_MAP) {
+                farmLifeDirector = new FarmLifeDirector({
+                    root: currentBgScene,
+                    createFarmer: (colors) => createCharacter(colors),
+                    sampleGround: (x, z, fallbackY) => groundYUnder(currentBgScene, x, z, fallbackY),
+                    transitionAnimal: transitionAnimalActions,
+                });
                 spawnOriginalSceneWater(currentBgScene);
                 spawnOriginalSceneCrops(currentBgScene);
+                regionalFruitOrchard = new RegionalFruitOrchard({
+                    root: currentBgScene,
+                    sampleGround: (x, z, fallbackY) => groundYUnder(currentBgScene, x, z, fallbackY),
+                    maxAnisotropy: Math.min(
+                        renderer.capabilities.getMaxAnisotropy(),
+                        activeGraphicsProfile.maxAnisotropy,
+                    ),
+                });
+                adaptiveStylization.refresh(regionalFruitOrchard.group);
                 mapSignpostSystem = new MapSignpostSystem({
                     root: currentBgScene,
                     maxAnisotropy: Math.min(
@@ -2008,12 +2004,30 @@ function loadScene(filename) {
                 spawnChicken(currentBgScene, new THREE.Vector3(216.686, 0, -296.042), 1.105);
                 spawnChicken(currentBgScene, new THREE.Vector3(212.686, 0, -296.042), -0.035);
 
-                if (filename === SCENES.OPTIMIZED_MAIN_MAP) {
-                    if (!activeTornado) {
-                        activeTornado = new Tornado(currentBgScene, new THREE.Vector3(-100, 0, 100));
-                    }
-                }
-                
+                farmLifeDirector.setHabitat('henPen', {
+                    type: 'circle',
+                    x: 214.686,
+                    z: -294.042,
+                    radius: 4.6,
+                });
+                farmLifeDirector.setHabitat('mainFarmWorkerZone', {
+                    type: 'circle',
+                    x: 207.8,
+                    z: -294.042,
+                    radius: 2.8,
+                });
+                farmLifeDirector.addFarmer({
+                    role: 'farm',
+                    position: new THREE.Vector3(
+                        207.8,
+                        groundYUnder(currentBgScene, 207.8, -294.042, 0),
+                        -294.042,
+                    ),
+                    habitatId: 'mainFarmWorkerZone',
+                    colors: { shirt: 0xd79a2b, overall: 0x315f55, cap: 0xb44b32 },
+                    speed: 0.9,
+                });
+
                 // --- Initialize VFX ---
                 vfxFireflies = new Fireflies(currentBgScene, 150, 400); // We allocate 150 but control active ones via uCount
                 vfxFireflies.mesh.material.uniforms.uCount.value = vfxSettings.fireflyCount;
@@ -2024,7 +2038,7 @@ function loadScene(filename) {
                 vfxRainbow = new Rainbow(currentBgScene);
                 applyGraphicsQualityToEffects();
 
-                if (filename === SCENES.ORIGINAL_MAIN_MAP || filename === SCENES.OPTIMIZED_MAIN_MAP) {
+                if (filename === SCENES.ORIGINAL_MAIN_MAP) {
                     const texLoader = new THREE.TextureLoader();
                     const diffMap = texLoader.load(ASSETS.textures.terrain.diffuse);
                     const roughMap = texLoader.load(ASSETS.textures.terrain.roughness);
@@ -2210,14 +2224,12 @@ function loadScene(filename) {
             }
             adaptiveStylization.refresh(currentBgScene);
             attachSceneEditor(filename, currentBgScene);
-            if (filename === SCENES.MOUNTAIN_RIVER) placePlayerAtMountainRiverSpawn();
             if (onSceneReadyOnce) {
                 const ready = onSceneReadyOnce;
                 onSceneReadyOnce = null;
                 ready(currentBgScene);
             }
         });
-    }
 }
 
 sceneEditor = new SceneEditor({
@@ -2262,7 +2274,6 @@ interiorTransition = new FacilityInteriorTransition({
         renderer.capabilities.getMaxAnisotropy(),
         activeGraphicsProfile.maxAnisotropy,
     ),
-    getQualityTier: () => activeGraphicsProfile.facilityMinimumLOD,
     interiors: ASSETS.models.facilities,
     enterEnvironment: async () => {
         disposeCurrentEnvironment();
@@ -2305,6 +2316,11 @@ interiorTransition = new FacilityInteriorTransition({
         controller.reset();
     },
     onStateChange: (state) => {
+        if (state === 'exiting') {
+            if (interiorTransition?.activeId === 'mccInterior') pendingMccDispatch = true;
+            mccProcessDirector?.dispose();
+            mccProcessDirector = null;
+        }
         buddyController.setTransitionState(state);
         if (state === 'entering' || state === 'exiting') {
             buddyGuideMarker.visible = false;
@@ -2314,6 +2330,24 @@ interiorTransition = new FacilityInteriorTransition({
             const interiorRoot = getActiveEnvironmentRoot();
             discoverBuddyGuidePoints(interiorRoot);
             adaptiveStylization.refresh(interiorRoot);
+            if (interiorTransition?.activeId === 'mccInterior') {
+                mccProcessDirector?.dispose();
+                mccProcessDirector = new MCCProcessDirector({
+                    root: interiorRoot,
+                    loader,
+                    assetUrl: ASSETS.models.characters.mccNpcs,
+                    workstationAssetUrl: ASSETS.models.props.mccTestingWorkstationV2,
+                });
+                void mccProcessDirector.init();
+            }
+        }
+        if (state === 'exterior' && pendingMccDispatch) {
+            pendingMccDispatch = false;
+            mccDispatchDirector?.dispose();
+            mccDispatchDirector = new MCCDispatchDirector({
+                getEnvironmentRoot: () => currentBgScene,
+            });
+            mccDispatchDirector.arm();
         }
         // Pull the camera boom in while indoors and restore it on the way out.
         const inside = state === 'interior' || state === 'interior-colliders';
@@ -2327,14 +2361,15 @@ loadScene(envSettings.sceneFile);
 
 
 // 2. Function to generate an independently animated, distance-LOD cow.
-function spawnCow(parent, position, rotationY = null, rotationX = 0, rotationZ = 0) {
+function spawnCow(parent, position, rotationY = null, rotationX = 0, rotationZ = 0, options = {}) {
     if (!baseCowLODs) {
-        pendingCows.push({ parent, position, rotationY, rotationX, rotationZ });
+        pendingCows.push({ parent, position, rotationY, rotationX, rotationZ, options });
         return;
     }
 
     const cowRoot = new THREE.Group();
-    cowRoot.name = 'DairyCow';
+    const species = options.species === 'calf' ? 'calf' : 'cow';
+    cowRoot.name = species === 'calf' ? 'DairyCalf' : 'DairyCow';
     cowRoot.position.copy(position);
 
     if (rotationY !== null) {
@@ -2345,7 +2380,7 @@ function spawnCow(parent, position, rotationY = null, rotationX = 0, rotationZ =
 
     // The replacement cow is authored in metres, so the old 1.8 scale
     // multiplier must not be applied.
-    cowRoot.scale.setScalar(1);
+    cowRoot.scale.setScalar(species === 'calf' ? (options.scale ?? 0.66) : (options.scale ?? 1));
 
     const cowLOD = new THREE.LOD();
     cowLOD.name = 'DairyCow_LOD';
@@ -2401,17 +2436,26 @@ function spawnCow(parent, position, rotationY = null, rotationX = 0, rotationZ =
         origin: position.clone(),
         currentLOD: initialLOD,
         isCow: true,
+        isCalf: species === 'calf',
     };
 
     parent.add(cowRoot);
     adaptiveStylization.refresh(cowRoot);
 
-    activeAnimals.push({
+    const animalEntry = {
         mesh: cowRoot,
         lod: cowLOD,
         mixers,
         mixerAccumulators: mixers.map(() => 0),
-    });
+    };
+    activeAnimals.push(animalEntry);
+    if (farmLifeDirector?.root === parent) {
+        farmLifeDirector.registerAnimal(animalEntry, {
+            species,
+            habitatId: 'cowPasture',
+            radius: species === 'calf' ? 0.82 : 1.34,
+        });
+    }
 }
 
 const groundRay = new THREE.Raycaster();
@@ -2521,14 +2565,22 @@ function spawnChicken(parent, position, rotationY = 0, rotationX = 0, rotationZ 
     parent.add(henRoot);
     adaptiveStylization.refresh(henRoot);
 
-    activeAnimals.push({
+    const animalEntry = {
         mesh: henRoot,
         lod: henLOD,
         lodDistances: HEN_LOD_DISTANCES,
         maxAnimationDistance: HEN_MAX_ANIMATION_DISTANCE,
         mixers,
         mixerAccumulators: mixers.map(() => 0),
-    });
+    };
+    activeAnimals.push(animalEntry);
+    if (farmLifeDirector?.root === parent) {
+        farmLifeDirector.registerAnimal(animalEntry, {
+            species: 'hen',
+            habitatId: 'henPen',
+            radius: 0.3,
+        });
+    }
 }
 
 function actionForAnimalState(actionSet, state) {
@@ -2625,6 +2677,19 @@ window.__scene = scene;
 window.__renderer = renderer;
 window.__enterFacilityInterior = (id) => interiorTransition?.enter(id) ?? Promise.resolve(false);
 window.__exitFacilityInterior = () => interiorTransition?.exit() ?? Promise.resolve(false);
+window.__placePlayerAtWorldPosition = (x, y, z) => {
+    const position = x?.isVector3
+        ? x
+        : (typeof x === 'object'
+            ? new THREE.Vector3(Number(x.x), Number(x.y), Number(x.z))
+            : new THREE.Vector3(Number(x), Number(y), Number(z)));
+    if (!Number.isFinite(position.x + position.y + position.z)) return false;
+    placePlayerAtWorldPosition(position);
+    if (worldCollider && controller.recoverToSurface(playerCollider, worldCollider, { onlyIfBelow: true })) {
+        playerMesh.position.copy(playerCollider.position);
+    }
+    return true;
+};
 
 window.getCowLODState = () => activeAnimals
     .filter((animal) => animal.mesh.userData.isCow)
@@ -2640,6 +2705,8 @@ const playerForward = new THREE.Vector3();
 const playerRight = new THREE.Vector3();
 const inputDirection = new THREE.Vector3();
 const movementDelta = new THREE.Vector3();
+const playerPositionBeforeDynamicCollision = new THREE.Vector3();
+const buddyPositionBeforeDynamicCollision = new THREE.Vector3();
 
 let lastRealTime = Date.now();
 
@@ -2694,7 +2761,9 @@ function animate() {
         facilitySystem.setCamera(renderCamera);
         facilitySystem.update(delta);
     }
-    interiorTransition?.update(playerMesh.position);
+    interiorTransition?.update(playerMesh.position, delta);
+    mccProcessDirector?.update(delta, playerMesh.position);
+    mccDispatchDirector?.update(delta, playerMesh.position);
     
     // --- Update VFX ---
     if (vfxFireflies && activeGraphicsProfile.fireflyScale > 0) {
@@ -2799,118 +2868,8 @@ function animate() {
     leftArm.position.y = 0.5 + bob;
     rightArm.position.y = 0.5 + bob;
 
-    for (let animal of activeAnimals) {
-        updateAnimalMixers(animal, delta, renderCamera);
-
-        const data = animal.mesh.userData;
-        data.stateTimer -= delta;
-
-        // State transitions
-        if (data.stateTimer <= 0) {
-            const prevState = data.state;
-
-            if (prevState !== 'walk') {
-                data.state = 'walk';
-            } else { // was walking
-                const nextStateRoll = Math.random();
-                if (data.eatAction && nextStateRoll < 0.4) {
-                    data.state = 'eat';
-                } else if (data.lookAction && nextStateRoll < 0.65) {
-                    data.state = 'look';
-                } else {
-                    data.state = 'idle';
-                }
-            }
-
-            if (data.state === 'walk') {
-                data.stateTimer = Math.random() * 5 + 3; // walk for 3-8 seconds
-                data.moveSpeed = data.baseMoveSpeed;
-
-                // Pick a new direction to walk towards
-                data.targetRotation += (Math.random() - 0.5) * Math.PI;
-
-                // Steer back if too far
-                const dist = animal.mesh.position.distanceTo(data.origin);
-                if (dist > 12) {
-                    // Turn towards origin. Since animal's forward is -X, an angle of 0 (facing +X) 
-                    // means its rotation.y should be PI.
-                    const angleToOrigin = Math.atan2(
-                        data.origin.z - animal.mesh.position.z,
-                        data.origin.x - animal.mesh.position.x
-                    );
-                    data.targetRotation = -angleToOrigin + Math.PI;
-                }
-            } else if (data.state === 'eat') {
-                data.stateTimer = Math.random() * 4 + 2; // eat for 2-6 seconds
-                data.moveSpeed = 0;
-            } else if (data.state === 'look') {
-                data.stateTimer = Math.random() * 2 + 2; // look around for 2-4 seconds
-                data.moveSpeed = 0;
-            } else { // idle
-                data.stateTimer = Math.random() * 6 + 2; // idle for 2-8 seconds
-                data.moveSpeed = 0;
-            }
-
-            transitionAnimalActions(data, prevState, data.state);
-        }
-
-        // Apply movement
-        if (data.state === 'walk') {
-            if (!(window.animalEditParams && window.animalEditParams.freezeChickens && data.isChicken)) {
-
-                let canMove = true;
-
-                if (data.isChicken) {
-                    // Pen boundary: Center X: 214.686, Z: -294.042, Radius: 5.0
-                    const nextPos = animal.mesh.position.clone();
-                    const localForward = new THREE.Vector3(-1, 0, 0).applyEuler(animal.mesh.rotation);
-                    nextPos.addScaledVector(localForward, data.moveSpeed * delta);
-
-                    const distToCenter = Math.hypot(nextPos.x - 214.686, nextPos.z - (-294.042));
-                    if (distToCenter > 4.6) {
-                        canMove = false;
-                        if (!data.isTurningAround) {
-                            data.targetRotation += Math.PI; // Turn 180
-                            data.isTurningAround = true;
-                        }
-                    } else {
-                        data.isTurningAround = false;
-                    }
-                }
-
-                if (canMove) {
-                    animal.mesh.translateX(-data.moveSpeed * delta);
-                }
-
-                // Follow the terrain while walking, rather than sliding along
-                // whatever plane the bird spawned on. Throttled to ~5 Hz because
-                // each sample is a scene raycast, and eased between samples so
-                // the step is not visible.
-                if (data.isChicken && canMove) {
-                    data.groundTimer -= delta;
-                    if (data.groundTimer <= 0) {
-                        data.groundTimer = 0.2;
-                        data.groundY = groundYUnder(
-                            animal.mesh.parent,
-                            animal.mesh.position.x,
-                            animal.mesh.position.z,
-                            data.groundY,
-                        );
-                    }
-                    animal.mesh.position.y = THREE.MathUtils.lerp(
-                        animal.mesh.position.y,
-                        data.groundY,
-                        1 - Math.exp(-10 * delta),
-                    );
-                }
-
-                // Smoothly rotate towards targetRotation using shortest path
-                let diff = data.targetRotation - animal.mesh.rotation.y;
-                diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-                animal.mesh.rotation.y += diff * 1.5 * delta; // Turn gently at max 1.5 rad/s
-            }
-        }
-    }
+    for (const animal of activeAnimals) updateAnimalMixers(animal, delta, renderCamera);
+    farmLifeDirector?.update(delta, playerMesh.position, [{ position: buddyRoot.position, radius: 0.32 }]);
 
     // --- Player Movement ---
     // movementDelta was prepared above from the smoothed horizontal velocity.
@@ -2919,6 +2878,7 @@ function animate() {
 
     // Move the player using the controller
     controller.jumpVelocity = playerSettings.jumpVelocity;
+    playerPositionBeforeDynamicCollision.copy(playerCollider.position);
     if (worldCollider) {
         const wantsJump = keys.space || (touchControls ? touchControls.consumeJump() : false);
         isGrounded = controller.update(playerCollider, worldCollider, movementDelta, delta, wantsJump);
@@ -2927,14 +2887,40 @@ function animate() {
         playerCollider.position.copy(playerMesh.position);
     }
 
+    const hitInteriorActor = mccProcessDirector?.resolvePlayerCollision(
+        playerCollider.position,
+        playerPositionBeforeDynamicCollision,
+    ) ?? false;
+    const hitDispatchTanker = mccDispatchDirector?.resolvePlayerCollision(
+        playerCollider.position,
+        playerPositionBeforeDynamicCollision,
+    ) ?? false;
+    const hitFarmLifeActor = farmLifeDirector?.resolvePlayerCollision(
+        playerCollider.position,
+        playerPositionBeforeDynamicCollision,
+    ) ?? false;
+    if (hitInteriorActor || hitDispatchTanker || hitFarmLifeActor) {
+        playerMotion.velocity.x = 0;
+        playerMotion.velocity.z = 0;
+    }
+
     // Sync visual player mesh horizontally immediately, but smoothly interpolate Y to avoid jitter
     playerMesh.position.x = playerCollider.position.x;
     playerMesh.position.z = playerCollider.position.z;
     playerMesh.position.y = THREE.MathUtils.lerp(playerMesh.position.y, playerCollider.position.y, 1.0 - Math.exp(-15.0 * delta));
 
+    buddyPositionBeforeDynamicCollision.copy(buddyRoot.position);
     const buddyFrame = buddyController.update(delta, {
         paused: editorCapturesInput || interiorTransition?.locked,
     });
+    if (farmLifeDirector?.resolveNpcCollision(
+        buddyRoot.position,
+        buddyPositionBeforeDynamicCollision,
+        0.32,
+    )) {
+        buddyController.motion.reset();
+        buddyFrame.animation = 'Idle';
+    }
     buddyMixer.update(delta);
     playBuddyAction(buddyFrame.animation);
     if (buddyGuideMarker.visible) {
@@ -3989,8 +3975,23 @@ function spawnOriginalSceneCrops(parent) {
 
     // --- 4. Spawn Cows in Farm 3 ---
     if (farm3Bounds) {
+        const pastureHalfWidth = farm3Bounds.width * 1.9 * 0.45;
+        const pastureHalfDepth = farm3Bounds.depth * 1.9 * 0.45;
+        farmLifeDirector?.setHabitat('cowPasture', {
+            type: 'rect',
+            x: farm3Bounds.planePos.x,
+            z: farm3Bounds.planePos.z,
+            halfWidth: pastureHalfWidth,
+            halfDepth: pastureHalfDepth,
+        });
+
         const cowPositions = [];
-        for (let i = 0; i < 7; i++) {
+        const herd = [
+            ...Array.from({ length: 7 }, () => ({ species: 'cow', clearance: 6 })),
+            { species: 'calf', clearance: 4.5 },
+            { species: 'calf', clearance: 4.5 },
+        ];
+        for (const herdMember of herd) {
             let cx, cz;
             let valid = false;
             // Try up to 20 times to find a non-overlapping position
@@ -4001,7 +4002,7 @@ function spawnOriginalSceneCrops(parent) {
 
                 if (valid) {
                     for (let prev of cowPositions) {
-                        if (Math.hypot(cx - prev.x, cz - prev.z) < 6.0) { // 6m minimum distance
+                        if (Math.hypot(cx - prev.x, cz - prev.z) < herdMember.clearance) {
                             valid = false;
                             break;
                         }
@@ -4013,9 +4014,30 @@ function spawnOriginalSceneCrops(parent) {
 
             if (valid) {
                 cowPositions.push({ x: cx, z: cz });
-                spawnCow(parent, new THREE.Vector3(cx, farm3Bounds.planePos.y, cz));
+                spawnCow(
+                    parent,
+                    new THREE.Vector3(cx, farm3Bounds.planePos.y, cz),
+                    null,
+                    0,
+                    0,
+                    { species: herdMember.species },
+                );
             }
         }
+
+        const caretakerX = farm3Bounds.planePos.x - pastureHalfWidth + 3.2;
+        const caretakerZ = farm3Bounds.planePos.z;
+        farmLifeDirector?.addFarmer({
+            role: 'caretaker',
+            position: new THREE.Vector3(
+                caretakerX,
+                groundYUnder(parent, caretakerX, caretakerZ, farm3Bounds.planePos.y),
+                caretakerZ,
+            ),
+            habitatId: 'cowPasture',
+            colors: { shirt: 0x6c9147, overall: 0x3d6192, cap: 0x4c7d38 },
+            speed: 1.15,
+        });
     }
 }
 
