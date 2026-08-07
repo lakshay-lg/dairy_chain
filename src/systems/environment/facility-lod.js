@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { createFacilityWarehouse } from './facility-warehouse.js';
+import {
+    createFacilityBoundaryExpansion,
+    trimFacilityBoundaryVisual,
+} from './facility-boundary-expansion.js';
 
 const COLLIDER_PREFIXES = ['COLLIDER_', 'COL_MPP_'];
 const DEFAULT_LOD_DISTANCES = Object.freeze({ 0: 0, 1: 60, 2: 150 });
@@ -17,8 +21,15 @@ function forEachMaterial(object, callback) {
     for (const material of materials) callback(material);
 }
 
-function prepareVisual(root, level, maxAnisotropy) {
+function prepareVisual(root, level, maxAnisotropy, boundaryExpansion = null) {
     root.name = `${root.name || 'Facility'}_LOD${level}`;
+    const trimmedTriangles = trimFacilityBoundaryVisual(
+        root,
+        boundaryExpansion?.trimVisualBounds,
+    );
+    if (trimmedTriangles) {
+        console.info(`[facilities] ${boundaryExpansion.id} removed ${trimmedTriangles} obsolete boundary triangles from LOD${level}`);
+    }
     root.traverse((object) => {
         object.userData.ignoreEditorSelection = true;
         if (!object.isMesh) return;
@@ -35,18 +46,20 @@ function prepareVisual(root, level, maxAnisotropy) {
     });
 }
 
-function prepareCore(root, maxAnisotropy) {
+function prepareCore(root, maxAnisotropy, boundaryExpansion = null) {
     const colliders = [];
+    const disabledColliders = new Set(boundaryExpansion?.disabledColliderNames ?? []);
     root.traverse((object) => {
         object.userData.ignoreEditorSelection = true;
         if (!object.isMesh) return;
-        const collider = isCollider(object);
+        const disabledCollider = disabledColliders.has(object.name);
+        const collider = isCollider(object) && !disabledCollider;
         object.userData.ignoreCollision = !collider;
         object.castShadow = !collider;
         object.receiveShadow = !collider;
         if (collider) colliders.push(object);
         forEachMaterial(object, (material) => {
-            if (collider) material.visible = false;
+            if (collider || disabledCollider) material.visible = false;
             for (const value of Object.values(material)) {
                 if (!value?.isTexture) continue;
                 value.anisotropy = maxAnisotropy;
@@ -149,6 +162,7 @@ class FacilitySite {
         this.levelPromises = new Map();
         this.markerMaterialRecord = null;
         this.warehouse = createFacilityWarehouse(config.warehouse, maxAnisotropy);
+        this.boundaryExpansion = createFacilityBoundaryExpansion(config.boundaryExpansion);
 
         this.group = new THREE.Group();
         this.group.name = `${config.id}_FACILITY_RUNTIME`;
@@ -160,6 +174,7 @@ class FacilitySite {
         this.lod.name = `${config.id}_VISUAL_LOD`;
         this.lod.autoUpdate = false;
         this.group.add(this.lod);
+        if (this.boundaryExpansion) this.group.add(this.boundaryExpansion);
         if (this.warehouse) this.group.add(this.warehouse);
         root.add(this.group);
 
@@ -202,7 +217,11 @@ class FacilitySite {
             .then((root) => {
                 if (!root) return null;
                 root.name = `${this.config.id}_CORE`;
-                const colliders = prepareCore(root, this.maxAnisotropy);
+                const colliders = prepareCore(
+                    root,
+                    this.maxAnisotropy,
+                    this.config.boundaryExpansion,
+                );
                 this.group.add(root);
                 this.core = root;
                 if (colliders.length) this.onCollidersChanged?.();
@@ -249,7 +268,12 @@ class FacilitySite {
         const promise = this.loadScene(url, generation)
             .then((root) => {
                 if (!root) return null;
-                prepareVisual(root, level, this.maxAnisotropy);
+                prepareVisual(
+                    root,
+                    level,
+                    this.maxAnisotropy,
+                    this.config.boundaryExpansion,
+                );
                 this.levels.set(level, root);
                 this.rebuildLOD();
                 if (level === 2 && !this.markerMaterialRecord) {
@@ -374,6 +398,10 @@ class FacilitySite {
             disposeObject(this.warehouse);
             this.warehouse = null;
         }
+        if (this.boundaryExpansion) {
+            disposeObject(this.boundaryExpansion);
+            this.boundaryExpansion = null;
+        }
         this.root.remove(this.group);
         for (const record of this.aliasRecords) {
             record.object.visible = record.visible;
@@ -392,6 +420,7 @@ class FacilitySite {
             vehicles: Boolean(this.vehicles),
             levels: [...this.levels.keys()].sort(),
             warehouse: this.warehouse?.userData.warehouseDebug ?? null,
+            boundaryExpansion: this.boundaryExpansion?.userData.boundaryExpansionDebug ?? null,
         };
     }
 }

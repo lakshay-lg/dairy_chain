@@ -17,6 +17,7 @@ Useful checks:
 npm run check
 npm run test:collision
 npm run test:buddy
+npm run test:avatar
 npm run test:graphics
 npm run test:interior
 npm run test:road
@@ -30,6 +31,7 @@ npm run test:smoke
 - `Shift`: run
 - `Space`: jump
 - `B`: toggle the buddy between following and waiting
+- `C`: open or close the Character Studio
 - Mouse drag: orbit camera
 - `Shift+G`: toggle debug/edit mode
 - In **World, Road & River Editor**, choose item, road, or river authoring modes
@@ -55,6 +57,26 @@ On a touch device the game auto-switches to touch controls (desktop keyboard/mou
 - Resolution is preset/DPI-capped for performance; **Graphics Quality** also exposes a manual Resolution Scale
 
 To open the scene on a phone, run `npm run dev` and browse to `http://<your-computer-LAN-IP>:4173` from a device on the same Wi-Fi.
+
+## Player appearance
+
+The main player is a modular low-poly avatar with selectable skin tone, outfit,
+hair style, hair color, and headwear. Open **CUSTOMIZE** in the top-right corner
+or press `C`; every change previews immediately and is saved in local storage.
+The mobile Character Studio becomes a large bottom sheet and suspends the touch
+joystick while it is open.
+
+Customization reuses one hierarchy, seven geometries, twelve materials, and no
+textures or skinned meshes. Hidden outfit parts do not render, and a normal
+configuration stays around 1.2k visible triangles and 34 draw calls. Appearance
+changes therefore do not load models, rebuild geometry, or add per-frame skinning
+work on Android. Runtime helpers are available for integration and testing:
+
+```js
+openCharacterCustomizer();
+setPlayerAppearance({ outfit: 'technician', headwear: 'helmet' });
+getPlayerAppearance();
+```
 
 ## Buddy companion
 

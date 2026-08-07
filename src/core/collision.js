@@ -204,7 +204,9 @@ export function buildColliderFromTriangles(tris, cellSize = 2.5) {
 /**
  * Extract every collidable mesh of `root` into world-space triangles and
  * build the grid collider. Skips userData.ignoreCollision, invisible
- * objects, and (by default) InstancedMesh crops/rocks.
+ * objects, and (by default) runtime InstancedMesh crops/rocks. Authored GLB
+ * instances can opt back in with `userData.includeWorldCollision` so static
+ * batching does not make walls or props non-solid.
  * Loud by design: logs stats, and errors are console.error'd, not swallowed.
  */
 export function triangleIntersectsCorridorXZ(triangle, corridor) {
@@ -371,7 +373,11 @@ export function buildWorldCollider(root, opts = {}) {
     let meshCount = 0, triCount = 0, excludedCount = 0;
     root.traverse((o) => {
       if (!o.isMesh || !o.visible || o.userData.ignoreCollision) return;
-      if (o.isInstancedMesh && !opts.includeInstanced) return;
+      if (
+        o.isInstancedMesh &&
+        !opts.includeInstanced &&
+        !o.userData.includeWorldCollision
+      ) return;
       const pos = o.geometry?.getAttribute?.('position');
       if (!pos) return;
       meshCount++;

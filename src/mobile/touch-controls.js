@@ -21,6 +21,7 @@ export function createTouchControls(callbacks = {}) {
     let jumpQueued = false;
     let itemMode = false;
     let debugActive = false;
+    let suspended = false;
 
     const root = document.createElement('div');
     root.id = 'mobile-ui';
@@ -143,10 +144,14 @@ export function createTouchControls(callbacks = {}) {
     const syncGameplayControls = () => {
         // Walking remains available while inspecting normal debug panels.
         // Only item-transform mode takes ownership of the touch surface.
-        const editingItem = debugActive && itemMode;
-        moveZone.style.display = editingItem ? 'none' : 'block';
-        actions.style.display = editingItem ? 'none' : 'flex';
-        if (editingItem) resetStick();
+        const controlsHidden = suspended || (debugActive && itemMode);
+        moveZone.style.display = controlsHidden ? 'none' : 'block';
+        actions.style.display = controlsHidden ? 'none' : 'flex';
+        if (controlsHidden) {
+            input.run = false;
+            runBtn.classList.remove('active');
+            resetStick();
+        }
     };
 
     const controller = {
@@ -166,7 +171,12 @@ export function createTouchControls(callbacks = {}) {
             transform.style.display = active ? 'flex' : 'none';
             syncGameplayControls();
         },
+        setSuspended(active) {
+            suspended = Boolean(active);
+            syncGameplayControls();
+        },
         get itemMode() { return itemMode; },
+        get suspended() { return suspended; },
         root, moveZone,
         destroy() {
             resetStick();

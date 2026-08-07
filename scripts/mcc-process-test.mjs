@@ -197,7 +197,7 @@ try {
             timeScale: 20,
         });
         dispatch.arm();
-        const approach = new THREE.Vector3(16.653, 1, -106.295);
+        const approach = new THREE.Vector3(32.94, 1, -97.11);
         dispatch.update(1 / 60, approach);
         dispatch.update(1 / 60, approach);
         const parkedState = dispatch.getDebugState();
@@ -272,6 +272,8 @@ try {
     assert(result.collision.x < -0.89, `swept collision tunneled through the blocker: ${result.collision.x}`);
     assert(result.collision.clearance >= 0.9, `collision clearance is too small: ${result.collision.clearance}`);
     assert.equal(result.parkedState.state, 'horn', 'the parked tanker should horn only after player approach');
+    assert.deepEqual(result.parkedState.position, [24.94, 0.03, -97.11], 'the tanker must already be parked on the road when MCC dispatch arms');
+    assert.equal(result.parkedState.routeIndex, 1, 'departure should skip the old inside-to-road waypoint');
     assert.equal(result.dispatchState.state, 'arrived', 'the tanker should complete its route to the MPP');
     assert.equal(result.dispatchState.routeIndex, result.dispatchState.routePointCount, 'the complete dispatch route should be consumed');
     assert(result.messageCount >= 10, 'the process should publish useful player-facing status changes');

@@ -43,6 +43,8 @@ import { MainMapFacilitySystem, selectFacilityMinimumLOD } from './systems/envir
 import { FacilityInteriorTransition } from './systems/environment/facility-interior.js';
 import { WaterInteraction } from './systems/environment/water-interaction.js';
 import { createMountainRiverCharacter } from './characters/mountain-river-character.js';
+import { PlayerAvatar } from './characters/player-avatar.js';
+import { AvatarCustomizer, loadAvatarAppearance } from './ui/avatar-customizer.js';
 import { setupRiverScene } from './systems/environment/river.js';
 import { Tornado } from './systems/environment/tornado.js';
 import { Fireflies, Dandelions, BirdFlock, Rainbow } from './systems/environment/vfx.js';
@@ -363,83 +365,14 @@ const mouse = new THREE.Vector2();
 
 // --- Player Character Setup ---
 const playerMesh = new THREE.Group();
-playerMesh.userData = {}; // Store parts for animation
-// Keep the logical player root untouched; this child receives water-only visual offsets.
-const originalPlayerVisual = new THREE.Group();
-originalPlayerVisual.name = 'OriginalPlayer_Visual';
+playerMesh.userData = {};
+// The logical movement root and capsule stay unchanged. Appearance swaps only
+// touch this compact modular child, so changing clothes never rebuilds physics,
+// animation mixers, or environment collision.
+const playerAvatar = new PlayerAvatar({ appearance: loadAvatarAppearance() });
+const originalPlayerVisual = playerAvatar.group;
+playerMesh.userData.avatar = playerAvatar;
 playerMesh.add(originalPlayerVisual);
-
-const bodyMat = new THREE.MeshStandardMaterial({ color: 0x2266cc });
-const skinMat = new THREE.MeshStandardMaterial({ color: 0xffddaa });
-const legMat = new THREE.MeshStandardMaterial({ color: 0x222222 });
-const hatMat = new THREE.MeshStandardMaterial({ color: 0xebd563 }); // Straw yellow
-const detailMat = new THREE.MeshStandardMaterial({ color: 0x111111 });
-
-// Head and Face
-const head = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), skinMat);
-head.position.y = 0.65;
-
-// Eyes
-const eyeGeo = new THREE.BoxGeometry(0.05, 0.05, 0.05);
-const leftEye = new THREE.Mesh(eyeGeo, detailMat);
-leftEye.position.set(-0.06, 0.05, 0.16);
-const rightEye = new THREE.Mesh(eyeGeo, detailMat);
-rightEye.position.set(0.06, 0.05, 0.16);
-head.add(leftEye, rightEye);
-
-// Mouth (small smile)
-const mouthGeo = new THREE.BoxGeometry(0.1, 0.02, 0.05);
-const mouth = new THREE.Mesh(mouthGeo, detailMat);
-mouth.position.set(0, -0.05, 0.16);
-head.add(mouth);
-
-// Farmer Hat
-const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.05, 16), hatMat);
-hatBrim.position.y = 0.17;
-const hatTop = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.15, 16), hatMat);
-hatTop.position.y = 0.25;
-head.add(hatBrim, hatTop);
-
-originalPlayerVisual.add(head);
-playerMesh.userData.head = head;
-
-const torso = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.7, 0.25), bodyMat);
-torso.position.y = 0.15;
-originalPlayerVisual.add(torso);
-playerMesh.userData.torso = torso;
-
-// Arms (pivot at shoulder)
-const armGeo = new THREE.BoxGeometry(0.15, 0.7, 0.15);
-armGeo.translate(0, -0.35, 0); // shift origin to top
-const leftArm = new THREE.Mesh(armGeo, skinMat);
-leftArm.position.set(-0.35, 0.5, 0);
-originalPlayerVisual.add(leftArm);
-playerMesh.userData.leftArm = leftArm;
-
-const rightArm = new THREE.Mesh(armGeo, skinMat);
-rightArm.position.set(0.35, 0.5, 0);
-originalPlayerVisual.add(rightArm);
-playerMesh.userData.rightArm = rightArm;
-
-// Legs (pivot at hips)
-const legGeo = new THREE.BoxGeometry(0.2, 0.8, 0.2);
-legGeo.translate(0, -0.4, 0); // shift origin to top
-const leftLeg = new THREE.Mesh(legGeo, legMat);
-leftLeg.position.set(-0.15, -0.2, 0);
-originalPlayerVisual.add(leftLeg);
-playerMesh.userData.leftLeg = leftLeg;
-
-const rightLeg = new THREE.Mesh(legGeo, legMat);
-rightLeg.position.set(0.15, -0.2, 0);
-originalPlayerVisual.add(rightLeg);
-playerMesh.userData.rightLeg = rightLeg;
-
-playerMesh.traverse((child) => {
-    if (child.isMesh) {
-        child.castShadow = true;
-        child.receiveShadow = true;
-    }
-});
 
 if (savedState && savedState.pos) {
     playerMesh.position.set(savedState.pos.x, savedState.pos.y, savedState.pos.z);
@@ -479,7 +412,10 @@ const playerCollider = new THREE.Object3D();
 playerCollider.position.copy(playerMesh.position);
 
 // Player movement state
-const CHARACTER_MODELS = Object.freeze(['Original', 'Worker', 'Mountain River Girl']);
+const CHARACTER_MODELS = Object.freeze(['Custom Avatar', 'Worker', 'Mountain River Girl']);
+const savedCharacter = savedState?.character === 'Original'
+    ? 'Custom Avatar'
+    : savedState?.character;
 const playerSettings = {
     speed: 10,
     runMultiplier: 1.65,
@@ -489,13 +425,13 @@ const playerSettings = {
     airDrag: 1.8,
     turnResponsiveness: 8,
     jumpVelocity: 10,
-    character: (savedState && savedState.character) ? savedState.character : 'Original'
+    character: savedCharacter ?? 'Custom Avatar'
 };
 const playerMotion = new PlayerMotion();
-if (!CHARACTER_MODELS.includes(playerSettings.character)) playerSettings.character = 'Original';
+if (!CHARACTER_MODELS.includes(playerSettings.character)) playerSettings.character = 'Custom Avatar';
 
 function applyCharacterSelection() {
-    playerMesh.visible = playerSettings.character === 'Original';
+    playerMesh.visible = playerSettings.character === 'Custom Avatar';
     workerMesh.visible = playerSettings.character === 'Worker';
     mountainRiverCharacterMesh.visible = playerSettings.character === 'Mountain River Girl';
 }
@@ -510,7 +446,8 @@ setInterval(() => {
     localStorage.setItem('farmGameState', JSON.stringify({
         pos: playerMesh.position,
         camPos: camera.position,
-        character: playerSettings.character
+        character: playerSettings.character,
+        appearance: playerAvatar.appearance,
     }));
 }, 1000);
 let yVelocity = 0; // Legacy yVelocity for UI, maybe unused now by controller
@@ -518,6 +455,30 @@ let isGrounded = true;
 let worldCollider = null;
 const controller = new CapsuleController({ radius: 0.4, height: 1.8, centerOffset: 1.0 });
 const keys = { w: false, a: false, s: false, d: false, space: false, shift: false };
+
+const avatarCustomizer = new AvatarCustomizer({
+    avatar: playerAvatar,
+    initialAppearance: playerAvatar.appearance,
+    onChange: () => {
+        // Customization always previews the modular avatar, even if an old
+        // debug-only alternate character was selected in a previous session.
+        playerSettings.character = 'Custom Avatar';
+        applyCharacterSelection();
+    },
+    onOpenChange: (open) => {
+        window.__farmAvatarCustomizing = open;
+        window.__farmTouch?.setSuspended(open);
+        controls.enabled = !open && !transformControl.dragging && !(sceneEditor?.capturesInput() ?? false);
+        if (open) {
+            keys.w = keys.a = keys.s = keys.d = keys.space = keys.shift = false;
+            playerMotion.reset();
+        }
+    },
+});
+window.getPlayerAppearance = () => avatarCustomizer.getDebugState();
+window.setPlayerAppearance = (appearance) => avatarCustomizer.setAppearance(appearance);
+window.openCharacterCustomizer = () => avatarCustomizer.setOpen(true);
+window.closeCharacterCustomizer = () => avatarCustomizer.setOpen(false);
 
 // --- Buddy companion ----------------------------------------------------
 // The logical root owns collision and movement. The generated character is a
@@ -670,7 +631,7 @@ window.buddyGuideToMarker = (name) => {
 };
 
 window.addEventListener('keydown', (event) => {
-    if (sceneEditor?.capturesInput()) return;
+    if (avatarCustomizer.isOpen || sceneEditor?.capturesInput()) return;
     switch (event.key.toLowerCase()) {
         case 'w': keys.w = true; break;
         case 'a': keys.a = true; break;
@@ -1402,9 +1363,26 @@ const MAIN_MAP_FACILITIES = Object.freeze([
         warehouse: Object.freeze({
             id: 'MCC',
             label: 'MCC MILK WAREHOUSE',
-            position: Object.freeze([23.5, 0, 0]),
+            position: Object.freeze([22.75, 0, 0]),
             size: Object.freeze([13, 6.4, 13]),
             accent: 0x1b9d8b,
+        }),
+        boundaryExpansion: Object.freeze({
+            id: 'MCC',
+            originalRightX: 16,
+            expandedRightX: 31.5,
+            rearZ: -13,
+            frontZ: 13,
+            wallHeight: 2.25,
+            wallThickness: 0.38,
+            wallColor: 0x929c99,
+            capColor: 0x1b746b,
+            yardColor: 0x657775,
+            disabledColliderNames: Object.freeze(['COLLIDER_BOUNDARY_RIGHT']),
+            trimVisualBounds: Object.freeze({
+                min: Object.freeze([15.42, -0.25, -13.5]),
+                max: Object.freeze([16.4, 3.15, 13.5]),
+            }),
         }),
         lods: Object.freeze({
             0: facilityAssets.mccExteriorIndustrial.lod0,
@@ -1426,9 +1404,26 @@ const MAIN_MAP_FACILITIES = Object.freeze([
         warehouse: Object.freeze({
             id: 'MPP',
             label: 'MPP PACKAGING WAREHOUSE',
-            position: Object.freeze([50, 0, 0]),
+            position: Object.freeze([48, 0, 0]),
             size: Object.freeze([20, 8, 20]),
             accent: 0x247a9f,
+        }),
+        boundaryExpansion: Object.freeze({
+            id: 'MPP',
+            originalRightX: 37.5,
+            expandedRightX: 61.5,
+            rearZ: -27.3,
+            frontZ: 27.3,
+            wallHeight: 2.5,
+            wallThickness: 0.45,
+            wallColor: 0x8d9795,
+            capColor: 0x245e73,
+            yardColor: 0x737f7d,
+            disabledColliderNames: Object.freeze(['COL_MPP_BOUNDARY_RIGHT']),
+            trimVisualBounds: Object.freeze({
+                min: Object.freeze([36.78, -0.25, -27.9]),
+                max: Object.freeze([37.82, 3.4, 27.9]),
+            }),
         }),
         lods: Object.freeze({
             0: facilityAssets.mppExterior.lod0,
@@ -1740,7 +1735,7 @@ function rebuildActiveWorldCollider() {
 function isCameraBlockingHit(hit) {
     const object = hit.object;
     return object.visible &&
-        !object.isInstancedMesh &&
+        (!object.isInstancedMesh || object.userData.includeWorldCollision) &&
         !object.userData.ignoreCollision &&
         !object.name.toLowerCase().includes('sky');
 }
@@ -1871,6 +1866,13 @@ function loadScene(filename) {
                 activeGraphicsProfile.maxAnisotropy,
             );
             currentBgScene.traverse((child) => {
+                // GLB-authored instances are static world geometry. Keep them
+                // solid for player and camera collision; runtime crop/VFX
+                // InstancedMeshes are added later and intentionally stay out of
+                // the world collider.
+                if (child.isInstancedMesh) {
+                    child.userData.includeWorldCollision = true;
+                }
                 if (child.isMesh && child.material) {
                     const materials = Array.isArray(child.material) ? child.material : [child.material];
                     materials.forEach(mat => {
@@ -2714,7 +2716,7 @@ function animate() {
     requestAnimationFrame(animate);
     const delta = clock.getDelta();
     const elapsedTime = clock.getElapsedTime();
-    const editorCapturesInput = sceneEditor?.capturesInput() ?? false;
+    const editorCapturesInput = avatarCustomizer.isOpen || (sceneEditor?.capturesInput() ?? false);
     const renderCamera = sceneEditor?.getRenderCamera(camera) ?? camera;
     
     // --- Day / Night Logic ---
@@ -2853,20 +2855,13 @@ function animate() {
     playerMesh.userData.moveBlend = THREE.MathUtils.damp(playerMesh.userData.moveBlend ?? 0, targetMoveBlend, 10, delta);
     const moveBlend = playerMesh.userData.moveBlend;
     const walk = playerMesh.userData.walkCycle;
-    const { leftArm, rightArm, leftLeg, rightLeg, head, torso } = playerMesh.userData;
-
-    // Swing limbs
-    leftArm.rotation.x = Math.sin(walk) * 0.8 * moveBlend;
-    rightArm.rotation.x = Math.sin(walk + Math.PI) * 0.8 * moveBlend;
-    leftLeg.rotation.x = Math.sin(walk + Math.PI) * 0.8 * moveBlend;
-    rightLeg.rotation.x = Math.sin(walk) * 0.8 * moveBlend;
-
-    // Fade the gait amplitude in and out so stopping does not snap the limbs.
-    const bob = Math.abs(Math.sin(walk * 2)) * 0.1 * moveBlend;
-    torso.position.y = 0.15 + bob;
-    head.position.y = 0.65 + bob;
-    leftArm.position.y = 0.5 + bob;
-    rightArm.position.y = 0.5 + bob;
+    playerAvatar.updateAnimation({
+        elapsedTime,
+        walkCycle: walk,
+        moveBlend,
+        isRunning,
+        grounded: isGrounded,
+    });
 
     for (const animal of activeAnimals) updateAnimalMixers(animal, delta, renderCamera);
     farmLifeDirector?.update(delta, playerMesh.position, [{ position: buddyRoot.position, radius: 0.32 }]);
@@ -3063,6 +3058,7 @@ function printPlayerPosition() {
 }
 
 window.addEventListener('keydown', (event) => {
+    if (avatarCustomizer.isOpen) return;
     // Debug toggle: Shift + G
     if (event.shiftKey && event.key.toLowerCase() === 'g') {
         toggleDebugMode();

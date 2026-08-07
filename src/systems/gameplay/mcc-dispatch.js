@@ -6,6 +6,10 @@ const PLAYER_RADIUS = 0.42;
 const TANKER_APPROACH_DISTANCE = 11;
 const _world = new THREE.Vector3();
 const _forward = new THREE.Vector3();
+const _parkedLocal = new THREE.Vector3();
+const _parentWorldQuaternion = new THREE.Quaternion();
+const _desiredWorldQuaternion = new THREE.Quaternion();
+const _worldUp = new THREE.Vector3(0, 1, 0);
 
 // The authored road graph's asphalt chain from the MCC access road to the MPP
 // entrance. The first and last points join the two facility vehicle gates.
@@ -95,10 +99,35 @@ export class MCCDispatchDirector {
             }
         });
         this.tanker = tanker;
+        this.parkTankerOnRoad();
         this.detachComplete = true;
         this.state = 'waiting-player';
         this.hud.show('FOLLOW THE MILK TANKER', 'Approach the parked tanker when you are ready to leave for the MPP.');
         return true;
+    }
+
+    parkTankerOnRoad() {
+        if (!this.tanker?.parent) return;
+        const parked = ROUTE_TO_MPP[0];
+        const departureTarget = ROUTE_TO_MPP[1];
+        this.tanker.parent.updateMatrixWorld(true);
+        _parkedLocal.copy(parked);
+        this.tanker.parent.worldToLocal(_parkedLocal);
+        this.tanker.position.copy(_parkedLocal);
+
+        const heading = Math.atan2(
+            departureTarget.x - parked.x,
+            departureTarget.z - parked.z,
+        );
+        _desiredWorldQuaternion.setFromAxisAngle(_worldUp, heading);
+        this.tanker.parent.getWorldQuaternion(_parentWorldQuaternion).invert();
+        this.tanker.quaternion.copy(
+            _parentWorldQuaternion.multiply(_desiredWorldQuaternion),
+        );
+        this.tanker.updateMatrixWorld(true);
+        // Waypoint zero is now the parking bay, so departure must continue to
+        // the next road point rather than driving back through the MCC gate.
+        this.routeIndex = 1;
     }
 
     beginDeparture() {

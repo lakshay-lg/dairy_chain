@@ -125,8 +125,8 @@ try {
         const cluster = document.getElementById('mobile-transform');
         const before = getComputedStyle(cluster).display;
         t.setDebugActive(true);
-        const moveHidden = getComputedStyle(document.getElementById('mobile-move-zone')).display === 'none';
         t.setItemMode(true);
+        const moveHidden = getComputedStyle(document.getElementById('mobile-move-zone')).display === 'none';
         const clusterShown = getComputedStyle(cluster).display !== 'none';
         t.setItemMode(false);
         t.setDebugActive(false);
@@ -142,7 +142,7 @@ try {
     assert(debugUi.hasModes, 'T/R/S mode buttons missing');
     assert(debugUi.hasPrint, 'print button missing');
     assert(debugUi.before === 'none', 'transform cluster should start hidden');
-    assert(debugUi.moveHidden, 'move zone should hide in debug');
+    assert(debugUi.moveHidden, 'move zone should hide while item-transform mode owns touch input');
     assert(debugUi.clusterShown, 'transform cluster should show in item mode');
     assert(debugUi.moveBack, 'move zone should return after leaving debug');
 

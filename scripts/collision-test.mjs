@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { buildColliderFromTriangles, CapsuleController, findWalkableSurfaceY } from '../src/core/collision.js';
+import {
+    buildColliderFromTriangles,
+    buildWorldCollider,
+    CapsuleController,
+    findWalkableSurfaceY,
+} from '../src/core/collision.js';
 
 function addQuad(triangles, a, b, c, d) {
     triangles.push(...a, ...b, ...c, ...b, ...d, ...c);
@@ -19,6 +24,47 @@ function makeCollider({ seam = false, wall = false } = {}) {
 
 function player(x = 0, y = 1, z = 0) {
     return { position: { x, y, z } };
+}
+
+function fakeInstancedTriangle(includeWorldCollision) {
+    const positions = [
+        [0, 0, 0],
+        [1, 0, 0],
+        [0, 0, 1],
+    ];
+    const identity = [
+        1, 0, 0, 0,
+        0, 1, 0, 0,
+        0, 0, 1, 0,
+        0, 0, 0, 1,
+    ];
+    const translated = [...identity];
+    translated[12] = 5;
+    const mesh = {
+        isMesh: true,
+        isInstancedMesh: true,
+        visible: true,
+        userData: { includeWorldCollision },
+        count: 2,
+        matrixWorld: { elements: identity },
+        instanceMatrix: { array: new Float32Array([...identity, ...translated]) },
+        geometry: {
+            index: null,
+            getAttribute(name) {
+                if (name !== 'position') return null;
+                return {
+                    count: positions.length,
+                    getX(index) { return positions[index][0]; },
+                    getY(index) { return positions[index][1]; },
+                    getZ(index) { return positions[index][2]; },
+                };
+            },
+        },
+    };
+    return {
+        updateMatrixWorld() {},
+        traverse(callback) { callback(mesh); },
+    };
 }
 
 // A resting capsule should not jitter or gradually sink into a coplanar floor.
@@ -76,6 +122,16 @@ function player(x = 0, y = 1, z = 0) {
     capsule.reset();
     capsule.update(actor, collider, { x: 0, z: 0 }, 1 / 60);
     assert.ok(actor.position.y > 1 && actor.position.y < 1.1, `kill-plane recovery failed: ${actor.position.y}`);
+}
+
+// Static instances authored into the GLB stay collidable after draw-call
+// batching, while runtime crop/VFX instances retain the existing skip policy.
+{
+    const runtimeInstances = buildWorldCollider(fakeInstancedTriangle(false));
+    const authoredInstances = buildWorldCollider(fakeInstancedTriangle(true));
+    assert.equal(runtimeInstances.triCount, 0);
+    assert.equal(authoredInstances.triCount, 2);
+    assert.equal(authoredInstances.tris[9], 5);
 }
 
 console.log('Collision tests passed: floor stability, seam support, wall blocking, and below-ground spawn recovery.');

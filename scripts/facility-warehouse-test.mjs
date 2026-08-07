@@ -21,12 +21,28 @@ try {
     const result = await page.evaluate(async () => {
         const THREE = await import('three');
         const { createFacilityWarehouse } = await import('/src/systems/environment/facility-warehouse.js');
+        const { createFacilityBoundaryExpansion } = await import('/src/systems/environment/facility-boundary-expansion.js');
         const configs = [
-            { id: 'MCC', label: 'MCC MILK WAREHOUSE', position: [23.5, 0, 0], size: [13, 6.4, 13], accent: 0x1b9d8b },
-            { id: 'MPP', label: 'MPP PACKAGING WAREHOUSE', position: [50, 0, 0], size: [20, 8, 20], accent: 0x247a9f },
+            {
+                id: 'MCC',
+                label: 'MCC MILK WAREHOUSE',
+                position: [22.75, 0, 0],
+                size: [13, 6.4, 13],
+                accent: 0x1b9d8b,
+                boundary: { id: 'MCC', originalRightX: 16, expandedRightX: 31.5, rearZ: -13, frontZ: 13, wallHeight: 2.25 },
+            },
+            {
+                id: 'MPP',
+                label: 'MPP PACKAGING WAREHOUSE',
+                position: [48, 0, 0],
+                size: [20, 8, 20],
+                accent: 0x247a9f,
+                boundary: { id: 'MPP', originalRightX: 37.5, expandedRightX: 61.5, rearZ: -27.3, frontZ: 27.3, wallHeight: 2.5 },
+            },
         ];
         return configs.map((config) => {
             const warehouse = createFacilityWarehouse(config, 4);
+            const boundary = createFacilityBoundaryExpansion(config.boundary);
             const colliders = [];
             const visuals = [];
             warehouse.traverse((object) => {
@@ -39,6 +55,7 @@ try {
                 name: warehouse.name,
                 position: warehouse.position.toArray(),
                 debug: warehouse.userData.warehouseDebug,
+                boundaryDebug: boundary.userData.boundaryExpansionDebug,
                 colliderCount: colliders.length,
                 colliderIgnored: colliders.some((object) => object.userData.ignoreCollision),
                 visualCount: visuals.length,
@@ -49,15 +66,17 @@ try {
     });
 
     assert.equal(result.length, 2);
-    assert.deepEqual(result.map((item) => item.position), [[23.5, 0, 0], [50, 0, 0]]);
+    assert.deepEqual(result.map((item) => item.position), [[22.75, 0, 0], [48, 0, 0]]);
     assert(result.every((item) => item.name.endsWith('_WAREHOUSE_RUNTIME')));
     assert(result.every((item) => item.colliderCount === 1 && !item.colliderIgnored));
     assert(result.every((item) => item.visualCount >= 25 && item.visualsIgnored));
     assert(result.every((item) => item.signTexture));
     assert(result.every((item) => item.debug.colliderCount === 1));
-    console.log('Facility warehouse test passed: MCC/MPP placement, signs, batched collision, and visual hierarchy verified.');
+    assert.deepEqual(result.map((item) => item.boundaryDebug.expandedRightX), [31.5, 61.5]);
+    assert(result.every((item) => item.boundaryDebug.visualMeshCount === 3));
+    assert(result.every((item) => item.boundaryDebug.colliderCount === 1));
+    console.log('Facility warehouse test passed: MCC/MPP in-boundary placement, expanded walls, signs, batched collision, and visual hierarchy verified.');
 } finally {
     if (browser) await browser.close();
     await new Promise((resolve) => server.close(resolve));
 }
-
