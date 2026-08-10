@@ -1,10 +1,6 @@
 import {
     DEFAULT_AVATAR_APPEARANCE,
-    HAIR_COLORS,
-    HAIR_STYLES,
-    HEADWEAR_OPTIONS,
     OUTFIT_PRESETS,
-    SKIN_TONES,
     normalizeAvatarAppearance,
 } from '../characters/player-avatar.js';
 
@@ -380,6 +376,7 @@ export class AvatarCustomizer {
         if (!avatar) throw new Error('AvatarCustomizer requires an avatar');
         injectStyles();
         this.avatar = avatar;
+        this.available = avatar.supportsOutfits !== false;
         this.storage = storage;
         this.onChange = onChange;
         this.onOpenChange = onOpenChange;
@@ -387,6 +384,10 @@ export class AvatarCustomizer {
         this.appearance = normalizeAvatarAppearance(initialAppearance);
         this.avatar.applyAppearance(this.appearance);
         this.build();
+        this.toggle.hidden = !this.available;
+        this.root.hidden = !this.available;
+        this.toggle.style.display = this.available ? '' : 'none';
+        this.root.style.display = this.available ? '' : 'none';
         this.bind();
         this.refresh();
     }
@@ -395,7 +396,7 @@ export class AvatarCustomizer {
         this.toggle = document.createElement('button');
         this.toggle.id = 'avatar-customizer-toggle';
         this.toggle.type = 'button';
-        this.toggle.textContent = 'CUSTOMIZE';
+        this.toggle.textContent = 'OUTFITS';
         this.toggle.setAttribute('aria-haspopup', 'dialog');
         this.toggle.setAttribute('aria-expanded', 'false');
 
@@ -406,9 +407,9 @@ export class AvatarCustomizer {
         this.root.setAttribute('aria-hidden', 'true');
         this.root.innerHTML = `
             <button class="avatar-customizer__backdrop" type="button" aria-label="Close character studio"></button>
-            <section class="avatar-customizer__panel" role="dialog" aria-modal="true" aria-label="Character Studio">
+            <section class="avatar-customizer__panel" role="dialog" aria-modal="true" aria-label="Player Wardrobe">
                 <header class="avatar-customizer__header">
-                    <div><p class="avatar-customizer__eyebrow">Player appearance</p><h2>Character Studio</h2></div>
+                    <div><p class="avatar-customizer__eyebrow">Player clothing</p><h2>Wardrobe</h2></div>
                     <button class="avatar-customizer__close" type="button" aria-label="Close">×</button>
                 </header>
                 <div class="avatar-customizer__scroll">
@@ -419,17 +420,13 @@ export class AvatarCustomizer {
                             <div class="avatar-preview__hair"></div>
                             <div class="avatar-preview__eyes"></div>
                         </div>
-                        <div><strong data-avatar-summary>Dairy Explorer</strong><p>Changes update live and stay saved on this device.</p></div>
+                        <div><strong data-avatar-summary>Dairy Explorer</strong><p>Choose a lightweight clothing palette. The fitted character and rig stay unchanged.</p></div>
                     </div>
-                    ${section('Skin tone', '6 tones', `<div class="avatar-customizer__swatches">${swatchButtons('skinTone', SKIN_TONES)}</div>`)}
                     ${section('Outfit', '5 lightweight sets', `<div class="avatar-customizer__cards">${cardButtons('outfit', OUTFIT_PRESETS, (option) => hexCss(option.accent))}</div>`)}
-                    ${section('Hair style', 'modular geometry', `<div class="avatar-customizer__cards">${cardButtons('hairStyle', HAIR_STYLES)}</div>`)}
-                    ${section('Hair color', 'shared material', `<div class="avatar-customizer__swatches">${swatchButtons('hairColor', HAIR_COLORS)}</div>`)}
-                    ${section('Headwear', 'optional', `<div class="avatar-customizer__cards">${cardButtons('headwear', HEADWEAR_OPTIONS)}</div>`)}
                 </div>
                 <footer class="avatar-customizer__footer">
                     <button type="button" data-avatar-action="reset">Reset</button>
-                    <button type="button" data-avatar-action="randomize">Surprise me</button>
+                    <button type="button" data-avatar-action="randomize">Try another</button>
                     <button class="avatar-customizer__done" type="button" data-avatar-action="done">Done</button>
                 </footer>
             </section>
@@ -505,13 +502,7 @@ export class AvatarCustomizer {
             const ids = Object.keys(catalog);
             return ids[Math.floor(Math.random() * ids.length)];
         };
-        return this.setAppearance({
-            skinTone: pick(SKIN_TONES),
-            outfit: pick(OUTFIT_PRESETS),
-            hairStyle: pick(HAIR_STYLES),
-            hairColor: pick(HAIR_COLORS),
-            headwear: pick(HEADWEAR_OPTIONS),
-        });
+        return this.setAppearance({ outfit: pick(OUTFIT_PRESETS) });
     }
 
     refresh() {
@@ -520,14 +511,12 @@ export class AvatarCustomizer {
             button.setAttribute('aria-pressed', String(active));
         }
         const outfit = OUTFIT_PRESETS[this.appearance.outfit];
-        const skin = SKIN_TONES[this.appearance.skinTone];
-        const hair = HAIR_COLORS[this.appearance.hairColor];
         this.summary.textContent = outfit.label;
-        this.preview.style.setProperty('--avatar-skin', hexCss(skin.color));
-        this.preview.style.setProperty('--avatar-hair', hexCss(hair.color));
+        this.preview.style.setProperty('--avatar-skin', '#dca47c');
+        this.preview.style.setProperty('--avatar-hair', '#241914');
         this.preview.style.setProperty('--avatar-top', hexCss(outfit.top));
         this.preview.style.setProperty('--avatar-accent', hexCss(outfit.accent));
-        this.toggle.style.setProperty('--avatar-toggle-skin', hexCss(skin.color));
+        this.toggle.style.setProperty('--avatar-toggle-skin', '#dca47c');
         this.toggle.style.setProperty('--avatar-toggle-top', hexCss(outfit.top));
         this.toggle.style.setProperty('--avatar-toggle-accent', hexCss(outfit.accent));
     }

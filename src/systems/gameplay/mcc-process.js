@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { resolveCircleMovementXZ, segmentIntersectsCircleXZ } from '../../core/dynamic-obstacles.js';
+import { RiggedCharacter } from '../../characters/rigged-character.js';
 
 const FLOOR_Y = 0.64;
 const COUNTER_FALLBACK_Y = 1.87;
@@ -111,7 +112,8 @@ const PLACEMENTS = Object.freeze({
     // Inside the L-counter. The return counter's inner face is x=7.775, so
     // this position and every Technician 2 waypoint remain on its clear side.
     technician2Home: point(6.9, -4.0),
-    supervisor: point(6.35, -4.9),
+    // The seated character root belongs at the centre of the chair seat.
+    supervisor: point(6.35, -5.12),
     chair: point(6.35, -5.12),
     scaleTrolley: point(4.3, 3.35),
     samplingDock: new THREE.Vector3(3.35, COUNTER_FALLBACK_Y, -0.18),
@@ -229,7 +231,7 @@ function cloneNamed(source, name, cloneName = name) {
 }
 
 class MCCActor {
-    constructor(director, root, prefix, radius = 0.38) {
+    constructor(director, root, prefix, radius = 0.38, character = null) {
         this.director = director;
         this.root = root;
         this.prefix = prefix;
@@ -242,6 +244,7 @@ class MCCActor {
         this.walkTime = 0;
         this.seated = false;
         this.carrying = false;
+        this.character = character;
         this.basePositions = new Map();
         this.joints = {};
 
@@ -478,6 +481,39 @@ class MCCActor {
     updatePose(delta, time) {
         if (!this.active) return;
         if (this.moving) this.walkTime += delta;
+        if (this.character) {
+            const actionClips = {
+                weigh: 'Work',
+                sample: 'Work',
+                transfer: 'CarryIdle',
+                place: 'Work',
+                pick: 'Work',
+                inspect: 'Inspect',
+                smell: 'Smell',
+                temperature: 'Inspect',
+                taste: 'Taste',
+                analyze: 'Operate',
+                operate: 'Operate',
+                record: 'Operate',
+                approved: 'Talk',
+                pour: 'Pour',
+                supervise: 'Sit',
+            };
+            let clip = this.seated
+                ? 'Sit'
+                : (this.moving ? (this.carrying ? 'CarryWalk' : 'Walk') : (this.carrying ? 'CarryIdle' : 'Idle'));
+            let progress = null;
+            if (!this.moving && actionClips[this.action]) {
+                clip = actionClips[this.action];
+                // The process director already owns exact stage timing. Drive
+                // one-shot work poses from that normalized progress so hands,
+                // beakers, streams, and analyzer events stay synchronized.
+                if (!['supervise'].includes(this.action)) progress = this.actionProgress;
+            }
+            this.character.setAnimation(clip, { fade: 0.1, progress });
+            this.character.update(delta);
+            return;
+        }
         const targets = this.jointTargets(time);
         for (const [name, joint] of Object.entries(this.joints)) {
             const target = targets.get(name) ?? { x: 0, y: 0, z: 0 };
@@ -748,52 +784,58 @@ export class MCCProcessDirector {
     buildRuntime() {
         this.counterTopY = this.resolveCounterTopY();
 
-        const makeActor = (id, assetName, prefix, position, radius = 0.38) => {
-            const root = cloneNamed(this.source, assetName, `MCC_RUNTIME_${id}`);
+        const makeActor = (id, prefix, position, radius = 0.38, profile = 'technician') => {
+            const character = new RiggedCharacter({
+                name: `MCC_RUNTIME_${id}`,
+                profile,
+            });
+            const root = character.group;
             this.group.add(root);
             root.position.copy(position);
-            const actor = new MCCActor(this, root, prefix, radius);
+            const actor = new MCCActor(this, root, prefix, radius, character);
             this.actors.set(id, actor);
             return actor;
         };
 
         const farmerMale = makeActor(
             'farmerMale',
-            'MCC_FARMER_MALE__ROOT',
             'MCC_FARMER_MALE',
             point(7.2, 7.15),
             0.4,
+            'mccFarmerMale',
         );
         const farmerFemale = makeActor(
             'farmerFemale',
-            'MCC_FARMER_FEMALE__ROOT',
             'MCC_FARMER_FEMALE',
             point(7.2, 7.15),
             0.4,
+            'mccFarmerFemale',
         );
         farmerMale.setActive(false);
         farmerFemale.setActive(false);
 
         const technician1 = makeActor(
             'technician1',
-            'MCC_TECHNICIAN_1__ROOT',
             'MCC_TECHNICIAN_1',
             PLACEMENTS.technician1Home,
+            0.38,
+            'technician',
         );
         technician1.root.rotation.y = 0.08;
         const technician2 = makeActor(
             'technician2',
-            'MCC_TECHNICIAN_2__ROOT',
             'MCC_TECHNICIAN_2',
             PLACEMENTS.technician2Home,
+            0.38,
+            'technician',
         );
         technician2.root.rotation.y = Math.PI / 2;
         const supervisor = makeActor(
             'supervisor',
-            'MCC_SUPERVISOR__ROOT',
             'MCC_SUPERVISOR',
-            PLACEMENTS.supervisor.clone().setY(0.27),
+            PLACEMENTS.supervisor,
             0.42,
+            'supervisor',
         );
         supervisor.seated = true;
         supervisor.action = 'supervise';
@@ -1767,6 +1809,7 @@ export class MCCProcessDirector {
         if (this.disposed) return;
         this.disposed = true;
         this.sequences.clear();
+        for (const actor of this.actors.values()) actor.character?.dispose();
         this.root.remove(this.group);
         for (const prop of [this.props.milkStream, this.props.sampleStream, this.props.dumpMilkVisual]) {
             prop?.traverse((object) => {

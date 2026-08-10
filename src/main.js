@@ -44,6 +44,8 @@ import { FacilityInteriorTransition } from './systems/environment/facility-inter
 import { WaterInteraction } from './systems/environment/water-interaction.js';
 import { createMountainRiverCharacter } from './characters/mountain-river-character.js';
 import { PlayerAvatar } from './characters/player-avatar.js';
+import { RiggedCharacter } from './characters/rigged-character.js';
+import { AssistantCharacter } from './characters/assistant-character.js';
 import { AvatarCustomizer, loadAvatarAppearance } from './ui/avatar-customizer.js';
 import { setupRiverScene } from './systems/environment/river.js';
 import { Tornado } from './systems/environment/tornado.js';
@@ -59,151 +61,6 @@ import { MapSignpostSystem } from './systems/environment/map-signposts.js';
 import { MCCProcessDirector } from './systems/gameplay/mcc-process.js';
 import { MCCDispatchDirector } from './systems/gameplay/mcc-dispatch.js';
 import { FarmLifeDirector } from './systems/gameplay/farm-life.js';
-
-function faceted(g) {
-    const n = g.toNonIndexed();
-    n.computeVertexNormals();
-    g.dispose();
-    return n;
-}
-
-function quat(ex, ey, ez) {
-    const cx = Math.cos(ex / 2), sx = Math.sin(ex / 2);
-    const cy = Math.cos(ey / 2), sy = Math.sin(ey / 2);
-    const cz = Math.cos(ez / 2), sz = Math.sin(ez / 2);
-    return [
-        sx * cy * cz + cx * sy * sz,
-        cx * sy * cz - sx * cy * sz,
-        cx * cy * sz + sx * sy * cz,
-        cx * cy * cz - sx * sy * sz,
-    ];
-}
-
-function createCharacter(options = {}) {
-    const o = Object.assign({ shirt: 0xf2f3f5, overall: 0x2e5fa8, skin: 0xd8a980, cap: 0x3a6fc4 }, options);
-
-    const GEO = {
-        box: faceted(new THREE.BoxGeometry(1, 1, 1)),
-        ico: faceted(new THREE.IcosahedronGeometry(0.5, 1)),
-    };
-    const std = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, metalness: 0.05, flatShading: true });
-    const MAT = {
-        shirt: std(o.shirt), overall: std(o.overall), overallD: std(0x27476e),
-        skin: std(o.skin), cap: std(o.cap), boot: std(0x3a3f47), hair: std(0x5b4a3c),
-    };
-
-    function mesh(parent, geo, mat, sx, sy, sz, x, y, z) {
-        const m = new THREE.Mesh(geo, mat);
-        m.scale.set(sx, sy, sz); m.position.set(x, y, z);
-        m.castShadow = m.receiveShadow = true;
-        parent.add(m);
-        return m;
-    }
-    function joint(parent, name, x, y, z) {
-        const g = new THREE.Group();
-        g.name = name; g.position.set(x, y, z);
-        parent.add(g);
-        return g;
-    }
-
-    // ------------------------------------------------------------ rig
-    const group = new THREE.Group();
-    group.name = 'MilkRunWorker';
-
-    const hips = joint(group, 'Hips', 0, 0.98, 0);
-    mesh(hips, GEO.box, MAT.overall, 0.34, 0.22, 0.26, 0, 0.02, 0);
-
-    const torso = joint(hips, 'Torso', 0, 0.12, 0);
-    mesh(torso, GEO.box, MAT.shirt, 0.4, 0.5, 0.3, 0, 0.26, 0);
-    mesh(torso, GEO.box, MAT.overall, 0.41, 0.3, 0.2, 0, 0.16, 0);          // bib
-    for (const s of [-0.1, 0.1])
-        mesh(torso, GEO.box, MAT.overallD, 0.42, 0.31, 0.07, 0, 0.33, s);     // straps
-
-    const head = joint(torso, 'Head', 0, 0.56, 0);
-    mesh(head, GEO.ico, MAT.skin, 0.34, 0.36, 0.32, 0, 0.15, 0);
-    mesh(head, GEO.box, MAT.hair, 0.3, 0.1, 0.3, 0.05, 0.3, 0);
-    mesh(head, GEO.box, MAT.cap, 0.34, 0.11, 0.34, 0, 0.32, 0);
-    mesh(head, GEO.box, MAT.cap, 0.16, 0.04, 0.3, -0.24, 0.29, 0);          // brim (forward = -x)
-
-    function arm(side) {                                                     // side: -1 left(z-), +1 right(z+)
-        const S = side > 0 ? 'R' : 'L';
-        const sh = joint(torso, 'Shoulder' + S, 0, 0.46, side * 0.26);
-        mesh(sh, GEO.box, MAT.shirt, 0.13, 0.3, 0.13, 0, -0.13, 0);
-        const fa = joint(sh, 'Forearm' + S, 0, -0.28, 0);
-        mesh(fa, GEO.box, MAT.skin, 0.11, 0.28, 0.11, 0, -0.13, 0);
-        mesh(fa, GEO.ico, MAT.skin, 0.13, 0.13, 0.13, 0, -0.3, 0);            // hand
-        return { sh, fa };
-    }
-    arm(-1); arm(1);
-
-    function leg(side) {
-        const S = side > 0 ? 'R' : 'L';
-        const lg = joint(hips, 'Leg' + S, 0, -0.08, side * 0.1);
-        mesh(lg, GEO.box, MAT.overall, 0.15, 0.4, 0.16, 0, -0.2, 0);
-        const cf = joint(lg, 'Calf' + S, 0, -0.42, 0);
-        mesh(cf, GEO.box, MAT.overall, 0.13, 0.34, 0.14, 0, -0.16, 0);
-        mesh(cf, GEO.box, MAT.boot, 0.28, 0.12, 0.16, -0.06, -0.42, 0);       // boot toe forward (-x)
-        return { lg, cf };
-    }
-    leg(-1); leg(1);
-
-    // ------------------------------------------------------------ clips
-    function makeClip(name, duration, pose, keys = 13) {
-        const times = [], samples = {};
-        for (let k = 0; k <= keys; k++) {
-            const t = (k / keys) * duration;
-            times.push(t);
-            const p = pose(k / keys);
-            for (const [node, val] of Object.entries(p)) {
-                (samples[node] = samples[node] || []).push(val);
-            }
-        }
-        const tracks = [];
-        for (const [node, vals] of Object.entries(samples)) {
-            if (node === 'Hips.pos') {
-                tracks.push(new THREE.VectorKeyframeTrack('Hips.position', times, vals.flat()));
-            } else {
-                tracks.push(new THREE.QuaternionKeyframeTrack(node + '.quaternion', times,
-                    vals.flatMap(([x, y, z]) => quat(x, y, z))));
-            }
-        }
-        return new THREE.AnimationClip(name, duration, tracks);
-    }
-    const TAU = Math.PI * 2;
-
-    const idle = makeClip('Idle', 3.2, (u) => {
-        const b = Math.sin(u * TAU);
-        return {
-            'Hips.pos': [0, 0.98 + b * 0.008, 0],
-            Torso: [0, 0, 0.03 + b * 0.015],
-            Head: [0, Math.sin(u * TAU + 1.2) * 0.08, -0.02 + b * 0.012],
-            ShoulderL: [0.06 + b * 0.02, 0, 0],
-            ShoulderR: [-0.06 - b * 0.02, 0, 0],
-            ForearmL: [0, 0, -0.06], ForearmR: [0, 0, -0.06],
-            LegL: [0, 0, 0.015], LegR: [0, 0, -0.015],
-            CalfL: [0, 0, 0], CalfR: [0, 0, 0],
-        };
-    });
-
-    function gait(u, swing, bob, lean, armBend, kneeMax) {
-        const s = Math.sin(u * TAU), c = Math.cos(u * TAU);
-        const kneeL = kneeMax * Math.max(0, Math.sin(u * TAU - 1.26));
-        const kneeR = kneeMax * Math.max(0, Math.sin(u * TAU + Math.PI - 1.26));
-        return {
-            'Hips.pos': [0, 0.98 + Math.abs(c) * bob, 0],
-            Torso: [0, s * 0.06, lean],
-            Head: [0, -s * 0.05, -lean * 0.5],
-            LegL: [0, 0, s * swing], CalfL: [0, 0, kneeL],
-            LegR: [0, 0, -s * swing], CalfR: [0, 0, kneeR],
-            ShoulderL: [0, 0, -s * swing * 0.85], ForearmL: [0, 0, -armBend],
-            ShoulderR: [0, 0, s * swing * 0.85], ForearmR: [0, 0, -armBend],
-        };
-    }
-    const walk = makeClip('Walk', 0.95, (u) => gait(u, 0.62, 0.028, 0.05, 0.35, 0.7));
-    const run = makeClip('Run', 0.62, (u) => gait(u, 0.95, 0.05, 0.22, 1.15, 1.15));
-
-    return { group, clips: { idle, walk, run } };
-}
 
 const savedStateStr = localStorage.getItem('farmGameState');
 let savedState = null;
@@ -381,19 +238,10 @@ if (savedState && savedState.pos) {
 }
 scene.add(playerMesh);
 
-const worker = createCharacter();
+const worker = new RiggedCharacter({ name: 'MilkRunWorker', profile: 'worker' });
 const workerMesh = worker.group;
 workerMesh.position.copy(playerMesh.position);
 scene.add(workerMesh);
-
-const workerMixer = new THREE.AnimationMixer(workerMesh);
-const workerActions = {
-    Idle: workerMixer.clipAction(worker.clips.idle),
-    Walk: workerMixer.clipAction(worker.clips.walk),
-    Run: workerMixer.clipAction(worker.clips.run)
-};
-let curWorkerAction = 'Idle';
-workerActions.Idle.play();
 
 const mountainRiverCharacter = createMountainRiverCharacter();
 const mountainRiverCharacterMesh = mountainRiverCharacter.group;
@@ -401,10 +249,7 @@ mountainRiverCharacterMesh.position.copy(playerMesh.position);
 scene.add(mountainRiverCharacterMesh);
 
 function playWorkerAction(name) {
-    if (curWorkerAction === name) return;
-    workerActions[name].reset().fadeIn(0.2).play();
-    workerActions[curWorkerAction].fadeOut(0.2);
-    curWorkerAction = name;
+    worker.setAnimation(name, { fade: 0.2 });
 }
 
 // Create a separate logical object for collision so the visual mesh can smoothly interpolate Y
@@ -480,43 +325,27 @@ window.setPlayerAppearance = (appearance) => avatarCustomizer.setAppearance(appe
 window.openCharacterCustomizer = () => avatarCustomizer.setOpen(true);
 window.closeCharacterCustomizer = () => avatarCustomizer.setOpen(false);
 
-// --- Buddy companion ----------------------------------------------------
-// The logical root owns collision and movement. The generated character is a
-// replaceable visual child, so a future authored buddy model does not require
-// changing follow/guide/interior behavior.
-const buddyCharacter = createCharacter({
-    shirt: 0xf3a847,
-    overall: 0x3f7f72,
-    skin: 0xd7a37d,
-    cap: 0xd65b45,
+// --- Walking assistant --------------------------------------------------
+// The logical root owns collision and movement while the optimized authored
+// character remains a replaceable visual child.
+const buddyCharacter = new AssistantCharacter({
+    name: 'Assistant_Visual',
+    height: 1.42,
 });
 const buddyRoot = new THREE.Group();
-buddyRoot.name = 'Buddy_Companion';
+buddyRoot.name = 'Assistant_Companion';
 buddyRoot.userData.ignoreCollision = true;
 buddyRoot.userData.ignoreEditorSelection = true;
 buddyRoot.position.copy(playerMesh.position);
 const buddyVisual = buddyCharacter.group;
-buddyVisual.name = 'Buddy_Visual';
-buddyVisual.position.y = -0.92;
-buddyVisual.rotation.y = Math.PI / 2;
-buddyVisual.scale.setScalar(0.92);
+buddyVisual.name = 'Assistant_Visual';
+buddyVisual.position.y = -1;
+buddyVisual.rotation.y = 0;
 buddyRoot.add(buddyVisual);
 scene.add(buddyRoot);
 
-const buddyMixer = new THREE.AnimationMixer(buddyVisual);
-const buddyActions = {
-    Idle: buddyMixer.clipAction(buddyCharacter.clips.idle),
-    Walk: buddyMixer.clipAction(buddyCharacter.clips.walk),
-    Run: buddyMixer.clipAction(buddyCharacter.clips.run),
-};
-let currentBuddyAction = 'Idle';
-buddyActions.Idle.play();
-
 function playBuddyAction(name) {
-    if (!buddyActions[name] || currentBuddyAction === name) return;
-    buddyActions[name].reset().fadeIn(0.18).play();
-    buddyActions[currentBuddyAction].fadeOut(0.18);
-    currentBuddyAction = name;
+    buddyCharacter.setAnimation(name, { fade: 0.18 });
 }
 
 const buddyGuideMarker = new THREE.Group();
@@ -730,6 +559,23 @@ const billboardDebugSettings = Object.fromEntries(
         }];
     }),
 );
+const billboardAudioDebugSettings = {
+    farDistance: 18,
+    volumeLevel: 72,
+};
+
+function getBillboardPlaybackPolicy() {
+    return {
+        ...activeGraphicsProfile,
+        billboardAudioMaxDistance: billboardAudioDebugSettings.farDistance,
+        billboardAudioMaxVolume:
+            billboardAudioDebugSettings.volumeLevel / 100,
+    };
+}
+
+function applyBillboardAudioDebugSettings() {
+    billboardSystem?.setPlaybackPolicy(getBillboardPlaybackPolicy());
+}
 
 function syncBillboardDebugState(id, state) {
     const settings = billboardDebugSettings[id];
@@ -942,6 +788,27 @@ function toggleDebugMode() {
             envFolder.add(exportData, 'exportCurrentScene').name('Download Edited GLB');
 
             const billboardFolder = gui.addFolder('Dynamic Advertising Billboards');
+            const billboardAudioFolder = billboardFolder.addFolder('Proximity Audio');
+            billboardAudioFolder.add(
+                billboardAudioDebugSettings,
+                'farDistance',
+                2,
+                60,
+                1,
+            )
+                .name('Far Distance (m)')
+                .onChange(applyBillboardAudioDebugSettings)
+                .listen();
+            billboardAudioFolder.add(
+                billboardAudioDebugSettings,
+                'volumeLevel',
+                0,
+                100,
+                1,
+            )
+                .name('Volume Level (%)')
+                .onChange(applyBillboardAudioDebugSettings)
+                .listen();
             for (const definition of BILLBOARD_DEFINITIONS) {
                 const settings = billboardDebugSettings[definition.id];
                 const folder = billboardFolder.addFolder(definition.label);
@@ -1032,7 +899,7 @@ function toggleDebugMode() {
             camFolder.add(playerSettings, 'jumpVelocity', 5, 30).name('Jump Power');
             camFolder.add(playerSettings, 'character', CHARACTER_MODELS).name('Character Model').onChange(applyCharacterSelection);
 
-            const buddyFolder = gui.addFolder('Buddy Companion');
+            const buddyFolder = gui.addFolder('Assistant Companion');
             buddyFolder.add(buddySettings, 'enabled').name('Enabled').onChange((enabled) => {
                 buddyController.setEnabled(enabled);
             });
@@ -1697,7 +1564,7 @@ function applyGraphicsQuality(choice, { persist = true } = {}) {
     billboardSystem?.setTextureSizeCap(
         activeGraphicsProfile.billboardTextureSize,
     );
-    billboardSystem?.setPlaybackPolicy(activeGraphicsProfile);
+    billboardSystem?.setPlaybackPolicy(getBillboardPlaybackPolicy());
     applyGraphicsQualityToEffects();
     applyStylization({ persist: false });
     lastGraphicsRenderTime = -Infinity;
@@ -1913,7 +1780,14 @@ function loadScene(filename) {
             if (filename === SCENES.ORIGINAL_MAIN_MAP) {
                 farmLifeDirector = new FarmLifeDirector({
                     root: currentBgScene,
-                    createFarmer: (colors) => createCharacter(colors),
+                    createFarmer: (colors, role) => new RiggedCharacter({
+                        name: role === 'caretaker' ? 'GrassFarmCaretakerRig' : 'MainFarmFarmerRig',
+                        profile: role === 'caretaker' ? 'caretaker' : 'farmer',
+                        palette: colors,
+                        // Farm-life steering is authored around a -X-facing
+                        // character root; rotate only the visual skeleton.
+                        visualYaw: -Math.PI / 2,
+                    }),
                     sampleGround: (x, z, fallbackY) => groundYUnder(currentBgScene, x, z, fallbackY),
                     transitionAnimal: transitionAnimalActions,
                 });
@@ -2213,7 +2087,7 @@ function loadScene(filename) {
                         activeGraphicsProfile.maxAnisotropy,
                     ),
                     textureSizeCap: activeGraphicsProfile.billboardTextureSize,
-                    videoPolicy: activeGraphicsProfile,
+                    videoPolicy: getBillboardPlaybackPolicy(),
                     onChange: syncBillboardDebugState,
                 });
             }
@@ -2916,8 +2790,8 @@ function animate() {
         buddyController.motion.reset();
         buddyFrame.animation = 'Idle';
     }
-    buddyMixer.update(delta);
     playBuddyAction(buddyFrame.animation);
+    buddyCharacter.update(delta);
     if (buddyGuideMarker.visible) {
         const markerPulse = 1 + Math.sin(elapsedTime * 4) * 0.1;
         buddyGuideMarker.scale.setScalar(markerPulse);
@@ -2944,7 +2818,7 @@ function animate() {
     // Sync alternate character visuals to the original player root.
     workerMesh.position.copy(playerMesh.position);
     workerMesh.position.y -= 1.0 + playerWaterSubmerge; // Alternate visual origins are at the feet.
-    workerMesh.rotation.y = playerMesh.rotation.y + Math.PI / 2;
+    workerMesh.rotation.y = playerMesh.rotation.y;
 
     mountainRiverCharacterMesh.position.copy(playerMesh.position);
     mountainRiverCharacterMesh.position.y -= 1.0 + playerWaterSubmerge;
@@ -2952,12 +2826,12 @@ function animate() {
     mountainRiverCharacter.update(elapsedTime, isMoving, isRunning);
 
     // Update worker animation
-    workerMixer.update(delta);
     if (isMoving) {
         playWorkerAction(isRunning ? 'Run' : 'Walk');
     } else {
         playWorkerAction('Idle');
     }
+    worker.update(delta);
 
     // The editor rig is updated by SceneEditor. Gameplay's follow camera and
     // OrbitControls remain dormant and unchanged for the whole edit session.
@@ -2975,7 +2849,7 @@ function animate() {
         elapsedTime - lastGraphicsRenderTime >= renderInterval * 0.9;
     if (shouldRender) {
         adaptiveStylization.render(scene, renderCamera);
-        billboardSystem?.renderOverlay(renderCamera);
+        billboardSystem?.renderOverlay(renderCamera, playerMesh.position);
         lastGraphicsRenderTime = elapsedTime;
     }
 

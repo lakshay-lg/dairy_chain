@@ -218,7 +218,7 @@ export class FarmLifeDirector {
         speed = 1.15,
     }) {
         if (!this.createFarmer) return null;
-        const character = this.createFarmer(colors);
+        const character = this.createFarmer(colors, role);
         const group = character.group;
         group.name = role === 'caretaker' ? 'GrassFarmCaretaker' : 'MainFarmFarmer';
         group.position.copy(position);
@@ -229,15 +229,17 @@ export class FarmLifeDirector {
         });
         this.root.add(group);
 
-        const mixer = new THREE.AnimationMixer(group);
-        const actions = {
+        const usesSharedRig = typeof character.setAnimation === 'function';
+        const mixer = usesSharedRig ? null : new THREE.AnimationMixer(group);
+        const actions = usesSharedRig ? null : {
             idle: mixer.clipAction(character.clips.idle),
             walk: mixer.clipAction(character.clips.walk),
         };
-        actions.idle.play();
+        actions?.idle.play();
         const actor = {
             role,
             group,
+            character,
             mixer,
             actions,
             animation: 'idle',
@@ -258,11 +260,24 @@ export class FarmLifeDirector {
 
     playFarmer(actor, name) {
         if (actor.animation === name) return;
+        if (actor.character?.setAnimation) {
+            const clipName = {
+                idle: 'Idle',
+                walk: 'Walk',
+                pet: 'Pet',
+                talk: 'Talk',
+            }[name] ?? 'Idle';
+            actor.character.setAnimation(clipName);
+            actor.animation = name;
+            return;
+        }
+        const effectiveName = actor.actions[name] ? name : 'idle';
+        if (actor.animation === effectiveName) return;
         const previous = actor.actions[actor.animation];
-        const next = actor.actions[name];
+        const next = actor.actions[effectiveName];
         next.reset().play();
         if (previous) next.crossFadeFrom(previous, 0.25, false);
-        actor.animation = name;
+        actor.animation = effectiveName;
     }
 
     chooseCaretakerTarget(actor) {
@@ -324,7 +339,7 @@ export class FarmLifeDirector {
                 cow.userData.pettingLock = true;
                 setAnimalState(actor.target, 'idle', this.transitionAnimal);
                 cow.userData.moveSpeed = 0;
-                this.playFarmer(actor, 'idle');
+                this.playFarmer(actor, 'pet');
                 return;
             }
             if (actor.stateTimer <= 0) {
@@ -670,7 +685,7 @@ export class FarmLifeDirector {
         this.conversation.actor = actor;
         this.conversation.lineIndex = 0;
         this.nearbyInteraction = { type: 'farmer', actor };
-        this.playFarmer(actor, 'idle');
+        this.playFarmer(actor, 'talk');
         this.showConversationLine();
         return true;
     }
@@ -721,20 +736,23 @@ export class FarmLifeDirector {
         this.dynamicNpcs = dynamicNpcs;
         for (const animal of this.animals) this.updateAnimal(animal, delta);
         for (const actor of this.farmers) {
-            actor.mixer.update(delta);
             if (this.conversation.active && this.conversation.actor === actor) {
-                this.playFarmer(actor, 'idle');
+                this.playFarmer(actor, 'talk');
                 actor.targetRotation = rotationForDirection(
                     this.playerPosition.x - actor.group.position.x,
                     this.playerPosition.z - actor.group.position.z,
                 );
                 actor.group.rotation.y += shortestAngle(actor.group.rotation.y, actor.targetRotation)
                     * (1 - Math.exp(-7 * delta));
+                if (actor.character?.update) actor.character.update(delta);
+                else actor.mixer?.update(delta);
                 continue;
             }
             actor.stateTimer -= delta;
             if (actor.role === 'caretaker') this.updateCaretaker(actor, delta);
             else this.updatePatrolFarmer(actor, delta);
+            if (actor.character?.update) actor.character.update(delta);
+            else actor.mixer?.update(delta);
         }
         this.updateInteractionHud(delta);
     }
@@ -810,8 +828,11 @@ export class FarmLifeDirector {
         this.disposed = true;
         if (typeof window !== 'undefined') window.removeEventListener('keydown', this.onKeyDown);
         for (const farmer of this.farmers) {
-            farmer.mixer.stopAllAction();
-            farmer.group.removeFromParent();
+            if (farmer.character?.dispose) farmer.character.dispose();
+            else {
+                farmer.mixer?.stopAllAction();
+                farmer.group.removeFromParent();
+            }
         }
         for (const animal of this.animals) animal.mesh.userData.pettingLock = false;
         this.conversation.active = false;

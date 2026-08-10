@@ -3,6 +3,17 @@ const ASSET_ROOT = './public/assets';
 export const ASSETS = Object.freeze({
     models: Object.freeze({
         characters: Object.freeze({
+            humanoidMale: `${ASSET_ROOT}/models/characters/planar_male_base_rigged.glb`,
+            humanoidFemale: `${ASSET_ROOT}/models/characters/planar_female_base_rigged.glb`,
+            assistant: `${ASSET_ROOT}/models/characters/little_kid_assistant.glb`,
+            // Mesh-free specialist libraries. The bodies share bone names but
+            // use different internal armature scales, so translations (Sit,
+            // CarryWalk) are exported per body while rotations remain alike.
+            // Neither file adds character geometry, materials, or draw calls.
+            humanoidMaleSpecialistAnimations: `${ASSET_ROOT}/models/characters/planar_specialist_animations.glb`,
+            humanoidFemaleSpecialistAnimations: `${ASSET_ROOT}/models/characters/planar_female_specialist_animations.glb`,
+            previousHumanoidMale: `${ASSET_ROOT}/models/characters/character_male_rigged.glb`,
+            previousHumanoidFemale: `${ASSET_ROOT}/models/characters/character_female_rigged.glb`,
             // Modular articulated MCC cast and process props authored in
             // assets/blender/mcc_npcs.blend. Runtime motion is intentionally
             // procedural so the same clean rigs can blend walking, carrying,
@@ -344,6 +355,7 @@ export const ASSETS = Object.freeze({
             // inserts remain replaceable until the real facility confirms
             // which tests it performs.
             mccTestingWorkstationV2: `${ASSET_ROOT}/models/props/mcc_testing_workstation_v2.glb`,
+            bananaTree: `${ASSET_ROOT}/models/props/banana_tree_combined.glb`,
             windmill: `${ASSET_ROOT}/models/props/windmill-spinning.glb`,
         }),
     }),

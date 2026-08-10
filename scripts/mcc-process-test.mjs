@@ -201,11 +201,9 @@ try {
         dispatch.update(1 / 60, approach);
         dispatch.update(1 / 60, approach);
         const parkedState = dispatch.getDebugState();
+        const departurePlayerPosition = approach.clone();
         for (let frame = 0; frame < 5000 && dispatch.state !== 'arrived'; frame += 1) {
-            tanker.getWorldPosition(approach);
-            approach.x += 8;
-            approach.y = 1;
-            dispatch.update(1 / 60, approach);
+            dispatch.update(1 / 60, departurePlayerPosition);
         }
         const dispatchState = dispatch.getDebugState();
         const processObstacleCount = processState.dynamicObstacleCount;
@@ -276,6 +274,10 @@ try {
     assert.equal(result.parkedState.routeIndex, 1, 'departure should skip the old inside-to-road waypoint');
     assert.equal(result.dispatchState.state, 'arrived', 'the tanker should complete its route to the MPP');
     assert.equal(result.dispatchState.routeIndex, result.dispatchState.routePointCount, 'the complete dispatch route should be consumed');
+    assert(
+        result.dispatchState.distanceToPlayer > 100,
+        'the tanker should finish autonomously even when the player remains at the MCC departure point',
+    );
     assert(result.messageCount >= 10, 'the process should publish useful player-facing status changes');
 
     console.log(JSON.stringify({

@@ -40,6 +40,9 @@ const DEFAULT_VIDEO_POLICY = Object.freeze({
     lookThreshold: 0.78,
     checkInterval: 0.25,
     unloadDelay: 30,
+    audioMaxDistance: 18,
+    audioFullVolumeDistance: 4,
+    audioMaxVolume: 0.72,
     playbackQuality: 'medium',
     embedWidth: 640,
     embedHeight: 360,
@@ -128,6 +131,10 @@ function extractYouTubeVideoId(input) {
 }
 
 function resolveVideoPolicy(settings = {}) {
+    const audioMaxDistance = Math.max(1,
+        settings.billboardAudioMaxDistance ?? settings.audioMaxDistance ??
+        DEFAULT_VIDEO_POLICY.audioMaxDistance,
+    );
     return {
         maxActive: Math.max(0, Math.floor(
             settings.billboardVideoMaxActive ?? settings.maxActive ??
@@ -150,6 +157,20 @@ function resolveVideoPolicy(settings = {}) {
         unloadDelay: Math.max(5,
             settings.billboardVideoUnloadDelay ?? settings.unloadDelay ??
             DEFAULT_VIDEO_POLICY.unloadDelay,
+        ),
+        audioMaxDistance,
+        audioFullVolumeDistance: THREE.MathUtils.clamp(
+            settings.billboardAudioFullVolumeDistance ??
+            settings.audioFullVolumeDistance ??
+            DEFAULT_VIDEO_POLICY.audioFullVolumeDistance,
+            0,
+            audioMaxDistance,
+        ),
+        audioMaxVolume: THREE.MathUtils.clamp(
+            settings.billboardAudioMaxVolume ?? settings.audioMaxVolume ??
+            DEFAULT_VIDEO_POLICY.audioMaxVolume,
+            0,
+            1,
         ),
         playbackQuality:
             settings.billboardVideoQuality ?? settings.playbackQuality ??
@@ -508,6 +529,8 @@ class DynamicAdvertisingBillboard {
         this.youtubeElement = null;
         this.youtubeObject = null;
         this.youtubeInactiveSince = null;
+        this.audioUnlocked = false;
+        this.audioTargetVolume = 0;
         this.worldPosition = new THREE.Vector3();
         this.worldNormal = new THREE.Vector3();
         this.toPanel = new THREE.Vector3();
@@ -529,6 +552,8 @@ class DynamicAdvertisingBillboard {
             videoPlaying: false,
             playbackStatus: 'image',
             viewActivated: false,
+            audioAudible: false,
+            audioVolume: 0,
         };
 
         this.group = new THREE.Group();
@@ -619,6 +644,8 @@ class DynamicAdvertisingBillboard {
     }
 
     releaseMedia() {
+        this.audioTargetVolume = 0;
+        this.applyAudioOutput(false);
         this.destroyYouTubeSurface();
         this.mediaTexture?.dispose();
         this.mediaTexture = null;
@@ -665,6 +692,8 @@ class DynamicAdvertisingBillboard {
             videoPlaying,
             playbackStatus: ['video', 'youtube'].includes(kind) ? 'standby' : 'image',
             viewActivated: false,
+            audioAudible: false,
+            audioVolume: 0,
         });
         this.notify();
     }
@@ -778,7 +807,7 @@ class DynamicAdvertisingBillboard {
         return this.getState();
     }
 
-    getPlaybackCandidate(camera, frustum) {
+    getPlaybackCandidate(camera, frustum, listenerPosition = null) {
         if (
             !this.resumeVideoWhenVisible ||
             !this.state.visible ||
@@ -788,32 +817,99 @@ class DynamicAdvertisingBillboard {
             document.hidden
         ) return null;
 
+        const audioDistance = this.getAudioDistance(listenerPosition);
+        const proximityActivated = audioDistance <=
+            this.videoPolicy.audioMaxDistance;
         this.screen.getWorldPosition(this.worldPosition);
         camera.getWorldPosition(this.toPanel);
         this.toPanel.subVectors(this.worldPosition, this.toPanel);
         const distance = this.toPanel.length();
-        if (distance <= 0.01 || distance > this.videoPolicy.maxDistance) return null;
+        if (
+            distance <= 0.01 ||
+            (!proximityActivated && distance > this.videoPolicy.maxDistance)
+        ) return null;
 
         this.screen.updateWorldMatrix(true, false);
-        if (!frustum.intersectsObject(this.screen)) return null;
+        if (!proximityActivated && !frustum.intersectsObject(this.screen)) return null;
 
         this.toPanel.multiplyScalar(1 / distance);
         camera.getWorldDirection(this.cameraDirection);
         const lookDot = this.cameraDirection.dot(this.toPanel);
-        if (lookDot < this.videoPolicy.lookThreshold) return null;
+        if (!proximityActivated && lookDot < this.videoPolicy.lookThreshold) return null;
 
         this.screen.getWorldQuaternion(this.worldQuaternion);
         this.worldNormal.set(0, 0, 1).applyQuaternion(this.worldQuaternion);
         const facingDot = this.worldNormal.dot(
             this.cameraDirection.copy(this.toPanel).multiplyScalar(-1),
         );
-        if (facingDot <= 0.04) return null;
+        if (!proximityActivated && facingDot <= 0.04) return null;
 
         return {
             billboard: this,
             distance,
-            score: lookDot * 2.5 + facingDot - distance / this.videoPolicy.maxDistance,
+            audioDistance,
+            score: proximityActivated
+                ? 100 - audioDistance / this.videoPolicy.audioMaxDistance
+                : lookDot * 2.5 + facingDot - distance / this.videoPolicy.maxDistance,
         };
+    }
+
+    getAudioDistance(listenerPosition) {
+        if (!listenerPosition) return Infinity;
+        this.group.getWorldPosition(this.worldPosition);
+        return Math.hypot(
+            this.worldPosition.x - listenerPosition.x,
+            this.worldPosition.z - listenerPosition.z,
+        );
+    }
+
+    setAudioUnlocked(unlocked) {
+        this.audioUnlocked = Boolean(unlocked);
+        this.applyAudioOutput();
+    }
+
+    setProximityAudio(distance) {
+        const { audioMaxDistance, audioFullVolumeDistance, audioMaxVolume } =
+            this.videoPolicy;
+        let volume = 0;
+        if (Number.isFinite(distance) && distance < audioMaxDistance) {
+            const fade = 1 - THREE.MathUtils.smootherstep(
+                distance,
+                audioFullVolumeDistance,
+                audioMaxDistance,
+            );
+            volume = audioMaxVolume * fade;
+        }
+        this.audioTargetVolume = THREE.MathUtils.clamp(volume, 0, 1);
+        this.applyAudioOutput();
+    }
+
+    applyAudioOutput(notify = true) {
+        const audible = Boolean(
+            this.audioUnlocked &&
+            this.desiredVideoPlayback &&
+            this.state.videoPlaying &&
+            this.audioTargetVolume > 0.001 &&
+            !document.hidden
+        );
+        const volume = audible ? this.audioTargetVolume : 0;
+
+        if (this.youtubePlayerReady && this.youtubePlayer) {
+            this.youtubePlayer.setVolume?.(Math.round(volume * 100));
+            if (audible) this.youtubePlayer.unMute?.();
+            else this.youtubePlayer.mute?.();
+        }
+        if (this.state.kind === 'video' && this.mediaElement) {
+            this.mediaElement.volume = volume;
+            this.mediaElement.muted = !audible;
+        }
+
+        const changed = this.state.audioAudible !== audible ||
+            Math.abs(this.state.audioVolume - volume) > 0.005;
+        this.state.audioAudible = audible;
+        this.state.audioVolume = volume;
+        if (changed && notify) this.notify();
+        return changed;
     }
 
     setPlaybackState(playing, status) {
@@ -823,7 +919,8 @@ class DynamicAdvertisingBillboard {
         this.state.videoPlaying = playing;
         this.state.playbackStatus = status;
         this.state.viewActivated = this.desiredVideoPlayback;
-        if (changed) this.notify();
+        const audioChanged = this.applyAudioOutput(false);
+        if (changed || audioChanged) this.notify();
     }
 
     setPlaybackActive(active, timeSeconds = performance.now() / 1000) {
@@ -839,7 +936,7 @@ class DynamicAdvertisingBillboard {
                 if (changed) this.youtubeLoadFailed = false;
                 if (this.youtubeObject) this.youtubeObject.visible = true;
                 if (this.youtubePlayerReady && this.youtubePlayer) {
-                    this.youtubePlayer.mute?.();
+                    if (changed) this.youtubePlayer.mute?.();
                     if (
                         !this.state.videoPlaying &&
                         !['starting', 'buffering'].includes(this.state.playbackStatus)
@@ -1257,8 +1354,21 @@ export class AdvertisingBillboardSystem {
         this.billboards = new Map();
         this.cssRenderer = null;
         this.lastPlaybackCheck = -Infinity;
+        this.audioUnlocked = false;
         this.projectionView = new THREE.Matrix4();
         this.frustum = new THREE.Frustum();
+        this.handleAudioUnlock = () => {
+            if (this.audioUnlocked) return;
+            this.audioUnlocked = true;
+            this.lastPlaybackCheck = -Infinity;
+            for (const billboard of this.billboards.values()) {
+                billboard.setAudioUnlocked(true);
+            }
+            window.removeEventListener('pointerdown', this.handleAudioUnlock);
+            window.removeEventListener('keydown', this.handleAudioUnlock);
+        };
+        window.addEventListener('pointerdown', this.handleAudioUnlock, { passive: true });
+        window.addEventListener('keydown', this.handleAudioUnlock);
         this.handleVisibilityChange = () => {
             if (!document.hidden) return;
             const now = performance.now() / 1000;
@@ -1301,6 +1411,7 @@ export class AdvertisingBillboardSystem {
                 onChange: (id, state) => this.onChange?.(id, state),
             });
             parent.add(billboard.group);
+            billboard.setAudioUnlocked(this.audioUnlocked);
             this.billboards.set(definition.id, billboard);
             const state = initialState[definition.id] ?? {};
             if (state.mediaMode === 'youtube' && state.videoUrl) {
@@ -1351,7 +1462,11 @@ export class AdvertisingBillboardSystem {
         return this.getState();
     }
 
-    update(camera, timeSeconds = performance.now() / 1000) {
+    update(
+        camera,
+        listenerPosition = null,
+        timeSeconds = performance.now() / 1000,
+    ) {
         if (
             timeSeconds - this.lastPlaybackCheck <
             this.videoPolicy.checkInterval
@@ -1367,23 +1482,29 @@ export class AdvertisingBillboardSystem {
 
         const candidates = [];
         for (const billboard of this.billboards.values()) {
-            const candidate = billboard.getPlaybackCandidate(camera, this.frustum);
+            const candidate = billboard.getPlaybackCandidate(
+                camera,
+                this.frustum,
+                listenerPosition,
+            );
             if (candidate) candidates.push(candidate);
         }
         candidates.sort((a, b) => b.score - a.score);
-        const selected = new Set(
+        const selected = new Map(
             candidates.slice(0, this.videoPolicy.maxActive)
-                .map((candidate) => candidate.billboard),
+                .map((candidate) => [candidate.billboard, candidate]),
         );
 
         for (const billboard of this.billboards.values()) {
-            billboard.setPlaybackActive(selected.has(billboard), timeSeconds);
+            const candidate = selected.get(billboard);
+            billboard.setPlaybackActive(Boolean(candidate), timeSeconds);
+            billboard.setProximityAudio(candidate?.audioDistance ?? Infinity);
             billboard.updateInactiveMedia(timeSeconds);
         }
     }
 
-    renderOverlay(camera, timeSeconds) {
-        this.update(camera, timeSeconds);
+    renderOverlay(camera, listenerPosition = null, timeSeconds) {
+        this.update(camera, listenerPosition, timeSeconds);
         if (!this.cssRenderer) return;
         const activeYouTube = [...this.billboards.values()].some(
             (billboard) => billboard.youtubeObject?.visible,
@@ -1444,6 +1565,8 @@ export class AdvertisingBillboardSystem {
 
     dispose() {
         document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+        window.removeEventListener('pointerdown', this.handleAudioUnlock);
+        window.removeEventListener('keydown', this.handleAudioUnlock);
         for (const billboard of this.billboards.values()) billboard.dispose();
         this.billboards.clear();
         this.cssRenderer?.domElement.remove();
