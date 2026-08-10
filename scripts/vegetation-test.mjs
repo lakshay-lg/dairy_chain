@@ -523,6 +523,7 @@ try {
             return { tiers: [...tiers].sort(), culled };
         };
 
+        f.setLodMode('auto');
         const auto = sample();
         f.setLodMode('lod0');
         const forced = sample();

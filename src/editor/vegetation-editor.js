@@ -18,7 +18,7 @@ export const VEGETATION_DEFAULTS = Object.freeze({
     maxSlope: 32,
     snapToGround: true,
     avoidPaths: true,
-    lodMode: 'auto',
+    lodMode: 'lod0',
 });
 
 // Debug LOD override. 'auto' runs the three distance-driven tiers; 'lod0'
@@ -99,9 +99,8 @@ export class VegetationEditor {
             onColliderChanged: () => this.onColliderChanged(),
         });
         root.add(this.proxy);
-        // Re-apply the debug LOD override: a fresh field always starts 'auto',
-        // so without this a scene switch would silently reset the toggle while
-        // the GUI still showed the old value.
+        // Re-apply the debug LOD override so a scene switch cannot silently
+        // reset the toggle while the GUI still shows the previous value.
         this.field.setLodMode(this.settings.lodMode);
         if (data) this.field.load(data);
     }

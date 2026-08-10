@@ -98,7 +98,7 @@ const initialAbetoCelChoice = normalizeAbetoCelChoice(
 const initialOutlineChoice = normalizeOutlineChoice(
     graphicsQueryParams.get('outlines') ??
     localStorage.getItem(OUTLINE_STORAGE_KEY) ??
-    'auto',
+    'off',
 );
 
 function createRenderer() {

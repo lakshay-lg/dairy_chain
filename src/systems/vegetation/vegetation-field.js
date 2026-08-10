@@ -102,8 +102,9 @@ export class VegetationField {
         this.speciesCache = new Map(); // `${speciesId}:${variant}` -> buildSpecies result
         this.buckets = new Map();      // bucketKey -> InstancedMesh
         this.dirty = true;
-        // 'auto' | 'lod0' — see setLodMode(). Debug A/B switch, never persisted.
-        this.lodMode = 'auto';
+        // 'auto' | 'lod0' — see setLodMode(). LOD is opt-in so plant detail
+        // stays consistent unless the user explicitly enables distance tiers.
+        this.lodMode = 'lod0';
         this.lastCamera = new THREE.Vector3(0, 0, 0);
         this.forceRebucket = true;
         this._dummy = new THREE.Object3D();
