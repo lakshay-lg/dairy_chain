@@ -355,6 +355,9 @@ export const ASSETS = Object.freeze({
             // inserts remain replaceable until the real facility confirms
             // which tests it performs.
             mccTestingWorkstationV2: `${ASSET_ROOT}/models/props/mcc_testing_workstation_v2.glb`,
+            // Low-draw-call prop kit for the Distribution Center's exterior
+            // unloading and interior order-fulfilment choreography.
+            dcWorkflow: `${ASSET_ROOT}/models/props/dc_workflow_props.glb`,
             bananaTree: `${ASSET_ROOT}/models/props/banana_tree_combined.glb`,
             windmill: `${ASSET_ROOT}/models/props/windmill-spinning.glb`,
         }),

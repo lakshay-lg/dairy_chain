@@ -36,6 +36,32 @@ for source in source_objects:
 if not materials:
     raise RuntimeError("The source banana tree has no materials")
 
+# Do not rely on generic source-material defaults. A previous export omitted
+# baseColorFactor for leaf and fruit, which glTF correctly interprets as white.
+# These explicit values also keep future combined exports visually consistent
+# with the procedural orchard palette.
+material_palette = {
+    "Banana-Leaf": (0.049707, 0.283149, 0.059511, 1.0),
+    "Banana-Trunk": (0.215861, 0.144129, 0.035601, 1.0),
+    "Banana": (0.806952, 0.571125, 0.041452, 1.0),
+}
+for material in materials:
+    color = material_palette.get(material.name)
+    if color is None:
+        continue
+    material.diffuse_color = color
+    material.metallic = 0.0
+    material.roughness = 0.82 if material.name == "Banana-Leaf" else 0.88
+    if material.use_nodes and material.node_tree:
+        principled = next(
+            (node for node in material.node_tree.nodes if node.type == "BSDF_PRINCIPLED"),
+            None,
+        )
+        if principled:
+            principled.inputs["Base Color"].default_value = color
+            principled.inputs["Metallic"].default_value = 0.0
+            principled.inputs["Roughness"].default_value = material.roughness
+
 material_index = {material: index for index, material in enumerate(materials)}
 depsgraph = bpy.context.evaluated_depsgraph_get()
 combined_bmesh = bmesh.new()

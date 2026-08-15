@@ -6,6 +6,9 @@ import { createStaticServer } from './dev-server.mjs';
 const mainSource = fs.readFileSync('src/main.js', 'utf8');
 assert(mainSource.includes('new RegionalFruitOrchard'), 'the regional orchard must be integrated into the main map');
 assert(mainSource.includes("buildFarmOnPlane('rice', '#7db543', '#c1ad45', 2500"), 'the orchard must not replace the rice field');
+assert(!mainSource.includes("matName.includes('material.002')"), 'generic Material.002 must never identify road geometry');
+assert(mainSource.includes("name === 'plane.008'"), 'legacy road objects should use exact-name matching');
+assert(!mainSource.includes('(road|asphalt|street)'), 'runtime procedural roads must never be selected by a broad name regex');
 const bananaAsset = 'public/assets/models/props/banana_tree_combined.glb';
 assert(fs.existsSync(bananaAsset), 'the combined Blender banana-tree GLB must exist');
 assert(fs.statSync(bananaAsset).size < 1_500_000, 'the combined banana-tree asset must remain compact for Android');
@@ -49,6 +52,9 @@ try {
             count: mesh.isInstancedMesh ? mesh.count : 1,
             ignoreCollision: mesh.userData.ignoreCollision,
         }));
+        const bananaMaterials = orchard.materials
+            .filter((material) => material.name.toLowerCase().includes('banana'))
+            .map((material) => ({ name: material.name, color: material.color.getHex() }));
         const bedMesh = orchard.meshes.find((mesh) => mesh.name === 'MixedFarm_RaisedBedSoil');
         const bedNormals = bedMesh?.geometry?.getAttribute('normal');
         let bedNormalY = 0;
@@ -102,6 +108,7 @@ try {
             names,
             labels,
             visualMeshes,
+            bananaMaterials,
             bedNormalY,
             positionsInside,
             uniqueTriangles,
@@ -166,6 +173,15 @@ try {
     assert.equal(result.state.bananaModel.status, 'loaded', 'the combined Blender banana model must replace the procedural row');
     assert.equal(result.state.bananaModel.asset, './public/assets/models/props/banana_tree_combined.glb');
     assert.equal(result.state.bananaModel.instancedParts, 3, 'the one-object GLB should render as three material batches');
+    assert.deepEqual(
+        Object.fromEntries(result.bananaMaterials.map(({ name, color }) => [name, color])),
+        {
+            'Banana-Leaf': 0x3f9145,
+            'Banana-Trunk': 0x806a35,
+            Banana: 0xe8c73a,
+        },
+        'banana leaves, trunk and fruit must retain their explicit runtime palette',
+    );
     assert.equal(result.state.bananaModel.uniqueYawCount, 10, 'every banana tree should have a distinct deterministic rotation');
     assert(result.state.bananaModel.sourceTriangles >= 16_000 && result.state.bananaModel.sourceTriangles < 18_000, 'the expected detailed combined banana geometry should be loaded');
     assert(result.collider.exists && !result.collider.ignored && result.collider.role, 'one merged trunk collider must cover the orchard');

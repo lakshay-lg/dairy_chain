@@ -60,6 +60,7 @@ import { createTouchControls } from './mobile/touch-controls.js';
 import { MapSignpostSystem } from './systems/environment/map-signposts.js';
 import { MCCProcessDirector } from './systems/gameplay/mcc-process.js';
 import { MCCDispatchDirector } from './systems/gameplay/mcc-dispatch.js';
+import { DCExteriorWorkflowDirector, DCInteriorWorkflowDirector } from './systems/gameplay/dc-workflow.js';
 import { FarmLifeDirector } from './systems/gameplay/farm-life.js';
 
 const savedStateStr = localStorage.getItem('farmGameState');
@@ -1381,6 +1382,8 @@ let mapSignpostSystem = null;
 let interiorTransition = null;
 let mccProcessDirector = null;
 let mccDispatchDirector = null;
+let dcExteriorWorkflowDirector = null;
+let dcInteriorWorkflowDirector = null;
 let farmLifeDirector = null;
 let regionalFruitOrchard = null;
 let pendingMccDispatch = false;
@@ -1394,11 +1397,17 @@ window.getBillboardState = (id = null) => billboardSystem?.getState(id) ?? null;
 window.getMapSignpostState = () => mapSignpostSystem?.getState() ?? null;
 window.getMCCProcessState = () => mccProcessDirector?.getDebugState() ?? null;
 window.getMCCDispatchState = () => mccDispatchDirector?.getDebugState() ?? null;
+window.getDCExteriorWorkflowState = () => dcExteriorWorkflowDirector?.getDebugState() ?? null;
+window.getDCInteriorWorkflowState = () => dcInteriorWorkflowDirector?.getDebugState() ?? null;
 window.getFarmLifeState = () => farmLifeDirector?.getDebugState() ?? null;
 window.getRegionalFruitOrchardState = () => regionalFruitOrchard?.getDebugState() ?? null;
 window.talkToGrassFarmer = () => farmLifeDirector?.talkToCaretaker() ?? false;
 window.setMCCProcessTimeScale = (value) => mccProcessDirector?.setTimeScale(value) ?? null;
 window.setMCCDispatchTimeScale = (value) => mccDispatchDirector?.setTimeScale(value) ?? null;
+window.setDCWorkflowTimeScale = (value) => ({
+    exterior: dcExteriorWorkflowDirector?.setTimeScale(value) ?? null,
+    interior: dcInteriorWorkflowDirector?.setTimeScale(value) ?? null,
+});
 window.setBillboardVisible = (id, visible) => {
     if (!billboardSystem) throw new Error('Load the Original Main Map first.');
     const settings = billboardDebugSettings[id];
@@ -1687,6 +1696,10 @@ function disposeCurrentEnvironment() {
     mccProcessDirector = null;
     mccDispatchDirector?.dispose();
     mccDispatchDirector = null;
+    dcExteriorWorkflowDirector?.dispose();
+    dcExteriorWorkflowDirector = null;
+    dcInteriorWorkflowDirector?.dispose();
+    dcInteriorWorkflowDirector = null;
     sceneEditor?.detachScene();
     resetMountainRiverRuntime();
     mapSignpostSystem?.dispose();
@@ -1986,7 +1999,17 @@ function loadScene(filename) {
                                     matName.includes('grass')
                                 );
 
-                                if (name.includes('plane.008') || name.includes('plane.014') || matName.includes('material.002') || matName === 'material.002') {
+                                // Legacy bitmap-road IDs must match the complete
+                                // static object name. Generic Blender materials
+                                // are reused by unrelated farm plots, suffix
+                                // matches catch Plane.008_GrassALPHA_0, and name
+                                // tokens such as "road" would replace the
+                                // SceneEditor_Road_* procedural ShaderMaterials.
+                                const isAuthoredRoadMesh =
+                                    name === 'plane.008'
+                                    || name === 'plane.014';
+
+                                if (isAuthoredRoadMesh) {
                                     // This is the road mesh, apply the road texture
                                     if (!window.roadTexture) {
                                         window.roadTexture = texLoader.load(ASSETS.textures.road);
@@ -2078,6 +2101,18 @@ function loadScene(filename) {
                         }
                     },
                 });
+                dcExteriorWorkflowDirector = new DCExteriorWorkflowDirector({
+                    root: facilityRoot,
+                    loader,
+                    propAssetUrl: ASSETS.models.props.dcWorkflow,
+                    onCityDeparture: (cityWorld) => {
+                        playerMesh.rotation.y = Math.atan2(
+                            cityWorld.x - playerMesh.position.x,
+                            cityWorld.z - playerMesh.position.z,
+                        );
+                    },
+                });
+                void dcExteriorWorkflowDirector.init();
                 billboardSystem = new AdvertisingBillboardSystem({
                     root: facilityRoot,
                     renderer,
@@ -2197,6 +2232,10 @@ interiorTransition = new FacilityInteriorTransition({
             mccProcessDirector?.dispose();
             mccProcessDirector = null;
         }
+        if (state === 'entering' || state === 'exiting') {
+            dcInteriorWorkflowDirector?.dispose();
+            dcInteriorWorkflowDirector = null;
+        }
         buddyController.setTransitionState(state);
         if (state === 'entering' || state === 'exiting') {
             buddyGuideMarker.visible = false;
@@ -2215,6 +2254,15 @@ interiorTransition = new FacilityInteriorTransition({
                     workstationAssetUrl: ASSETS.models.props.mccTestingWorkstationV2,
                 });
                 void mccProcessDirector.init();
+            }
+            if (interiorTransition?.activeId === 'coldStorageInterior') {
+                dcInteriorWorkflowDirector?.dispose();
+                dcInteriorWorkflowDirector = new DCInteriorWorkflowDirector({
+                    root: interiorRoot,
+                    loader,
+                    propAssetUrl: ASSETS.models.props.dcWorkflow,
+                });
+                void dcInteriorWorkflowDirector.init();
             }
         }
         if (state === 'exterior' && pendingMccDispatch) {
@@ -2640,6 +2688,8 @@ function animate() {
     interiorTransition?.update(playerMesh.position, delta);
     mccProcessDirector?.update(delta, playerMesh.position);
     mccDispatchDirector?.update(delta, playerMesh.position);
+    dcExteriorWorkflowDirector?.update(delta, playerMesh.position);
+    dcInteriorWorkflowDirector?.update(delta, playerMesh.position);
     
     // --- Update VFX ---
     if (vfxFireflies && activeGraphicsProfile.fireflyScale > 0) {
@@ -2764,11 +2814,25 @@ function animate() {
         playerCollider.position,
         playerPositionBeforeDynamicCollision,
     ) ?? false;
+    const hitDCExteriorActor = dcExteriorWorkflowDirector?.resolvePlayerCollision(
+        playerCollider.position,
+        playerPositionBeforeDynamicCollision,
+    ) ?? false;
+    const hitDCInteriorActor = dcInteriorWorkflowDirector?.resolvePlayerCollision(
+        playerCollider.position,
+        playerPositionBeforeDynamicCollision,
+    ) ?? false;
     const hitFarmLifeActor = farmLifeDirector?.resolvePlayerCollision(
         playerCollider.position,
         playerPositionBeforeDynamicCollision,
     ) ?? false;
-    if (hitInteriorActor || hitDispatchTanker || hitFarmLifeActor) {
+    if (
+        hitInteriorActor
+        || hitDispatchTanker
+        || hitDCExteriorActor
+        || hitDCInteriorActor
+        || hitFarmLifeActor
+    ) {
         playerMotion.velocity.x = 0;
         playerMotion.velocity.z = 0;
     }

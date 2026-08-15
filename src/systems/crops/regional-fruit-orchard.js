@@ -701,12 +701,19 @@ export class RegionalFruitOrchard {
 
     prepareBananaMaterial(source) {
         const material = source.clone();
-        const isLeaf = material.name.toLowerCase().includes('leaf');
+        const materialName = material.name.toLowerCase();
+        const isLeaf = materialName.includes('leaf');
+        const isTrunk = materialName.includes('trunk');
+        // The compact GLB intentionally carries no textures, so keep a stable
+        // authored palette here as a runtime safety net. Earlier exports left
+        // the leaf and fruit base colors at glTF's white default.
+        material.color.setHex(isLeaf ? 0x3f9145 : isTrunk ? 0x806a35 : 0xe8c73a);
+        material.metalness = 0;
         material.side = isLeaf ? THREE.DoubleSide : THREE.FrontSide;
         material.transparent = false;
         material.alphaTest = 0;
         material.depthWrite = true;
-        material.roughness = Number.isFinite(material.roughness) ? material.roughness : 0.86;
+        material.roughness = isLeaf ? 0.82 : 0.88;
         if (material.map) material.map.anisotropy = Math.min(4, this.maxAnisotropy);
         return material;
     }
