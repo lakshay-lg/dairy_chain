@@ -61,6 +61,12 @@ import { MapSignpostSystem } from './systems/environment/map-signposts.js';
 import { MCCProcessDirector } from './systems/gameplay/mcc-process.js';
 import { MCCDispatchDirector } from './systems/gameplay/mcc-dispatch.js';
 import { DCExteriorWorkflowDirector, DCInteriorWorkflowDirector } from './systems/gameplay/dc-workflow.js';
+import {
+    MPPDispatchDirector,
+    MPPExteriorWorkflowDirector,
+    MPPInteriorWorkflowDirector,
+    MPP_TO_DC_TRUCK_NAME,
+} from './systems/gameplay/mpp-workflow.js';
 import { FarmLifeDirector } from './systems/gameplay/farm-life.js';
 
 const savedStateStr = localStorage.getItem('farmGameState');
@@ -1382,11 +1388,17 @@ let mapSignpostSystem = null;
 let interiorTransition = null;
 let mccProcessDirector = null;
 let mccDispatchDirector = null;
+let mppExteriorWorkflowDirector = null;
+let mppInteriorWorkflowDirector = null;
+let mppDispatchDirector = null;
 let dcExteriorWorkflowDirector = null;
 let dcInteriorWorkflowDirector = null;
 let farmLifeDirector = null;
 let regionalFruitOrchard = null;
 let pendingMccDispatch = false;
+let mppSampleReady = false;
+let mppPackagingComplete = false;
+let pendingMppDispatch = false;
 // Fires once after the next loadScene() finishes building its collider. Used by
 // the interior exit path to place the player only after the exterior world is
 // actually ready.
@@ -1397,6 +1409,9 @@ window.getBillboardState = (id = null) => billboardSystem?.getState(id) ?? null;
 window.getMapSignpostState = () => mapSignpostSystem?.getState() ?? null;
 window.getMCCProcessState = () => mccProcessDirector?.getDebugState() ?? null;
 window.getMCCDispatchState = () => mccDispatchDirector?.getDebugState() ?? null;
+window.getMPPExteriorWorkflowState = () => mppExteriorWorkflowDirector?.getDebugState() ?? null;
+window.getMPPInteriorWorkflowState = () => mppInteriorWorkflowDirector?.getDebugState() ?? null;
+window.getMPPDispatchState = () => mppDispatchDirector?.getDebugState() ?? null;
 window.getDCExteriorWorkflowState = () => dcExteriorWorkflowDirector?.getDebugState() ?? null;
 window.getDCInteriorWorkflowState = () => dcInteriorWorkflowDirector?.getDebugState() ?? null;
 window.getFarmLifeState = () => farmLifeDirector?.getDebugState() ?? null;
@@ -1404,6 +1419,11 @@ window.getRegionalFruitOrchardState = () => regionalFruitOrchard?.getDebugState(
 window.talkToGrassFarmer = () => farmLifeDirector?.talkToCaretaker() ?? false;
 window.setMCCProcessTimeScale = (value) => mccProcessDirector?.setTimeScale(value) ?? null;
 window.setMCCDispatchTimeScale = (value) => mccDispatchDirector?.setTimeScale(value) ?? null;
+window.setMPPWorkflowTimeScale = (value) => ({
+    exterior: mppExteriorWorkflowDirector?.setTimeScale(value) ?? null,
+    interior: mppInteriorWorkflowDirector?.setTimeScale(value) ?? null,
+    dispatch: mppDispatchDirector?.setTimeScale(value) ?? null,
+});
 window.setDCWorkflowTimeScale = (value) => ({
     exterior: dcExteriorWorkflowDirector?.setTimeScale(value) ?? null,
     interior: dcInteriorWorkflowDirector?.setTimeScale(value) ?? null,
@@ -1696,6 +1716,12 @@ function disposeCurrentEnvironment() {
     mccProcessDirector = null;
     mccDispatchDirector?.dispose();
     mccDispatchDirector = null;
+    mppExteriorWorkflowDirector?.dispose();
+    mppExteriorWorkflowDirector = null;
+    mppInteriorWorkflowDirector?.dispose();
+    mppInteriorWorkflowDirector = null;
+    mppDispatchDirector?.dispose();
+    mppDispatchDirector = null;
     dcExteriorWorkflowDirector?.dispose();
     dcExteriorWorkflowDirector = null;
     dcInteriorWorkflowDirector?.dispose();
@@ -2101,10 +2127,17 @@ function loadScene(filename) {
                         }
                     },
                 });
+                mppExteriorWorkflowDirector = new MPPExteriorWorkflowDirector({
+                    root: facilityRoot,
+                    getMccDispatchState: () => mccDispatchDirector?.getDebugState() ?? null,
+                    onSampleCollected: () => { mppSampleReady = true; },
+                });
                 dcExteriorWorkflowDirector = new DCExteriorWorkflowDirector({
                     root: facilityRoot,
                     loader,
                     propAssetUrl: ASSETS.models.props.dcWorkflow,
+                    getRoadNetwork: () => sceneEditor?.roadEditor?.network ?? null,
+                    incomingTruckName: pendingMppDispatch ? MPP_TO_DC_TRUCK_NAME : null,
                     onCityDeparture: (cityWorld) => {
                         playerMesh.rotation.y = Math.atan2(
                             cityWorld.x - playerMesh.position.x,
@@ -2229,10 +2262,17 @@ interiorTransition = new FacilityInteriorTransition({
     onStateChange: (state) => {
         if (state === 'exiting') {
             if (interiorTransition?.activeId === 'mccInterior') pendingMccDispatch = true;
+            if (interiorTransition?.activeId === 'mppInterior') {
+                mppPackagingComplete = mppPackagingComplete
+                    || Boolean(mppInteriorWorkflowDirector?.getDebugState().packagingComplete);
+                pendingMppDispatch = mppPackagingComplete;
+            }
             mccProcessDirector?.dispose();
             mccProcessDirector = null;
         }
         if (state === 'entering' || state === 'exiting') {
+            mppInteriorWorkflowDirector?.dispose();
+            mppInteriorWorkflowDirector = null;
             dcInteriorWorkflowDirector?.dispose();
             dcInteriorWorkflowDirector = null;
         }
@@ -2255,6 +2295,15 @@ interiorTransition = new FacilityInteriorTransition({
                 });
                 void mccProcessDirector.init();
             }
+            if (interiorTransition?.activeId === 'mppInterior') {
+                mppInteriorWorkflowDirector?.dispose();
+                mppInteriorWorkflowDirector = new MPPInteriorWorkflowDirector({
+                    root: interiorRoot,
+                    sampleReady: mppSampleReady,
+                    onPackagingComplete: () => { mppPackagingComplete = true; },
+                });
+                void mppInteriorWorkflowDirector.init();
+            }
             if (interiorTransition?.activeId === 'coldStorageInterior') {
                 dcInteriorWorkflowDirector?.dispose();
                 dcInteriorWorkflowDirector = new DCInteriorWorkflowDirector({
@@ -2272,6 +2321,17 @@ interiorTransition = new FacilityInteriorTransition({
                 getEnvironmentRoot: () => currentBgScene,
             });
             mccDispatchDirector.arm();
+        }
+        if (state === 'exterior' && pendingMppDispatch) {
+            pendingMppDispatch = false;
+            mppDispatchDirector?.dispose();
+            mppDispatchDirector = new MPPDispatchDirector({
+                getEnvironmentRoot: () => currentBgScene,
+                getRoadNetwork: () => sceneEditor?.roadEditor?.network ?? null,
+                loader,
+                propAssetUrl: ASSETS.models.props.dcWorkflow,
+            });
+            void mppDispatchDirector.arm();
         }
         // Pull the camera boom in while indoors and restore it on the way out.
         const inside = state === 'interior' || state === 'interior-colliders';
@@ -2688,6 +2748,9 @@ function animate() {
     interiorTransition?.update(playerMesh.position, delta);
     mccProcessDirector?.update(delta, playerMesh.position);
     mccDispatchDirector?.update(delta, playerMesh.position);
+    mppExteriorWorkflowDirector?.update(delta, playerMesh.position);
+    mppInteriorWorkflowDirector?.update(delta, playerMesh.position);
+    mppDispatchDirector?.update(delta, playerMesh.position);
     dcExteriorWorkflowDirector?.update(delta, playerMesh.position);
     dcInteriorWorkflowDirector?.update(delta, playerMesh.position);
     
@@ -2814,6 +2877,18 @@ function animate() {
         playerCollider.position,
         playerPositionBeforeDynamicCollision,
     ) ?? false;
+    const hitMPPExteriorActor = mppExteriorWorkflowDirector?.resolvePlayerCollision(
+        playerCollider.position,
+        playerPositionBeforeDynamicCollision,
+    ) ?? false;
+    const hitMPPInteriorActor = mppInteriorWorkflowDirector?.resolvePlayerCollision(
+        playerCollider.position,
+        playerPositionBeforeDynamicCollision,
+    ) ?? false;
+    const hitMPPDispatchTruck = mppDispatchDirector?.resolvePlayerCollision(
+        playerCollider.position,
+        playerPositionBeforeDynamicCollision,
+    ) ?? false;
     const hitDCExteriorActor = dcExteriorWorkflowDirector?.resolvePlayerCollision(
         playerCollider.position,
         playerPositionBeforeDynamicCollision,
@@ -2829,6 +2904,9 @@ function animate() {
     if (
         hitInteriorActor
         || hitDispatchTanker
+        || hitMPPExteriorActor
+        || hitMPPInteriorActor
+        || hitMPPDispatchTruck
         || hitDCExteriorActor
         || hitDCInteriorActor
         || hitFarmLifeActor

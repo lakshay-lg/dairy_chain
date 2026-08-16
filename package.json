@@ -16,6 +16,7 @@
     "test:mobile": "node scripts/mobile-smoke.mjs",
     "test:interior": "node scripts/facility-interior-test.mjs",
     "test:mcc": "node scripts/mcc-process-test.mjs",
+    "test:mpp": "node scripts/mpp-workflow-test.mjs",
     "test:dc": "node scripts/dc-workflow-test.mjs",
     "test:farm-life": "node scripts/farm-life-test.mjs",
     "test:orchard": "node scripts/regional-fruit-orchard-test.mjs",

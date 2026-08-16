@@ -7,6 +7,20 @@ const INTERIOR_FLOOR_Y = 1.22;
 const EXTERIOR_START_DISTANCE = 28;
 const CITY_POSITION = Object.freeze([-105, 0.04, -237]);
 const EXTERIOR_RETURN_ANCHOR = 'COLD_STORAGE_EXTERIOR_RETURN_MAIN';
+const BACKPACK_POSITION = Object.freeze([0, 0.78, -0.34]);
+const BACKPACK_ROTATION = Object.freeze([0, Math.PI, 0]);
+const STORAGE_BOX_SCALE = Object.freeze([0.93, 0.92, 0.94]);
+const INTERIOR_STORAGE_BOX_TEMPLATE = 'DC_INVENTORY_CRATE_01';
+const INTERIOR_COLLIDER_NAMES = Object.freeze([
+    'COLLIDER_DC_LOGISTICS_DESK_BACK',
+    'COLLIDER_DC_LOGISTICS_DESK_RETURN',
+    'COLLIDER_DC_RACK_ROW_01',
+    'COLLIDER_DC_RACK_ROW_02',
+    'COLLIDER_DC_RACK_ROW_03',
+    'COLLIDER_DC_RACK_ROW_04',
+    'COLLIDER_DC_RACK_ROW_05',
+    'COLLIDER_DC_RACK_ROW_06',
+]);
 const _world = new THREE.Vector3();
 const _local = new THREE.Vector3();
 const _target = new THREE.Vector3();
@@ -29,20 +43,34 @@ const INTERIOR = Object.freeze({
     operator1: point(11.15, -6.35),
     operator2: point(9.45, -6.35),
     scanner: new THREE.Vector3(11.15, 2.16, -4.78),
-    deskCrate: new THREE.Vector3(9.6, 2.14, -4.72),
+    deskCrate: new THREE.Vector3(9.6, 2.4, -4.72),
+    bagPacking: new THREE.Vector3(12.15, 2.12, -4.72),
     coldGateOutside: point(1.85, -2.75),
     coldGateInside: point(0.15, -2.75),
-    rackApproaches: Object.freeze([
-        point(-9.15, -3.0),
-        point(-9.15, -6.1),
-        point(-4.15, -6.1),
-        point(-4.15, -9.2),
-    ]),
-    rackPlacements: Object.freeze([
-        new THREE.Vector3(-10.05, 1.53, -3.0),
-        new THREE.Vector3(-10.05, 1.53, -6.1),
-        new THREE.Vector3(-5.25, 1.53, -6.1),
-        new THREE.Vector3(-5.25, 1.53, -9.2),
+    // These are genuine empty bays in the authored cold-room rack grid. Each
+    // placement copies the exact centre/scale convention used by the blue
+    // inventory boxes already present in the room. Approaches stay in aisles.
+    rackSlots: Object.freeze([
+        Object.freeze({
+            id: 'R02_M02_L01',
+            approach: point(-9.35, -6.1),
+            placement: new THREE.Vector3(-10.7, 1.84, -6.1),
+        }),
+        Object.freeze({
+            id: 'R03_M03_L01',
+            approach: point(-8.35, -9.2),
+            placement: new THREE.Vector3(-7, 1.84, -9.2),
+        }),
+        Object.freeze({
+            id: 'R06_M01_L01',
+            approach: point(0.05, -3),
+            placement: new THREE.Vector3(-1.1, 1.84, -3),
+        }),
+        Object.freeze({
+            id: 'R01_M01_L02',
+            approach: point(-13, -3),
+            placement: new THREE.Vector3(-11.8, 3.14, -3),
+        }),
     ]),
     deskProductPositions: Object.freeze([
         new THREE.Vector3(10.05, 2.17, -4.68),
@@ -109,6 +137,162 @@ function dampAngle(current, target, lambda, delta) {
     return current + difference * (1 - Math.exp(-lambda * delta));
 }
 
+function pointInsideExpandedBoxXZ(position, box, radius) {
+    return position.x >= box.minX - radius && position.x <= box.maxX + radius &&
+        position.z >= box.minZ - radius && position.z <= box.maxZ + radius;
+}
+
+function segmentIntersectsExpandedBoxXZ(start, end, box, radius) {
+    const minX = box.minX - radius;
+    const maxX = box.maxX + radius;
+    const minZ = box.minZ - radius;
+    const maxZ = box.maxZ + radius;
+    const startInside = pointInsideExpandedBoxXZ(start, box, radius);
+    const endInside = pointInsideExpandedBoxXZ(end, box, radius);
+    // Allow an actor authored just inside an expanded safety margin to move
+    // out. This is needed for the seated operator behind the L-shaped desk.
+    if (startInside) return endInside;
+    if (endInside) return true;
+
+    const dx = end.x - start.x;
+    const dz = end.z - start.z;
+    let near = 0;
+    let far = 1;
+    const slab = (origin, direction, min, max) => {
+        if (Math.abs(direction) < 1e-8) return origin >= min && origin <= max;
+        let a = (min - origin) / direction;
+        let b = (max - origin) / direction;
+        if (a > b) [a, b] = [b, a];
+        near = Math.max(near, a);
+        far = Math.min(far, b);
+        return near <= far;
+    };
+    return slab(start.x, dx, minX, maxX) && slab(start.z, dz, minZ, maxZ) &&
+        far >= 0 && near <= 1;
+}
+
+function nearestRoadNode(graph, position) {
+    let nearest = null;
+    let nearestDistance = Infinity;
+    for (const node of graph?.nodes ?? []) {
+        const dx = node.pos.x - position.x;
+        const dz = node.pos.z - position.z;
+        const distance = dx * dx + dz * dz;
+        if (distance >= nearestDistance) continue;
+        nearest = node;
+        nearestDistance = distance;
+    }
+    return nearest;
+}
+
+function shortestRoadNodePath(network, start, end) {
+    const graph = network?.graph ?? network;
+    if (!graph?.nodes?.length || !graph?.edges?.length) return null;
+    const source = nearestRoadNode(graph, start);
+    const destination = nearestRoadNode(graph, end);
+    if (!source || !destination) return null;
+
+    const adjacency = new Map(graph.nodes.map((node) => [node.id, []]));
+    for (const edge of graph.edges) {
+        const a = graph.nodes.find((node) => node.id === edge.a);
+        const b = graph.nodes.find((node) => node.id === edge.b);
+        if (!a || !b) continue;
+        const weight = Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z);
+        adjacency.get(a.id)?.push({ id: b.id, weight });
+        adjacency.get(b.id)?.push({ id: a.id, weight });
+    }
+
+    const distance = new Map(graph.nodes.map((node) => [node.id, Infinity]));
+    const previous = new Map();
+    const remaining = new Set(graph.nodes.map((node) => node.id));
+    distance.set(source.id, 0);
+    while (remaining.size) {
+        let current = null;
+        let best = Infinity;
+        for (const id of remaining) {
+            const value = distance.get(id) ?? Infinity;
+            if (value < best) {
+                current = id;
+                best = value;
+            }
+        }
+        if (current == null || best === Infinity) break;
+        remaining.delete(current);
+        if (current === destination.id) break;
+        for (const neighbour of adjacency.get(current) ?? []) {
+            if (!remaining.has(neighbour.id)) continue;
+            const candidate = best + neighbour.weight;
+            if (candidate >= (distance.get(neighbour.id) ?? Infinity)) continue;
+            distance.set(neighbour.id, candidate);
+            previous.set(neighbour.id, current);
+        }
+    }
+    if (source.id !== destination.id && !previous.has(destination.id)) return null;
+
+    const ids = [destination.id];
+    while (ids[0] !== source.id) ids.unshift(previous.get(ids[0]));
+    const byId = new Map(graph.nodes.map((node) => [node.id, node]));
+    return {
+        ids,
+        points: ids.map((id) => byId.get(id).pos.clone()),
+    };
+}
+
+function cylinderBetween(start, end, radius, material, radialSegments = 8) {
+    const direction = end.clone().sub(start);
+    const length = direction.length();
+    const mesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius, radius, length, radialSegments),
+        material,
+    );
+    mesh.position.copy(start).add(end).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
+    return mesh;
+}
+
+function createDeliveryBike() {
+    const bike = new THREE.Group();
+    bike.name = 'DC_RUNTIME_DELIVERY_BIKE';
+    const dark = new THREE.MeshStandardMaterial({ color: 0x17252b, roughness: 0.72, metalness: 0.35 });
+    const frame = new THREE.MeshStandardMaterial({ color: 0x1ca6a8, roughness: 0.5, metalness: 0.42 });
+    const accent = new THREE.MeshStandardMaterial({ color: 0xf0a52f, roughness: 0.58, metalness: 0.18 });
+    const wheelGroups = [];
+    for (const z of [-0.78, 0.78]) {
+        const wheelGroup = new THREE.Group();
+        wheelGroup.position.set(0, 0.38, z);
+        wheelGroup.rotation.y = Math.PI / 2;
+        const tyre = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.055, 6, 18), dark);
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.12, 8), accent);
+        hub.rotation.x = Math.PI / 2;
+        wheelGroup.add(tyre, hub);
+        bike.add(wheelGroup);
+        wheelGroups.push(wheelGroup);
+    }
+    const frameSegments = [
+        [[0, 0.42, -0.72], [0, 0.82, -0.08]],
+        [[0, 0.82, -0.08], [0, 0.42, 0.7]],
+        [[0, 0.42, -0.72], [0, 0.42, 0.7]],
+        [[0, 0.82, -0.08], [0, 1.02, 0.62]],
+    ];
+    for (const [a, b] of frameSegments) {
+        bike.add(cylinderBetween(new THREE.Vector3(...a), new THREE.Vector3(...b), 0.045, frame));
+    }
+    const handlebar = cylinderBetween(
+        new THREE.Vector3(-0.32, 1.03, 0.65),
+        new THREE.Vector3(0.32, 1.03, 0.65),
+        0.035,
+        dark,
+    );
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.09, 0.28), dark);
+    seat.position.set(0, 0.89, -0.15);
+    const battery = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.34, 0.42), accent);
+    battery.position.set(0, 0.62, 0.06);
+    bike.add(handlebar, seat, battery);
+    bike.userData.wheelGroups = wheelGroups;
+    setRuntimeFlags(bike);
+    return bike;
+}
+
 export class DCWorkflowHUD {
     constructor() {
         this.element = document.createElement('div');
@@ -155,7 +339,7 @@ class DCActor {
         this.director = director;
         this.id = id;
         this.radius = radius;
-        this.character = new RiggedCharacter({
+        this.character = this.director.characterFactory({
             name: `DC_RUNTIME_${id}`,
             profile,
             palette,
@@ -170,6 +354,9 @@ class DCActor {
         this.action = 'Idle';
         this.animation = null;
         this.blocked = false;
+        this.riding = false;
+        this.vehicle = null;
+        this.vehicleWheels = [];
     }
 
     setActive(active) {
@@ -184,7 +371,14 @@ class DCActor {
         this.carrying = false;
         this.action = 'Idle';
         this.blocked = false;
+        this.riding = false;
         this.setActive(true);
+    }
+
+    setVehicle(vehicle) {
+        this.vehicle = vehicle;
+        this.vehicleWheels = vehicle?.userData.wheelGroups ?? [];
+        if (vehicle) this.root.add(vehicle);
     }
 
     faceTowards(target, delta) {
@@ -222,6 +416,7 @@ class DCActor {
             return false;
         }
         this.root.position.copy(_target);
+        for (const wheel of this.vehicleWheels) wheel.rotation.z -= step / 0.36;
         this.moving = true;
         this.blocked = false;
         return distance <= step + 0.08;
@@ -229,9 +424,11 @@ class DCActor {
 
     update(delta) {
         if (!this.active) return;
-        const desired = this.moving
-            ? (this.carrying ? 'CarryWalk' : 'Walk')
-            : (this.carrying && this.action === 'Idle' ? 'CarryIdle' : this.action);
+        const desired = this.riding
+            ? 'Sit'
+            : (this.moving
+                ? (this.carrying ? 'CarryWalk' : 'Walk')
+                : (this.carrying && this.action === 'Idle' ? 'CarryIdle' : this.action));
         if (desired !== this.animation) {
             this.animation = desired;
             this.character.setAnimation(desired);
@@ -251,6 +448,9 @@ class DCActor {
     }
 
     dispose() {
+        disposeObject(this.vehicle);
+        this.vehicle = null;
+        this.vehicleWheels = [];
         this.character.dispose();
     }
 }
@@ -324,12 +524,21 @@ class DCSequence {
 }
 
 class DCBaseDirector {
-    constructor({ root, loader, propAssetUrl, hud = new DCWorkflowHUD(), timeScale = 1, groupName }) {
+    constructor({
+        root,
+        loader,
+        propAssetUrl,
+        hud = new DCWorkflowHUD(),
+        timeScale = 1,
+        groupName,
+        characterFactory = (options) => new RiggedCharacter(options),
+    }) {
         this.root = root;
         this.loader = loader;
         this.propAssetUrl = propAssetUrl;
         this.hud = hud;
         this.timeScale = timeScale;
+        this.characterFactory = characterFactory;
         this.group = new THREE.Group();
         this.group.name = groupName;
         this.group.userData.ignoreEditorSelection = true;
@@ -338,6 +547,7 @@ class DCBaseDirector {
         this.actors = new Map();
         this.props = {};
         this.sequences = new Set();
+        this.staticObstacles = [];
         this.localPlayer = new THREE.Vector3(1000, 1000, 1000);
         this.ready = false;
         this.disposed = false;
@@ -373,8 +583,17 @@ class DCBaseDirector {
         prop.position.copy(position);
         prop.rotation.set(0, 0, 0);
         if (rotation) prop.rotation.set(rotation.x, rotation.y, rotation.z);
-        prop.scale.set(1, 1, 1);
         prop.visible = true;
+    }
+
+    attachBackpack(actor, prop) {
+        this.attachToActor(
+            actor,
+            prop,
+            new THREE.Vector3(...BACKPACK_POSITION),
+            new THREE.Euler(...BACKPACK_ROTATION),
+        );
+        actor.carrying = true;
     }
 
     detachToGroup(prop, position, rotation = null) {
@@ -382,16 +601,39 @@ class DCBaseDirector {
         prop.position.copy(position);
         prop.rotation.set(0, 0, 0);
         if (rotation) prop.rotation.set(rotation.x, rotation.y, rotation.z);
-        prop.scale.set(1, 1, 1);
         prop.visible = true;
     }
 
-    canActorMove() {
-        // Actor spacing is controlled by staggered starts and offset lanes. NPC
-        // steering stays non-blocking so neither the shared dock gate nor a
-        // player watching from the activation prompt can deadlock the scene.
-        // Player movement still resolves against every actor and the truck.
-        return true;
+    setStaticObstaclesFromNames(names) {
+        this.staticObstacles = [];
+        this.root.updateMatrixWorld(true);
+        this.group.updateMatrixWorld(true);
+        for (const name of names) {
+            const object = this.root.getObjectByName(name);
+            if (!object) continue;
+            const worldBox = new THREE.Box3().setFromObject(object);
+            if (worldBox.isEmpty()) continue;
+            const localBox = new THREE.Box3();
+            for (const x of [worldBox.min.x, worldBox.max.x]) {
+                for (const y of [worldBox.min.y, worldBox.max.y]) {
+                    for (const z of [worldBox.min.z, worldBox.max.z]) {
+                        localBox.expandByPoint(this.group.worldToLocal(new THREE.Vector3(x, y, z)));
+                    }
+                }
+            }
+            this.staticObstacles.push({
+                id: name,
+                minX: localBox.min.x,
+                maxX: localBox.max.x,
+                minZ: localBox.min.z,
+                maxZ: localBox.max.z,
+            });
+        }
+    }
+
+    canActorMove(actor, target) {
+        return !this.staticObstacles.some((obstacle) =>
+            segmentIntersectsExpandedBoxXZ(actor.root.position, target, obstacle, actor.radius));
     }
 
     updateSequences(delta) {
@@ -430,6 +672,7 @@ class DCBaseDirector {
             moving: actor.moving,
             carrying: actor.carrying,
             blocked: actor.blocked,
+            riding: actor.riding,
         }]));
     }
 
@@ -456,6 +699,7 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
         this.deliveryActive = false;
         this.deliveryCooldown = 0;
         this.productStates = [];
+        this.storageBoxTemplate = null;
     }
 
     async init() {
@@ -479,13 +723,14 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
     }
 
     buildRuntime() {
+        this.setStaticObstaclesFromNames(INTERIOR_COLLIDER_NAMES);
         for (let index = 0; index < 4; index += 1) {
             this.createActor(`worker${index + 1}`, {
                 profile: 'worker',
                 position: INTERIOR.gate.clone().add(new THREE.Vector3((index - 1.5) * 0.42, 0, 0.45)),
                 palette: { accent: index % 2 ? 0xf0aa35 : 0x35b8c8 },
             });
-            this.addProp(`workerCrate${index + 1}`, PROP_NAMES.crate);
+            this.addInteriorStorageBox(`workerCrate${index + 1}`);
         }
 
         const operator1 = this.createActor('operator1Female', {
@@ -514,8 +759,10 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
 
         const scanner = this.addProp('scanner', PROP_NAMES.scanner, INTERIOR.scanner);
         scanner.rotation.y = Math.PI;
-        this.addProp('retrievalCrate', PROP_NAMES.crate).visible = false;
-        this.addProp('deliveryBag', PROP_NAMES.bag).visible = false;
+        this.addInteriorStorageBox('retrievalCrate').visible = false;
+        const deliveryBag = this.addProp('deliveryBag', PROP_NAMES.bag);
+        deliveryBag.scale.setScalar(0.78);
+        deliveryBag.visible = false;
         this.addProp('phone', PROP_NAMES.phone).visible = false;
         this.productStates = PROP_NAMES.products.map((name, index) => {
             const prop = this.addProp(`product${index + 1}`, name);
@@ -524,9 +771,28 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
         });
     }
 
+    addInteriorStorageBox(id) {
+        const template = this.root.getObjectByName(INTERIOR_STORAGE_BOX_TEMPLATE);
+        if (!template) {
+            this.storageBoxTemplate = PROP_NAMES.crate;
+            return this.addProp(id, PROP_NAMES.crate);
+        }
+        const box = template.clone(true);
+        box.name = `DC_RUNTIME_${id}`;
+        box.position.set(0, 0, 0);
+        box.rotation.set(0, 0, 0);
+        box.scale.set(...STORAGE_BOX_SCALE);
+        box.visible = true;
+        setRuntimeFlags(box);
+        this.group.add(box);
+        this.props[id] = box;
+        this.storageBoxTemplate = INTERIOR_STORAGE_BOX_TEMPLATE;
+        return box;
+    }
+
     workerPath(index) {
         const offset = (index - 1.5) * 0.32;
-        const rack = INTERIOR.rackApproaches[index];
+        const rack = INTERIOR.rackSlots[index].approach;
         return [
             point(7.3 + offset, 5.25),
             point(5.4 + offset, 3.9),
@@ -534,7 +800,8 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
             point(1.85, -1.65 + offset),
             INTERIOR.coldGateOutside,
             INTERIOR.coldGateInside,
-            point(rack.x * 0.52, rack.z),
+            point(0.15, -0.65),
+            point(rack.x, -0.65),
             rack,
         ];
     }
@@ -542,7 +809,7 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
     attachWorkerCrate(index) {
         const actor = this.actors.get(`worker${index + 1}`);
         const crate = this.props[`workerCrate${index + 1}`];
-        this.attachToActor(actor, crate, new THREE.Vector3(0, 1.02, 0.5));
+        this.attachToActor(actor, crate, new THREE.Vector3(0, 1.02, 0.45));
         actor.carrying = true;
     }
 
@@ -555,14 +822,14 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
         this.attachWorkerCrate(index);
         const inbound = this.workerPath(index);
         const outbound = [...inbound].reverse();
-        const rackPlacement = INTERIOR.rackPlacements[index];
+        const rackPlacement = INTERIOR.rackSlots[index].placement;
         const sequence = new DCSequence(this, actor, [
             { kind: 'wait', duration: delay, carrying: true },
             { kind: 'move', path: inbound, speed: 1.16, carrying: true },
             {
                 kind: 'wait', duration: 1.0, carrying: true, pose: 'Work', faceTarget: rackPlacement,
                 onEnd: () => {
-                    this.detachToGroup(crate, rackPlacement, new THREE.Euler(0, Math.PI / 2, 0));
+                    this.detachToGroup(crate, rackPlacement);
                     actor.carrying = false;
                 },
             },
@@ -578,13 +845,29 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
 
     operatorRetrievalPath() {
         return [
-            point(9.15, -5.4),
-            point(7.45, -4.2),
+            point(10.15, -6.35),
+            point(14.2, -6.35),
+            point(14.2, -3.65),
+            point(13.5, -3.45),
+            point(7.45, -3.2),
             point(5.1, -3.2),
             INTERIOR.coldGateOutside,
             INTERIOR.coldGateInside,
-            point(-2.2, -3.2),
-            point(-4.15, -6.1),
+            point(0.15, -0.65),
+            point(-4.15, -0.65),
+            point(-4.15, -9.2),
+        ];
+    }
+
+    operatorReturnPath() {
+        return [
+            point(-4.15, -0.65),
+            point(0.15, -0.65),
+            INTERIOR.coldGateInside,
+            INTERIOR.coldGateOutside,
+            point(5.1, -3.2),
+            point(7.45, -3.2),
+            point(10.2, -3.75),
         ];
     }
 
@@ -593,7 +876,7 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
         const crate = this.props.retrievalCrate;
         this.operatorCrateReady = false;
         const inbound = this.operatorRetrievalPath();
-        const outbound = [...inbound].reverse();
+        const outbound = this.operatorReturnPath();
         const sequence = new DCSequence(this, actor, [
             {
                 kind: 'move', path: inbound, speed: 1.28,
@@ -601,11 +884,10 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
                 detail: 'The male desk operator is retrieving the delivery order from cold storage.',
             },
             {
-                kind: 'wait', duration: 0.9, pose: 'Work', faceTarget: INTERIOR.rackPlacements[2],
+                kind: 'wait', duration: 0.9, pose: 'Work', faceTarget: INTERIOR.rackSlots[1].placement,
                 onEnd: () => this.attachToActor(actor, crate, new THREE.Vector3(0, 1.02, 0.5)),
             },
             { kind: 'move', path: outbound, speed: 1.14, carrying: true },
-            { kind: 'move', path: [point(9.2, -5.2)], speed: 1.05, carrying: true },
             {
                 kind: 'wait', duration: 1.0, pose: 'Work', carrying: true, faceTarget: INTERIOR.deskCrate,
                 label: 'ORDER CRATE AT RECEPTION',
@@ -680,7 +962,7 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
         operator2.action = 'Sit';
         crate.visible = false;
         phone.visible = false;
-        this.attachToActor(delivery, bag, new THREE.Vector3(-0.43, 0.68, -0.08));
+        this.attachBackpack(delivery, bag);
         this.productStates.forEach(({ prop }) => { prop.visible = false; });
 
         const entryPath = [
@@ -724,12 +1006,14 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
                 kind: 'wait', duration: 0.9, pose: 'Inspect', faceTarget: INTERIOR.deskCrate,
                 label: 'ORDER CHECK COMPLETE',
                 detail: 'Milk, yogurt, butter, cheese, and lassi are ready for packing.',
+                onEnd: () => this.detachToGroup(bag, INTERIOR.bagPacking),
             },
             ...this.productStates.map((state, index) => this.productTransferStage(state, index, true)),
             {
                 kind: 'wait', duration: 0.7, pose: 'CarryIdle', carrying: true,
                 label: 'DELIVERY BAG PACKED',
                 detail: 'All products are secured in the insulated delivery bag.',
+                onStart: () => this.attachBackpack(delivery, bag),
             },
             {
                 kind: 'move', path: exitPath, speed: 1.42, carrying: true,
@@ -767,12 +1051,18 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
             workerCount: [...this.actors.keys()].filter((id) => id.startsWith('worker')).length,
             deskOperators: { female: 1, male: 1 },
             deliveryBoyCount: this.actors.has('deliveryBoy') ? 1 : 0,
+            backpackAttached: this.props.deliveryBag?.parent === this.actors.get('deliveryBoy')?.root &&
+                Math.abs(this.props.deliveryBag.position.x) < 0.001 && this.props.deliveryBag.position.z < 0,
             completedWorkerTrips: this.completedWorkerTrips,
             completedDeliveryCycles: this.completedDeliveryCycles,
             deliveryActive: this.deliveryActive,
             operatorCrateReady: this.operatorCrateReady,
             productCount: this.productStates.length,
             mixedProducts: ['milk', 'yogurt', 'butter', 'cheese', 'lassi'],
+            storageBoxTemplate: this.storageBoxTemplate,
+            rackSlotIds: INTERIOR.rackSlots.map((slot) => slot.id),
+            rackPlacements: INTERIOR.rackSlots.map((slot) => slot.placement.toArray()),
+            staticObstacleCount: this.staticObstacles.length,
             status: { ...this.status },
             actors: this.actorDebug(),
             dynamicObstacleCount: this.getDynamicObstacles().length,
@@ -781,9 +1071,12 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
 }
 
 export class DCExteriorWorkflowDirector extends DCBaseDirector {
-    constructor({ onCityDeparture = null, ...options }) {
+    constructor({ onCityDeparture = null, getRoadNetwork = null, incomingTruckName = null, ...options }) {
         super({ ...options, groupName: 'DC_EXTERIOR_WORKFLOW_RUNTIME' });
         this.onCityDeparture = onCityDeparture;
+        this.getRoadNetwork = getRoadNetwork;
+        this.incomingTruckName = incomingTruckName;
+        this.adoptedIncomingTruck = false;
         this.installed = false;
         this.started = false;
         this.completedCrates = 0;
@@ -791,6 +1084,8 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         this.deliveryReachedCity = false;
         this.crateQueue = [];
         this.gate = null;
+        this.deliveryRouteNodeIds = [];
+        this.deliveryRoute = [];
         this.hud.hide();
     }
 
@@ -810,6 +1105,21 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         if (this.installed || !this.source) return this.installed;
         this.gate = this.root.getObjectByName('COLD_STORAGE_GATE_ENTRY_TRIGGER');
         if (!this.gate) return false;
+        const incomingTruck = this.incomingTruckName
+            ? this.root.getObjectByName(this.incomingTruckName)
+            : null;
+        if (this.incomingTruckName && !incomingTruck) return false;
+        const incomingCrates = [];
+        if (incomingTruck) {
+            for (let index = 0; index < 6; index += 1) {
+                const row = Math.floor(index / 2) + 1;
+                const side = index % 2 + 1;
+                const slot = incomingTruck.getObjectByName(`DC_TRUCK_CRATE_SLOT_${row}_${side}`);
+                const crate = slot?.children.find((child) => child.name.startsWith('MPP_TO_DC_CRATE_'));
+                if (!crate) return false;
+                incomingCrates.push(crate);
+            }
+        }
         this.root.updateMatrixWorld(true);
         this.gate.updateWorldMatrix(true, false);
         this.gate.getWorldPosition(_world);
@@ -826,17 +1136,25 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         this.group.quaternion.copy(_parentQuaternion.multiply(_worldQuaternion));
         this.group.updateMatrixWorld(true);
 
-        const truck = this.addProp('truck', PROP_NAMES.truck, exteriorPoint(0, 5.0));
-        for (let index = 0; index < 6; index += 1) {
-            const crate = this.addProp(`truckCrate${index + 1}`, PROP_NAMES.crate);
-            const row = Math.floor(index / 2) + 1;
-            const side = index % 2 + 1;
-            const slot = truck.getObjectByName(`DC_TRUCK_CRATE_SLOT_${row}_${side}`);
-            if (!slot) throw new Error(`[dc-workflow] truck slot ${row}_${side} is missing`);
-            slot.add(crate);
-            crate.position.set(0, 0, 0);
-            crate.rotation.set(0, 0, 0);
-            this.crateQueue.push(crate);
+        let truck = incomingTruck;
+        if (truck) {
+            this.group.attach(truck);
+            this.props.truck = truck;
+            this.adoptedIncomingTruck = true;
+            this.crateQueue.push(...incomingCrates);
+        } else {
+            truck = this.addProp('truck', PROP_NAMES.truck, exteriorPoint(0, 5.0));
+            for (let index = 0; index < 6; index += 1) {
+                const crate = this.addProp(`truckCrate${index + 1}`, PROP_NAMES.crate);
+                const row = Math.floor(index / 2) + 1;
+                const side = index % 2 + 1;
+                const slot = truck.getObjectByName(`DC_TRUCK_CRATE_SLOT_${row}_${side}`);
+                if (!slot) throw new Error(`[dc-workflow] truck slot ${row}_${side} is missing`);
+                slot.add(crate);
+                crate.position.set(0, 0, 0);
+                crate.rotation.set(0, 0, 0);
+                this.crateQueue.push(crate);
+            }
         }
 
         for (let index = 0; index < 4; index += 1) {
@@ -849,17 +1167,20 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         }
         const delivery = this.createActor('cityDeliveryBoy', {
             profile: 'buddy',
-            position: exteriorPoint(2.4, 7.4),
-            radius: 0.4,
+            position: exteriorPoint(0, 0),
+            radius: 0.82,
             palette: { top: 0xf19a35, topSecondary: 0x24596d, accent: 0xf0c64f },
         });
+        delivery.setActive(false);
         const bag = this.addProp('cityDeliveryBag', PROP_NAMES.bag);
-        this.attachToActor(delivery, bag, new THREE.Vector3(-0.43, 0.68, -0.08));
-        delivery.carrying = true;
+        bag.scale.setScalar(0.78);
+        this.attachBackpack(delivery, bag);
+        const bike = createDeliveryBike();
+        delivery.setVehicle(bike);
+        this.props.deliveryBike = bike;
 
         this.installed = true;
         this.ready = true;
-        this.startCityDeparture();
         return true;
     }
 
@@ -870,19 +1191,28 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
     }
 
     startCityDeparture() {
+        if (this.deliveryDeparted) return true;
+        const network = this.getRoadNetwork?.();
+        if (!network) return false;
+        this.gate.getWorldPosition(_start);
+        this.root.worldToLocal(_start);
+        _end.fromArray(CITY_POSITION);
+        const roadPath = shortestRoadNodePath(network, _start, _end);
+        if (!roadPath?.points?.length) return false;
+
+        this.deliveryRouteNodeIds = [...roadPath.ids];
+        this.deliveryRoute = roadPath.points.map((roadPoint) => {
+            _world.copy(roadPoint);
+            this.root.localToWorld(_world);
+            return this.group.worldToLocal(_world.clone());
+        });
         const actor = this.actors.get('cityDeliveryBoy');
-        const city = this.cityLocalPosition();
-        city.y = 0;
-        const route = [
-            exteriorPoint(2.4, 7.4),
-            exteriorPoint(7, 5),
-            exteriorPoint(18, -3),
-            exteriorPoint(42, -24),
-            city,
-        ];
+        actor.reset(this.deliveryRoute[0], 0);
+        actor.riding = true;
+        actor.carrying = true;
         const sequence = new DCSequence(this, actor, [
             { kind: 'wait', duration: 1.6, carrying: true },
-            { kind: 'move', path: route, speed: 5.2, carrying: true },
+            { kind: 'move', path: this.deliveryRoute, speed: 7.2, carrying: true },
         ], () => {
             actor.setActive(false);
             this.deliveryReachedCity = true;
@@ -946,6 +1276,7 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         const dt = Math.min(Math.max(delta, 0), 0.1) * this.timeScale;
         this.updatePlayerLocal(playerPosition);
         if (!this.started && this.localPlayer.length() <= EXTERIOR_START_DISTANCE) this.beginUnloading();
+        if (this.started && !this.deliveryDeparted) this.startCityDeparture();
         this.updateSequences(dt);
         this.updateActors(dt);
     }
@@ -965,9 +1296,17 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
             ready: this.ready,
             propsLoaded: Boolean(this.source),
             installed: this.installed,
+            incomingTruckName: this.incomingTruckName,
+            adoptedIncomingTruck: this.adoptedIncomingTruck,
             started: this.started,
             workerCount: [...this.actors.keys()].filter((id) => id.startsWith('unloader')).length,
             deliveryBoyCount: this.actors.has('cityDeliveryBoy') ? 1 : 0,
+            deliveryVehicle: this.props.deliveryBike?.name ?? null,
+            deliveryBackpackAttached: this.props.cityDeliveryBag?.parent === this.actors.get('cityDeliveryBoy')?.root &&
+                Math.abs(this.props.cityDeliveryBag.position.x) < 0.001 && this.props.cityDeliveryBag.position.z < 0,
+            roadConstrainedDelivery: this.deliveryRouteNodeIds.length > 1,
+            deliveryRouteNodeIds: [...this.deliveryRouteNodeIds],
+            deliveryRoutePointCount: this.deliveryRoute.length,
             crateCapacity: 6,
             remainingCrates: this.crateQueue.length,
             completedCrates: this.completedCrates,

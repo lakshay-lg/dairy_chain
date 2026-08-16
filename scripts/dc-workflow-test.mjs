@@ -4,6 +4,15 @@ import puppeteer from 'puppeteer';
 import { createStaticServer } from './dev-server.mjs';
 import { ASSETS } from '../src/config/assets.js';
 
+function readGlbJson(path) {
+    const bytes = fs.readFileSync(path);
+    const jsonLength = bytes.readUInt32LE(12);
+    return {
+        bytes,
+        json: JSON.parse(bytes.subarray(20, 20 + jsonLength).toString('utf8')),
+    };
+}
+
 const assetPath = 'public/assets/models/props/dc_workflow_props.glb';
 assert.equal(
     ASSETS.models.props.dcWorkflow,
@@ -11,9 +20,7 @@ assert.equal(
     'the DC workflow prop library must stay registered in the shared asset manifest',
 );
 
-const buffer = fs.readFileSync(assetPath);
-const jsonLength = buffer.readUInt32LE(12);
-const gltf = JSON.parse(buffer.subarray(20, 20 + jsonLength).toString('utf8'));
+const { bytes: buffer, json: gltf } = readGlbJson(assetPath);
 const nodeNames = new Set((gltf.nodes ?? []).map((node) => node.name));
 for (const name of [
     'DC_PROP_FLATBED_TRUCK__ROOT',
@@ -42,6 +49,35 @@ const triangles = (gltf.meshes ?? []).reduce((sum, mesh) => sum + mesh.primitive
 assert(triangles < 8_000, `DC prop library exceeds its 8k triangle budget: ${triangles}`);
 assert(buffer.byteLength < 700_000, `DC prop library exceeds its 700 KB budget: ${buffer.byteLength}`);
 
+// Verify the real facility metadata without loading its large visual/core GLBs
+// into Chromium. The browser simulation below uses tiny boxes at these same
+// authored coordinates, keeping this default regression laptop-friendly.
+const { json: interiorVisualGltf } = readGlbJson('public/assets/models/facilities/cold_storage_dc_interior.glb');
+const { json: interiorCoreGltf } = readGlbJson('public/assets/models/facilities/cold_storage_dc_interior_core.glb');
+const interiorVisualNodes = new Map((interiorVisualGltf.nodes ?? []).map((node) => [node.name, node]));
+const interiorCoreNodeNames = new Set((interiorCoreGltf.nodes ?? []).map((node) => node.name));
+assert(interiorVisualNodes.has('DC_INVENTORY_CRATE_01'), 'the cold room must retain its inventory-box template');
+for (const [name, position] of [
+    ['DC_RACK_ROW_02_MODULE_02', [-10.7, 3.6, -6.1]],
+    ['DC_RACK_ROW_03_MODULE_03', [-7, 3.6, -9.2]],
+    ['DC_RACK_ROW_06_MODULE_01', [-1.1, 3.6, -3]],
+    ['DC_RACK_ROW_01_MODULE_01', [-11.8, 3.6, -3]],
+]) {
+    const node = interiorVisualNodes.get(name);
+    assert(node, `the cold room is missing rack bay ${name}`);
+    assert(node.translation.every((value, index) => Math.abs(value - position[index]) < 0.01), `${name} moved away from its authored rack grid`);
+}
+for (const name of [
+    'COLLIDER_DC_LOGISTICS_DESK_BACK',
+    'COLLIDER_DC_LOGISTICS_DESK_RETURN',
+    'COLLIDER_DC_RACK_ROW_01',
+    'COLLIDER_DC_RACK_ROW_02',
+    'COLLIDER_DC_RACK_ROW_03',
+    'COLLIDER_DC_RACK_ROW_04',
+    'COLLIDER_DC_RACK_ROW_05',
+    'COLLIDER_DC_RACK_ROW_06',
+]) assert(interiorCoreNodeNames.has(name), `the cold-room core is missing ${name}`);
+
 const externalBaseUrl = process.env.DC_TEST_BASE_URL?.replace(/\/$/, '') ?? null;
 const server = externalBaseUrl ? null : createStaticServer(process.cwd());
 if (server) {
@@ -55,7 +91,18 @@ const baseUrl = externalBaseUrl ?? `http://127.0.0.1:${server.address().port}`;
 const failures = [];
 let browser;
 try {
-    browser = await puppeteer.launch({ headless: true, timeout: 120_000, args: ['--no-sandbox'] });
+    const installedChromium = [
+        process.env.PUPPETEER_EXECUTABLE_PATH,
+        '/usr/bin/google-chrome',
+        '/usr/bin/google-chrome-stable',
+        '/home/lakshay/.cache/ms-playwright/chromium-1228/chrome-linux64/chrome',
+    ].find((path) => path && fs.existsSync(path));
+    browser = await puppeteer.launch({
+        headless: true,
+        timeout: 120_000,
+        executablePath: installedChromium,
+        args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    });
     const page = await browser.newPage();
     page.on('pageerror', (error) => failures.push(`page error: ${error.message}`));
     await page.goto(`${baseUrl}/scripts/fixtures/river-geometry.html`, {
@@ -74,23 +121,60 @@ try {
             dispose: () => {},
         });
         const farPlayer = new THREE.Vector3(1000, 1, 1000);
+        const characterFactory = ({ name }) => {
+            const group = new THREE.Group();
+            group.name = `${name}_TEST_DOUBLE`;
+            return {
+                group,
+                whenReady: async () => {},
+                setAnimation: () => true,
+                update: () => {},
+                dispose: () => group.removeFromParent(),
+            };
+        };
+        const addCollider = (root, name, position, size) => {
+            const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size));
+            mesh.name = name;
+            mesh.position.fromArray(position);
+            root.add(mesh);
+        };
 
         const interiorRoot = new THREE.Group();
+        const interiorLoader = new GLTFLoader();
+        const inventoryBox = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.5775, 0.75));
+        inventoryBox.name = 'DC_INVENTORY_CRATE_01';
+        inventoryBox.position.set(-11.8, 1.84, -3);
+        interiorRoot.add(inventoryBox);
+        addCollider(interiorRoot, 'COLLIDER_DC_LOGISTICS_DESK_BACK', [10.855731, 1.65, -5.034663], [5.55, 0.92, 1.18]);
+        addCollider(interiorRoot, 'COLLIDER_DC_LOGISTICS_DESK_RETURN', [8.705731, 1.65, -7.014662], [1.22, 0.92, 2.85]);
+        for (const [index, x] of [-11.8, -10.7, -7, -5.9, -2.2, -1.1].entries()) {
+            addCollider(interiorRoot, `COLLIDER_DC_RACK_ROW_0${index + 1}`, [x, 3.62, -6.1], [1.08, 4.88, 9.45]);
+        }
         const interior = new DCInteriorWorkflowDirector({
             root: interiorRoot,
-            loader: new GLTFLoader(),
+            loader: interiorLoader,
             propAssetUrl: '/public/assets/models/props/dc_workflow_props.glb',
             hud: hud(),
-            timeScale: 20,
+            timeScale: 60,
+            characterFactory,
         });
         await interior.init();
         let interiorFrames = 0;
-        for (; interiorFrames < 12_000; interiorFrames += 1) {
+        for (; interiorFrames < 3_000; interiorFrames += 1) {
             interior.update(1 / 60, farPlayer);
             if (interior.completedWorkerTrips >= 4 && interior.completedDeliveryCycles >= 1) break;
+            if (interiorFrames % 100 === 0) await new Promise((resolve) => setTimeout(resolve, 1));
         }
         const interiorState = interior.getDebugState();
         const productRoots = interior.productStates.map(({ prop }) => prop.name);
+        const worker = interior.actors.get('worker1');
+        const workerPosition = worker.root.position.clone();
+        worker.root.position.set(10.8, 1.22, -3.5);
+        const deskCrossingBlocked = !interior.canActorMove(
+            worker,
+            new THREE.Vector3(10.8, 1.22, -5),
+        );
+        worker.root.position.copy(workerPosition);
         const hasInteriorCollision = interior.resolvePlayerCollision(
             interior.actors.get('operator1Female').root.position.clone(),
             new THREE.Vector3(11.15, 1.22, -8),
@@ -109,19 +193,37 @@ try {
         exteriorRoot.add(returnAnchor);
         exteriorRoot.updateMatrixWorld(true);
 
+        const roadNodes = [
+            { id: 100, pos: new THREE.Vector3(0, 0.025, 0) },
+            { id: 101, pos: new THREE.Vector3(-38, 0.025, -72) },
+            { id: 102, pos: new THREE.Vector3(-105, 0.04, -237) },
+        ];
+        const roadNetwork = {
+            graph: {
+                nodes: roadNodes,
+                edges: [
+                    { id: 0, a: 100, b: 101, style: 'curved', bridge: false },
+                    { id: 1, a: 101, b: 102, style: 'straight', bridge: false },
+                ],
+            },
+        };
+
         const exterior = new DCExteriorWorkflowDirector({
             root: exteriorRoot,
             loader: new GLTFLoader(),
             propAssetUrl: '/public/assets/models/props/dc_workflow_props.glb',
             hud: hud(),
-            timeScale: 20,
+            timeScale: 60,
+            getRoadNetwork: () => roadNetwork,
+            characterFactory,
         });
         await exterior.init();
         const nearGate = gate.getWorldPosition(new THREE.Vector3());
         let exteriorFrames = 0;
-        for (; exteriorFrames < 12_000; exteriorFrames += 1) {
+        for (; exteriorFrames < 3_000; exteriorFrames += 1) {
             exterior.update(1 / 60, nearGate);
             if (exterior.completedCrates === 6 && exterior.deliveryReachedCity) break;
+            if (exteriorFrames % 100 === 0) await new Promise((resolve) => setTimeout(resolve, 1));
         }
         const exteriorState = exterior.getDebugState();
         const installedTruck = Boolean(exterior.props.truck);
@@ -135,6 +237,7 @@ try {
             interiorFrames,
             interiorState,
             productRoots,
+            deskCrossingBlocked,
             hasInteriorCollision,
             exteriorFrames,
             exteriorState,
@@ -148,6 +251,7 @@ try {
     assert.equal(result.interiorState.workerCount, 4, 'the receiving team should contain four workers');
     assert.deepEqual(result.interiorState.deskOperators, { female: 1, male: 1 }, 'reception should retain its two distinct operators');
     assert.equal(result.interiorState.deliveryBoyCount, 1, 'only one delivery boy should be spawned inside');
+    assert.equal(result.interiorState.backpackAttached, true, 'the delivery bag should be centred behind the interior courier');
     assert(result.interiorState.completedWorkerTrips >= 4, 'all four workers should reach a cold-room rack and return');
     assert(result.interiorState.completedDeliveryCycles >= 1, 'the QR/order collection sequence should complete');
     assert.deepEqual(
@@ -156,12 +260,28 @@ try {
         'the order must contain mixed dairy products rather than milk only',
     );
     assert.equal(result.productRoots.length, 5, 'exactly five reusable product props should be active');
+    assert.equal(
+        result.interiorState.storageBoxTemplate,
+        'DC_INVENTORY_CRATE_01',
+        'incoming containers should clone the existing cold-room inventory box',
+    );
+    assert.deepEqual(
+        result.interiorState.rackSlotIds,
+        ['R02_M02_L01', 'R03_M03_L01', 'R06_M01_L01', 'R01_M01_L02'],
+        'incoming boxes should occupy explicit empty rack bays',
+    );
+    assert.equal(result.interiorState.staticObstacleCount, 8, 'the desk and six rack rows should block NPC movement');
+    assert.equal(result.deskCrossingBlocked, true, 'an NPC path must not cross the logistics desk');
     assert.equal(result.hasInteriorCollision, true, 'interior actors should participate in dynamic collision');
 
     assert.equal(result.exteriorState.ready, true, 'the exterior workflow should install at the streamed DC gate');
     assert.equal(result.exteriorState.started, true, 'approaching the gate should start unloading');
     assert.equal(result.exteriorState.workerCount, 4, 'the exterior should contain four unloaders, without duplicate teams');
     assert.equal(result.exteriorState.deliveryBoyCount, 1, 'only one city-bound delivery boy should be spawned');
+    assert.equal(result.exteriorState.deliveryVehicle, 'DC_RUNTIME_DELIVERY_BIKE', 'the courier should ride a delivery bike');
+    assert.equal(result.exteriorState.deliveryBackpackAttached, true, 'the city courier should wear the bag on his back');
+    assert.equal(result.exteriorState.roadConstrainedDelivery, true, 'the delivery route should come from the authored road graph');
+    assert.deepEqual(result.exteriorState.deliveryRouteNodeIds, [100, 101, 102], 'the courier should follow the connected road nodes in order');
     assert.equal(result.exteriorState.completedCrates, 6, 'each of the six truck crates should be unloaded exactly once');
     assert.equal(result.exteriorState.remainingCrates, 0, 'no reserved crate should remain in the truck queue');
     assert.equal(result.exteriorState.deliveryReachedCity, true, 'the delivery boy should complete the city route');
