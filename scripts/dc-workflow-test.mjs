@@ -175,6 +175,12 @@ try {
             new THREE.Vector3(10.8, 1.22, -5),
         );
         worker.root.position.copy(workerPosition);
+        const operator2 = interior.actors.get('operator2Male');
+        operator2.reset(new THREE.Vector3(9.45, 1.22, -6.35), Math.PI);
+        const operatorDeskEscapeAllowed = interior.canActorMove(
+            operator2,
+            new THREE.Vector3(9.45 + 1.28 / 60, 1.22, -6.35),
+        );
         const hasInteriorCollision = interior.resolvePlayerCollision(
             interior.actors.get('operator1Female').root.position.clone(),
             new THREE.Vector3(11.15, 1.22, -8),
@@ -238,6 +244,7 @@ try {
             interiorState,
             productRoots,
             deskCrossingBlocked,
+            operatorDeskEscapeAllowed,
             hasInteriorCollision,
             exteriorFrames,
             exteriorState,
@@ -272,6 +279,7 @@ try {
     );
     assert.equal(result.interiorState.staticObstacleCount, 8, 'the desk and six rack rows should block NPC movement');
     assert.equal(result.deskCrossingBlocked, true, 'an NPC path must not cross the logistics desk');
+    assert.equal(result.operatorDeskEscapeAllowed, true, 'Operator 2 must be able to leave the desk margin at a normal 60 FPS step');
     assert.equal(result.hasInteriorCollision, true, 'interior actors should participate in dynamic collision');
 
     assert.equal(result.exteriorState.ready, true, 'the exterior workflow should install at the streamed DC gate');

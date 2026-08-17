@@ -142,6 +142,19 @@ function pointInsideExpandedBoxXZ(position, box, radius) {
         position.z >= box.minZ - radius && position.z <= box.maxZ + radius;
 }
 
+function expandedBoxPenetrationXZ(position, box, radius) {
+    const minX = box.minX - radius;
+    const maxX = box.maxX + radius;
+    const minZ = box.minZ - radius;
+    const maxZ = box.maxZ + radius;
+    return Math.min(
+        position.x - minX,
+        maxX - position.x,
+        position.z - minZ,
+        maxZ - position.z,
+    );
+}
+
 function segmentIntersectsExpandedBoxXZ(start, end, box, radius) {
     const minX = box.minX - radius;
     const maxX = box.maxX + radius;
@@ -149,9 +162,15 @@ function segmentIntersectsExpandedBoxXZ(start, end, box, radius) {
     const maxZ = box.maxZ + radius;
     const startInside = pointInsideExpandedBoxXZ(start, box, radius);
     const endInside = pointInsideExpandedBoxXZ(end, box, radius);
-    // Allow an actor authored just inside an expanded safety margin to move
-    // out. This is needed for the seated operator behind the L-shaped desk.
-    if (startInside) return endInside;
+    // Allow an actor authored just inside an expanded safety margin to escape
+    // over several normal-sized frames. The previous all-or-nothing check only
+    // worked when an accelerated test jumped outside the margin in one frame,
+    // leaving Operator 2 permanently seated during real-time play.
+    if (startInside) {
+        if (!endInside) return false;
+        return expandedBoxPenetrationXZ(end, box, radius) >=
+            expandedBoxPenetrationXZ(start, box, radius) - 1e-6;
+    }
     if (endInside) return true;
 
     const dx = end.x - start.x;
