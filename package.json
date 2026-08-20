@@ -15,6 +15,7 @@
     "test:graphics": "node scripts/graphics-quality-test.mjs",
     "test:mobile": "node scripts/mobile-smoke.mjs",
     "test:interior": "node scripts/facility-interior-test.mjs",
+    "test:facility-doors": "node scripts/facility-door-interaction-test.mjs",
     "test:mcc": "node scripts/mcc-process-test.mjs",
     "test:mpp": "node scripts/mpp-workflow-test.mjs",
     "test:dc": "node scripts/dc-workflow-test.mjs",

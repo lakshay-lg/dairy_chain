@@ -21,6 +21,18 @@ for (const name of [
     'MPP_COLD_RACK_V2_ROW_05',
 ]) assert(interiorNames.has(name), `MPP interior is missing authored workflow anchor ${name}`);
 
+const crateNode = interiorGltf.nodes.find((node) => node.name === 'MPP_CRATE_INSTANCE_SOURCE');
+const crateMesh = interiorGltf.meshes?.[crateNode?.mesh];
+const cratePositionCount = (crateMesh?.primitives ?? []).reduce((sum, primitive) => (
+    sum + (interiorGltf.accessors?.[primitive.attributes?.POSITION]?.count ?? 0)
+), 0);
+const crateMaterialNames = (crateMesh?.primitives ?? []).map((primitive) => (
+    interiorGltf.materials?.[primitive.material]?.name
+));
+assert(cratePositionCount > 800, 'the packaging crate should use the detailed cold-room crate geometry');
+assert(crateMaterialNames.includes('MPP_MAT_ColdCrateBlueV2'), 'the packaging crate should use the cold-room crate material');
+assert(crateMaterialNames.includes('MPP_MAT_ColdPalletV2'), 'the packaging crate should retain its matching pallet base');
+
 const exteriorGltf = readGlbJson('public/assets/models/facilities/mpp_exterior_core.glb');
 const exteriorNames = new Set((exteriorGltf.nodes ?? []).map((node) => node.name));
 for (const name of ['MPP_GATE_ENTRY_TRIGGER', 'MPP_EXTERIOR_RETURN_MAIN']) {
@@ -108,6 +120,13 @@ try {
         const interiorRoot = new THREE.Group();
         interiorRoot.add(namedGroup('MPP_CRATE_INSTANCE_SOURCE'));
         interiorRoot.add(namedGroup('MPP_POUCH_SAMPLE_01'));
+        const routeObstacle = new THREE.Mesh(
+            new THREE.BoxGeometry(5, 3, 5),
+            new THREE.MeshBasicMaterial(),
+        );
+        routeObstacle.name = 'MPP_TEST_ROUTE_OBSTACLE';
+        routeObstacle.position.set(75, 1.5, 12);
+        interiorRoot.add(routeObstacle);
         const interior = new MPPInteriorWorkflowDirector({
             root: interiorRoot,
             hud: hud(),
@@ -210,7 +229,21 @@ try {
         femaleSupervisors: 2,
         packagingWorkers: 3,
     }, 'MPP staffing should stay within the reference counts');
-    assert.equal(new Set(result.coldCratePositions.map(([x, , z]) => `${x}:${z}`)).size, 3, 'each crate should use a different aisle placement');
+    assert.deepEqual(result.coldCratePositions.map(([x, y, z]) => [
+        Number(x.toFixed(3)),
+        Number(y.toFixed(3)),
+        Number(z.toFixed(3)),
+    ]), [
+        [-33.125, 1.148, -12.5],
+        [-29.755, 1.148, -6.25],
+        [-37.255, 1.148, 0],
+    ], 'filled crates should align with the three verified empty cold-room rack slots');
+    assert(result.interiorState.sampleCarrierSize.every((value) => value < 0.55), 'the QA sample carrier should remain hand-sized');
+    assert(result.interiorState.sampleCarrierSize.every((value) => value > 0.1), 'the QA sample carrier should remain visible and usable');
+    assert(result.interiorState.navigation.triangleCount > 0, 'the interior navigator should index solid equipment');
+    assert.equal(result.interiorState.navigation.failedRouteCount, 0, 'every worker route should have a collision-free solution');
+    assert(result.interiorState.navigation.routes.some((route) => route.points.length > 1), 'a blocked direct path should detour around equipment');
+    assert(result.interiorState.navigation.minimumActorClearance >= -0.001, 'active workers should never overlap each other');
     assert.equal(result.dispatchState.state, 'arrived', 'the flatbed should reach the DC gate');
     assert.equal(result.dispatchState.roadConstrained, true, 'the flatbed should use the road graph');
     assert.equal(result.dispatchState.crateCount, 6, 'the flatbed should carry six crates');

@@ -1208,6 +1208,40 @@ const loader = new GLTFLoader();
 loader.setDRACOLoader(dracoLoader);
 
 const facilityAssets = ASSETS.models.facilities;
+const FACILITY_DOOR_ANCHOR_PREFIX = 'FACILITY_DOOR_INTERACTION_';
+
+function prepareFacilityExteriorInteractions(root) {
+    for (const [id, assets] of Object.entries(facilityAssets)) {
+        const contract = assets.contract;
+        if (!contract?.exteriorEntryTrigger || !contract.exteriorDoorPosition) continue;
+
+        for (const name of contract.hiddenExteriorNames ?? []) {
+            root.traverse((object) => {
+                if (object.name !== name) return;
+                object.visible = false;
+                object.userData.ignoreCollision = true;
+            });
+        }
+
+        const legacyMarker = root.getObjectByName(contract.exteriorEntryTrigger);
+        if (!legacyMarker?.parent) {
+            interiorTransition?.watchEntryTrigger(id, null);
+            continue;
+        }
+        const anchorName = `${FACILITY_DOOR_ANCHOR_PREFIX}${id}`;
+        let doorAnchor = root.getObjectByName(anchorName);
+        if (!doorAnchor) {
+            doorAnchor = new THREE.Object3D();
+            doorAnchor.name = anchorName;
+            doorAnchor.position.fromArray(contract.exteriorDoorPosition);
+            doorAnchor.userData.ignoreCollision = true;
+            doorAnchor.userData.ignoreEditorSelection = true;
+            legacyMarker.parent.add(doorAnchor);
+        }
+        interiorTransition?.watchEntryTrigger(id, doorAnchor, doorAnchor);
+    }
+}
+
 const MAIN_MAP_FACILITIES = Object.freeze([
     Object.freeze({
         id: 'COLD_STORAGE',
@@ -2111,20 +2145,14 @@ function loadScene(filename) {
                     ),
                     onCollidersChanged: () => {
                         if (currentBgScene !== facilityRoot) return;
+                        // The vehicle barriers are removed from both rendering
+                        // and collision. Pedestrian gateways remain untouched;
+                        // building entry is registered at each actual door.
+                        prepareFacilityExteriorInteractions(facilityRoot);
                         adaptiveStylization.refresh(facilityRoot);
                         worldCollider = buildWorldCollider(facilityRoot, {
                             exclusionCorridors: sceneEditor?.getCollisionExclusions() ?? [],
                         });
-                        // Interior gates live in their facility exterior cores,
-                        // which stream independently. Watching them only registers
-                        // trigger markers; it never loads an interior.
-                        for (const [id, interiorAssets] of Object.entries(facilityAssets)) {
-                            const contract = interiorAssets.contract;
-                            if (!contract?.exteriorEntryTrigger) continue;
-                            const gate = facilityRoot.getObjectByName(contract.exteriorEntryTrigger);
-                            const back = facilityRoot.getObjectByName(contract.exteriorReturnAnchor);
-                            interiorTransition?.watchEntryTrigger(id, gate, back);
-                        }
                     },
                 });
                 mppExteriorWorkflowDirector = new MPPExteriorWorkflowDirector({
@@ -2211,6 +2239,37 @@ const OUTDOOR_CAMERA = Object.freeze({
 
 applyGraphicsQuality(initialGraphicsChoice, { persist: false });
 
+const facilityDoorPrompt = document.createElement('button');
+facilityDoorPrompt.id = 'facility-door-prompt';
+facilityDoorPrompt.type = 'button';
+facilityDoorPrompt.hidden = true;
+facilityDoorPrompt.setAttribute('aria-live', 'polite');
+facilityDoorPrompt.style.cssText = [
+    'position:fixed', 'left:50%', 'bottom:max(34px, env(safe-area-inset-bottom))',
+    'transform:translateX(-50%)', 'z-index:124', 'display:none', 'align-items:center',
+    'gap:11px', 'padding:10px 16px', 'border:1px solid rgba(121,225,239,.72)',
+    'border-radius:10px', 'background:rgba(7,24,32,.94)', 'color:#efffff',
+    'box-shadow:0 8px 26px rgba(0,0,0,.34)', 'font:600 14px/1.2 Inter,system-ui,sans-serif',
+    'letter-spacing:.01em', 'cursor:pointer', 'pointer-events:auto',
+].join(';');
+const facilityDoorKey = document.createElement('span');
+facilityDoorKey.textContent = 'E';
+facilityDoorKey.style.cssText = [
+    'display:grid', 'place-items:center', 'width:28px', 'height:28px',
+    'border:1px solid rgba(214,253,255,.9)', 'border-radius:6px',
+    'background:rgba(42,122,139,.7)', 'font-weight:900', 'font-size:14px',
+].join(';');
+const facilityDoorLabel = document.createElement('span');
+facilityDoorPrompt.append(facilityDoorKey, facilityDoorLabel);
+document.body.appendChild(facilityDoorPrompt);
+
+function setFacilityDoorPrompt(interaction) {
+    facilityDoorPrompt.hidden = !interaction;
+    facilityDoorPrompt.style.display = interaction ? 'flex' : 'none';
+    facilityDoorLabel.textContent = interaction?.label ?? '';
+    facilityDoorPrompt.setAttribute('aria-label', interaction ? `Press E to ${interaction.label}` : '');
+}
+
 interiorTransition = new FacilityInteriorTransition({
     scene,
     loader,
@@ -2259,6 +2318,7 @@ interiorTransition = new FacilityInteriorTransition({
         rebuildActiveWorldCollider();
         controller.reset();
     },
+    onInteractionChange: setFacilityDoorPrompt,
     onStateChange: (state) => {
         if (state === 'exiting') {
             if (interiorTransition?.activeId === 'mccInterior') pendingMccDispatch = true;
@@ -2340,6 +2400,21 @@ interiorTransition = new FacilityInteriorTransition({
         cameraSettings.collisionMargin = inside ? cameraSettings.interiorCollisionMargin : OUTDOOR_CAMERA.collisionMargin;
     },
 });
+
+function activateFacilityDoorInteraction(event = null) {
+    if (!interiorTransition?.nearbyInteraction || interiorTransition.locked) return false;
+    event?.preventDefault();
+    event?.stopImmediatePropagation();
+    void interiorTransition.interact();
+    return true;
+}
+
+window.addEventListener('keydown', (event) => {
+    if (event.code !== 'KeyE' || event.repeat) return;
+    if (avatarCustomizer.isOpen || sceneEditor?.capturesInput()) return;
+    activateFacilityDoorInteraction(event);
+}, true);
+facilityDoorPrompt.addEventListener('click', () => activateFacilityDoorInteraction());
 
 loadScene(envSettings.sceneFile);
 
@@ -2661,6 +2736,34 @@ window.__scene = scene;
 window.__renderer = renderer;
 window.__enterFacilityInterior = (id) => interiorTransition?.enter(id) ?? Promise.resolve(false);
 window.__exitFacilityInterior = () => interiorTransition?.exit() ?? Promise.resolve(false);
+window.__interactFacilityDoor = () => interiorTransition?.interact() ?? Promise.resolve(false);
+window.getFacilityDoorState = () => ({
+    interaction: interiorTransition?.nearbyInteraction
+        ? { ...interiorTransition.nearbyInteraction }
+        : null,
+    promptVisible: !facilityDoorPrompt.hidden && facilityDoorPrompt.style.display !== 'none',
+    promptText: facilityDoorLabel.textContent,
+    facilities: Object.fromEntries(Object.entries(facilityAssets)
+        .filter(([, assets]) => assets.contract?.exteriorDoorPosition)
+        .map(([id, assets]) => {
+            const anchor = currentBgScene?.getObjectByName(`${FACILITY_DOOR_ANCHOR_PREFIX}${id}`);
+            const worldPosition = anchor?.getWorldPosition(new THREE.Vector3());
+            const stateFor = (name) => {
+                const object = currentBgScene?.getObjectByName(name);
+                return object ? {
+                    visible: object.visible,
+                    ignoreCollision: Boolean(object.userData.ignoreCollision),
+                } : null;
+            };
+            return [id, {
+                doorWorldPosition: worldPosition?.toArray() ?? null,
+                vehicleGates: Object.fromEntries((assets.contract.hiddenExteriorNames ?? [])
+                    .map((name) => [name, stateFor(name)])),
+                pedestrianGates: Object.fromEntries((assets.contract.preservedExteriorNames ?? [])
+                    .map((name) => [name, stateFor(name)])),
+            }];
+        })),
+});
 window.__placePlayerAtWorldPosition = (x, y, z) => {
     const position = x?.isVector3
         ? x

@@ -19,6 +19,11 @@ const _end = new THREE.Vector3();
 const _parentQuaternion = new THREE.Quaternion();
 const _worldQuaternion = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 1, 0);
+const NAV_MIN_Y = 0.16;
+const NAV_MAX_Y = 1.9;
+const NAV_SPATIAL_CELL = 2.5;
+const NAV_GRID_STEP = 0.8;
+const NAV_MARGIN = 0.12;
 
 const point = (x, z, y = FLOOR_Y) => new THREE.Vector3(x, y, z);
 const clamp01 = (value) => Math.max(0, Math.min(1, value));
@@ -30,15 +35,18 @@ const smooth = (value) => {
 const INTERIOR = Object.freeze({
     receivingEntry: point(71.25, 26.5),
     labDoor: point(78.5, -2.75),
-    labReceiver: point(78.5, -3.45),
+    labReceiver: point(78.5, -3.85),
     pumpTechHome: point(79.5, 21.5),
     pumpStation: point(64, -21.5),
     collectorHome: point(3.2, -3.3),
+    collectorWork: point(2.95, -6.05),
     qaHome: point(10, -3.2),
+    qaPickup: point(1.8, -10.8),
     coldWorkerHome: point(-6.9, -9.9),
-    crateFill: new THREE.Vector3(0, 1.7, -7.5),
-    crateFull: new THREE.Vector3(0, 1.7, -12.25),
-    emptyCrateStandby: new THREE.Vector3(-1.5, 1.7, -12.25),
+    coldPickup: point(-1.8, -10.8),
+    crateFill: new THREE.Vector3(0, 2.016, -7.5),
+    crateFull: new THREE.Vector3(0, 2.016, -12.25),
+    emptyCrateStandby: new THREE.Vector3(-1.5, 2.016, -12.25),
     pouchSources: Object.freeze([
         new THREE.Vector3(6.375, 1.72, -6),
         new THREE.Vector3(7.125, 1.72, -6),
@@ -46,36 +54,20 @@ const INTERIOR = Object.freeze({
         new THREE.Vector3(13.875, 1.72, -6),
         new THREE.Vector3(14.625, 1.72, -6),
     ]),
+    // Verified empty lower-shelf slots in authored rack rows 04, 03 and 02.
+    // X values combine the row origin (-27.5) with an actually vacant bay;
+    // Y is the exact centre height of the detailed cold-room crate geometry.
     coldPlacements: Object.freeze([
-        new THREE.Vector3(-17, 1.25, -9.4),
-        new THREE.Vector3(-27.5, 1.25, -3.15),
-        new THREE.Vector3(-37.5, 1.25, 3.15),
+        new THREE.Vector3(-33.125, 1.148, -12.5),
+        new THREE.Vector3(-29.755, 1.148, -6.25),
+        new THREE.Vector3(-37.255, 1.148, 0),
+    ]),
+    coldDropPoints: Object.freeze([
+        point(-33.125, -10.95),
+        point(-29.755, -7.8),
+        point(-37.255, -1.55),
     ]),
 });
-
-const LAB_ENTRY_PATH = Object.freeze([
-    point(76.5, 24),
-    point(84.8, 22),
-    point(85.2, 1),
-    point(82, -2.4),
-    INTERIOR.labDoor,
-]);
-
-const PUMP_PATH = Object.freeze([
-    point(84.8, 22),
-    point(85.2, -22),
-    INTERIOR.pumpStation,
-]);
-
-const QA_TO_LAB_PATH = Object.freeze([
-    point(12, 1),
-    point(32, 10),
-    point(58, 22),
-    point(84.8, 22),
-    point(85.2, 1),
-    point(82, -2.4),
-    INTERIOR.labDoor,
-]);
 
 function dampAngle(current, target, lambda, delta) {
     const difference = Math.atan2(Math.sin(target - current), Math.cos(target - current));
@@ -138,6 +130,354 @@ function createSampleVial(name = 'MPP_RUNTIME_SAMPLE_VIAL') {
     group.add(tube, fill, lid);
     setRuntimeFlags(group);
     return group;
+}
+
+function createSampleCarrier(name = 'MPP_RUNTIME_QA_SAMPLE_CARRIER') {
+    const group = new THREE.Group();
+    group.name = name;
+    const shell = new THREE.MeshStandardMaterial({ color: 0xe9f4f5, roughness: 0.42, metalness: 0.04 });
+    const trim = new THREE.MeshStandardMaterial({ color: 0x167f8c, roughness: 0.46, metalness: 0.16 });
+    const label = new THREE.MeshStandardMaterial({ color: 0xf8ffff, roughness: 0.68 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.2), shell);
+    body.position.y = 0.12;
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.055, 0.215), trim);
+    lid.position.y = 0.267;
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.014, 6, 16, Math.PI), trim);
+    handle.position.y = 0.337;
+    const frontLabel = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.09, 0.012), label);
+    frontLabel.position.set(0, 0.13, 0.106);
+    const latchLeft = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.055, 0.025), trim);
+    latchLeft.position.set(-0.12, 0.235, 0.112);
+    const latchRight = latchLeft.clone();
+    latchRight.position.x = 0.12;
+    group.add(body, lid, handle, frontLabel, latchLeft, latchRight);
+    setRuntimeFlags(group);
+    return group;
+}
+
+function pointSegmentDistanceSqXZ(px, pz, ax, az, bx, bz) {
+    const dx = bx - ax;
+    const dz = bz - az;
+    const lengthSq = dx * dx + dz * dz;
+    if (lengthSq <= 1e-10) return (px - ax) ** 2 + (pz - az) ** 2;
+    const t = clamp01(((px - ax) * dx + (pz - az) * dz) / lengthSq);
+    const qx = ax + dx * t;
+    const qz = az + dz * t;
+    return (px - qx) ** 2 + (pz - qz) ** 2;
+}
+
+function pointTriangleDistanceSqXZ(px, pz, triangle) {
+    const { ax, az, bx, bz, cx, cz } = triangle;
+    const ab = (bx - ax) * (pz - az) - (bz - az) * (px - ax);
+    const bc = (cx - bx) * (pz - bz) - (cz - bz) * (px - bx);
+    const ca = (ax - cx) * (pz - cz) - (az - cz) * (px - cx);
+    const hasNegative = ab < -1e-8 || bc < -1e-8 || ca < -1e-8;
+    const hasPositive = ab > 1e-8 || bc > 1e-8 || ca > 1e-8;
+    if (!(hasNegative && hasPositive)) return 0;
+    return Math.min(
+        pointSegmentDistanceSqXZ(px, pz, ax, az, bx, bz),
+        pointSegmentDistanceSqXZ(px, pz, bx, bz, cx, cz),
+        pointSegmentDistanceSqXZ(px, pz, cx, cz, ax, az),
+    );
+}
+
+function pathLength(start, path) {
+    let length = 0;
+    let previous = start;
+    for (const entry of path) {
+        length += Math.hypot(entry.x - previous.x, entry.z - previous.z);
+        previous = entry;
+    }
+    return length;
+}
+
+class InteriorNavigation {
+    constructor(root) {
+        this.root = root;
+        this.triangles = [];
+        this.cells = new Map();
+        this.build();
+    }
+
+    cellKey(x, z) { return `${x},${z}`; }
+
+    build() {
+        this.root.updateMatrixWorld(true);
+        const inverseRoot = this.root.matrixWorld.clone().invert();
+        const localMatrix = new THREE.Matrix4();
+        const a = new THREE.Vector3();
+        const b = new THREE.Vector3();
+        const c = new THREE.Vector3();
+        this.root.traverse((object) => {
+            if (!object.isMesh || !object.visible || object.userData.ignoreCollision) return;
+            if (object.isInstancedMesh) return;
+            const position = object.geometry?.getAttribute?.('position');
+            if (!position) return;
+            const index = object.geometry.index;
+            const count = index ? index.count : position.count;
+            localMatrix.multiplyMatrices(inverseRoot, object.matrixWorld);
+            for (let offset = 0; offset + 2 < count; offset += 3) {
+                const vertices = [a, b, c];
+                for (let corner = 0; corner < 3; corner += 1) {
+                    const vertex = index ? index.getX(offset + corner) : offset + corner;
+                    vertices[corner].set(
+                        position.getX(vertex),
+                        position.getY(vertex),
+                        position.getZ(vertex),
+                    ).applyMatrix4(localMatrix);
+                }
+                const minY = Math.min(a.y, b.y, c.y);
+                const maxY = Math.max(a.y, b.y, c.y);
+                if (maxY <= NAV_MIN_Y || minY >= NAV_MAX_Y) continue;
+                const triangle = {
+                    ax: a.x, az: a.z,
+                    bx: b.x, bz: b.z,
+                    cx: c.x, cz: c.z,
+                    minX: Math.min(a.x, b.x, c.x),
+                    maxX: Math.max(a.x, b.x, c.x),
+                    minZ: Math.min(a.z, b.z, c.z),
+                    maxZ: Math.max(a.z, b.z, c.z),
+                };
+                const triangleIndex = this.triangles.push(triangle) - 1;
+                const minCellX = Math.floor(triangle.minX / NAV_SPATIAL_CELL);
+                const maxCellX = Math.floor(triangle.maxX / NAV_SPATIAL_CELL);
+                const minCellZ = Math.floor(triangle.minZ / NAV_SPATIAL_CELL);
+                const maxCellZ = Math.floor(triangle.maxZ / NAV_SPATIAL_CELL);
+                for (let x = minCellX; x <= maxCellX; x += 1) {
+                    for (let z = minCellZ; z <= maxCellZ; z += 1) {
+                        const key = this.cellKey(x, z);
+                        if (!this.cells.has(key)) this.cells.set(key, []);
+                        this.cells.get(key).push(triangleIndex);
+                    }
+                }
+            }
+        });
+    }
+
+    candidates(minX, minZ, maxX, maxZ) {
+        const result = new Set();
+        for (let x = Math.floor(minX / NAV_SPATIAL_CELL); x <= Math.floor(maxX / NAV_SPATIAL_CELL); x += 1) {
+            for (let z = Math.floor(minZ / NAV_SPATIAL_CELL); z <= Math.floor(maxZ / NAV_SPATIAL_CELL); z += 1) {
+                for (const index of this.cells.get(this.cellKey(x, z)) ?? []) result.add(index);
+            }
+        }
+        return result;
+    }
+
+    isPointClear(position, radius) {
+        const radiusSq = radius * radius;
+        for (const index of this.candidates(
+            position.x - radius,
+            position.z - radius,
+            position.x + radius,
+            position.z + radius,
+        )) {
+            const triangle = this.triangles[index];
+            if (
+                triangle.maxX < position.x - radius || triangle.minX > position.x + radius
+                || triangle.maxZ < position.z - radius || triangle.minZ > position.z + radius
+            ) continue;
+            if (pointTriangleDistanceSqXZ(position.x, position.z, triangle) < radiusSq) return false;
+        }
+        return true;
+    }
+
+    isSegmentClear(start, end, radius) {
+        const distance = Math.hypot(end.x - start.x, end.z - start.z);
+        const sampleDistance = Math.max(0.16, Math.min(NAV_GRID_STEP * 0.45, radius * 0.45));
+        const samples = Math.max(1, Math.ceil(distance / sampleDistance));
+        for (let index = 0; index <= samples; index += 1) {
+            const t = index / samples;
+            _target.set(
+                THREE.MathUtils.lerp(start.x, end.x, t),
+                FLOOR_Y,
+                THREE.MathUtils.lerp(start.z, end.z, t),
+            );
+            if (!this.isPointClear(_target, radius)) return false;
+        }
+        return true;
+    }
+
+    nearestClear(preferred, radius, searchRadius = 3.2) {
+        if (this.isPointClear(preferred, radius)) return preferred.clone();
+        let best = null;
+        let bestDistance = Infinity;
+        for (let ring = 0.25; ring <= searchRadius; ring += 0.25) {
+            for (let index = 0; index < 24; index += 1) {
+                const angle = index / 24 * Math.PI * 2;
+                const candidate = point(
+                    preferred.x + Math.cos(angle) * ring,
+                    preferred.z + Math.sin(angle) * ring,
+                    preferred.y,
+                );
+                if (!this.isPointClear(candidate, radius)) continue;
+                const distance = candidate.distanceToSquared(preferred);
+                if (distance < bestDistance) {
+                    best = candidate;
+                    bestDistance = distance;
+                }
+            }
+            if (best) return best;
+        }
+        return preferred.clone();
+    }
+
+    plan(start, requestedTarget, radius, blockers = []) {
+        const isDynamicallyClear = (position) => blockers.every((blocker) => (
+            Math.hypot(position.x - blocker.x, position.z - blocker.z)
+            >= radius + blocker.radius
+        ));
+        const isClear = (position) => this.isPointClear(position, radius) && isDynamicallyClear(position);
+        const isSegmentNavigable = (from, to) => (
+            this.isSegmentClear(from, to, radius)
+            && blockers.every((blocker) => pointSegmentDistanceSqXZ(
+                blocker.x,
+                blocker.z,
+                from.x,
+                from.z,
+                to.x,
+                to.z,
+            ) >= (radius + blocker.radius) ** 2)
+        );
+        const nearestNavigable = (preferred, searchRadius = 3.2) => {
+            if (isClear(preferred)) return preferred.clone();
+            for (let ring = 0.25; ring <= searchRadius; ring += 0.25) {
+                for (let index = 0; index < 24; index += 1) {
+                    const angle = index / 24 * Math.PI * 2;
+                    const candidate = point(
+                        preferred.x + Math.cos(angle) * ring,
+                        preferred.z + Math.sin(angle) * ring,
+                        preferred.y,
+                    );
+                    if (isClear(candidate)) return candidate;
+                }
+            }
+            return this.nearestClear(preferred, radius);
+        };
+        const target = nearestNavigable(requestedTarget);
+        if (!this.triangles.length && !blockers.length) return [target];
+        if (isSegmentNavigable(start, target)) return [target];
+
+        const margin = 12;
+        const minGridX = Math.floor((Math.min(start.x, target.x) - margin) / NAV_GRID_STEP);
+        const maxGridX = Math.ceil((Math.max(start.x, target.x) + margin) / NAV_GRID_STEP);
+        const minGridZ = Math.floor((Math.min(start.z, target.z) - margin) / NAV_GRID_STEP);
+        const maxGridZ = Math.ceil((Math.max(start.z, target.z) + margin) / NAV_GRID_STEP);
+        const key = (x, z) => `${x},${z}`;
+        const positionFor = (x, z) => point(x * NAV_GRID_STEP, z * NAV_GRID_STEP);
+        const pointCache = new Map();
+        const isGridClear = (x, z) => {
+            const id = key(x, z);
+            if (!pointCache.has(id)) pointCache.set(id, isClear(positionFor(x, z)));
+            return pointCache.get(id);
+        };
+        const nearestGrid = (position) => {
+            const baseX = Math.round(position.x / NAV_GRID_STEP);
+            const baseZ = Math.round(position.z / NAV_GRID_STEP);
+            const candidates = [];
+            for (let ring = 0; ring <= 7; ring += 1) {
+                for (let x = baseX - ring; x <= baseX + ring; x += 1) {
+                    for (let z = baseZ - ring; z <= baseZ + ring; z += 1) {
+                        if (Math.max(Math.abs(x - baseX), Math.abs(z - baseZ)) !== ring) continue;
+                        if (x < minGridX || x > maxGridX || z < minGridZ || z > maxGridZ) continue;
+                        const candidate = positionFor(x, z);
+                        if (!isGridClear(x, z) || !isSegmentNavigable(position, candidate)) continue;
+                        candidates.push({ x, z, distance: candidate.distanceToSquared(position) });
+                    }
+                }
+                if (candidates.length) break;
+            }
+            candidates.sort((left, right) => left.distance - right.distance);
+            return candidates[0] ?? null;
+        };
+        const source = nearestGrid(start);
+        const destination = nearestGrid(target);
+        if (!source || !destination) return [];
+
+        const open = [];
+        const pushOpen = (entry) => {
+            open.push(entry);
+            let child = open.length - 1;
+            while (child > 0) {
+                const parent = Math.floor((child - 1) / 2);
+                if (open[parent].score <= open[child].score) break;
+                [open[parent], open[child]] = [open[child], open[parent]];
+                child = parent;
+            }
+        };
+        const popOpen = () => {
+            const first = open[0];
+            const last = open.pop();
+            if (open.length && last) {
+                open[0] = last;
+                let parent = 0;
+                while (true) {
+                    const left = parent * 2 + 1;
+                    const right = left + 1;
+                    let child = parent;
+                    if (left < open.length && open[left].score < open[child].score) child = left;
+                    if (right < open.length && open[right].score < open[child].score) child = right;
+                    if (child === parent) break;
+                    [open[parent], open[child]] = [open[child], open[parent]];
+                    parent = child;
+                }
+            }
+            return first;
+        };
+        const sourceKey = key(source.x, source.z);
+        const destinationKey = key(destination.x, destination.z);
+        const distance = new Map([[sourceKey, 0]]);
+        const previous = new Map();
+        const closed = new Set();
+        pushOpen({ x: source.x, z: source.z, score: 0 });
+        const neighbours = [-1, 0, 1].flatMap((x) => [-1, 0, 1]
+            .filter((z) => x !== 0 || z !== 0)
+            .map((z) => [x, z]));
+        let visited = 0;
+        while (open.length && visited < 50000) {
+            const current = popOpen();
+            const currentKey = key(current.x, current.z);
+            if (closed.has(currentKey)) continue;
+            closed.add(currentKey);
+            visited += 1;
+            if (currentKey === destinationKey) break;
+            const currentPosition = positionFor(current.x, current.z);
+            for (const [dx, dz] of neighbours) {
+                const x = current.x + dx;
+                const z = current.z + dz;
+                if (x < minGridX || x > maxGridX || z < minGridZ || z > maxGridZ) continue;
+                if (!isGridClear(x, z)) continue;
+                const nextPosition = positionFor(x, z);
+                if (!isSegmentNavigable(currentPosition, nextPosition)) continue;
+                const nextKey = key(x, z);
+                const candidate = (distance.get(currentKey) ?? Infinity) + Math.hypot(dx, dz) * NAV_GRID_STEP;
+                if (candidate >= (distance.get(nextKey) ?? Infinity)) continue;
+                distance.set(nextKey, candidate);
+                previous.set(nextKey, currentKey);
+                const heuristic = Math.hypot(destination.x - x, destination.z - z) * NAV_GRID_STEP;
+                pushOpen({ x, z, score: candidate + heuristic });
+            }
+        }
+        if (!closed.has(destinationKey)) return [];
+        const gridPath = [];
+        let cursor = destinationKey;
+        while (cursor !== sourceKey) {
+            const [x, z] = cursor.split(',').map(Number);
+            gridPath.unshift(positionFor(x, z));
+            cursor = previous.get(cursor);
+        }
+        gridPath.unshift(positionFor(source.x, source.z));
+        const raw = [start.clone(), ...gridPath, target];
+        const simplified = [];
+        let from = 0;
+        while (from < raw.length - 1) {
+            let to = raw.length - 1;
+            while (to > from + 1 && !isSegmentNavigable(raw[from], raw[to])) to -= 1;
+            simplified.push(raw[to]);
+            from = to;
+        }
+        return simplified;
+    }
 }
 
 function nearestRoadNode(graph, position) {
@@ -245,9 +585,12 @@ class MPPActor {
         this.active = true;
         this.moving = false;
         this.carrying = false;
+        this.carryRadius = 0;
         this.action = 'Idle';
         this.animation = null;
     }
+
+    get navigationRadius() { return this.radius + this.carryRadius; }
 
     setActive(value) {
         this.active = Boolean(value);
@@ -259,8 +602,16 @@ class MPPActor {
         this.root.rotation.set(0, rotationY, 0);
         this.moving = false;
         this.carrying = false;
+        this.carryRadius = 0;
         this.action = 'Idle';
         this.setActive(true);
+    }
+
+    faceInstant(target) {
+        this.root.rotation.y = Math.atan2(
+            target.x - this.root.position.x,
+            target.z - this.root.position.z,
+        );
     }
 
     faceTowards(target, delta) {
@@ -279,13 +630,16 @@ class MPPActor {
         }
         this.faceTowards(target, delta);
         const step = Math.min(distance, speed * delta);
-        this.root.position.set(
+        _start.copy(this.root.position);
+        _end.set(
             this.root.position.x + dx / distance * step,
             target.y,
             this.root.position.z + dz / distance * step,
         );
-        this.moving = true;
-        return distance <= step + 0.08;
+        this.director.moveActorSafely(this, _start, _end);
+        this.root.position.copy(_end);
+        this.moving = Math.hypot(_end.x - _start.x, _end.z - _start.z) > 1e-4;
+        return Math.hypot(target.x - this.root.position.x, target.z - this.root.position.z) <= 0.08;
     }
 
     update(delta) {
@@ -302,7 +656,17 @@ class MPPActor {
 
     blocker() {
         this.root.getWorldPosition(_world);
-        return { id: `mpp-${this.id}`, x: _world.x, z: _world.z, radius: this.radius, enabled: this.active };
+        return { id: `mpp-${this.id}`, x: _world.x, z: _world.z, radius: this.navigationRadius, enabled: this.active };
+    }
+
+    localBlocker() {
+        return {
+            id: `mpp-${this.id}`,
+            x: this.root.position.x,
+            z: this.root.position.z,
+            radius: this.navigationRadius,
+            enabled: this.active,
+        };
     }
 
     dispose() { this.character.dispose(); }
@@ -337,8 +701,22 @@ class MPPSequence {
         }
         this.actor.moving = false;
         this.actor.carrying = Boolean(this.stage.carrying);
+        // A pickup approach may reserve clearance for the prop before it is
+        // attached, avoiding a valid empty-handed stop that becomes trapped
+        // as soon as the worker's carried footprint grows.
+        this.actor.carryRadius = this.stage.carryRadius ?? 0;
         this.actor.action = this.stage.pose ?? (this.actor.carrying ? 'CarryIdle' : 'Idle');
         this.stage.onStart?.(this.director, this.actor, this.data);
+        if (this.stage.kind === 'move') {
+            const authoredPath = this.stage.path ?? [];
+            const destination = this.stage.destination ?? authoredPath[authoredPath.length - 1];
+            this.data.destination = destination;
+            this.data.stalledFor = 0;
+            this.data.path = this.stage.navigate && destination
+                ? this.director.planActorPath(this.actor, destination)
+                : [...authoredPath];
+            this.data.routeFailed = this.data.path.length === 0;
+        }
         if (this.stage.label) this.director.setStatus(this.stage.label, this.stage.detail ?? '');
     }
 
@@ -351,11 +729,24 @@ class MPPSequence {
             return;
         }
         if (this.stage.kind === 'move') {
-            const target = this.stage.path[this.data.waypoint];
-            if (!target) return this.advance();
+            const target = this.data.path[this.data.waypoint];
+            if (!target) {
+                this.actor.moving = false;
+                if (!this.data.routeFailed) this.advance();
+                return;
+            }
             if (this.actor.moveTowards(target, this.stage.speed ?? 1.2, delta)) {
+                this.data.stalledFor = 0;
                 this.data.waypoint += 1;
-                if (this.data.waypoint >= this.stage.path.length) this.advance();
+                if (this.data.waypoint >= this.data.path.length) this.advance();
+            } else if (this.stage.navigate) {
+                this.data.stalledFor = this.actor.moving ? 0 : this.data.stalledFor + delta;
+                if (this.data.stalledFor >= 0.5) {
+                    this.data.path = this.director.planActorPath(this.actor, this.data.destination);
+                    this.data.waypoint = 0;
+                    this.data.routeFailed = this.data.path.length === 0;
+                    this.data.stalledFor = 0;
+                }
             }
             return;
         }
@@ -386,15 +777,37 @@ class MPPBaseDirector {
         this.actors = new Map();
         this.props = {};
         this.sequences = new Set();
+        this.navigation = null;
+        this.routeHistory = [];
+        this.minimumActorClearance = Infinity;
         this.ready = false;
         this.disposed = false;
         this.status = { title: 'MILK PROCESSING PLANT', detail: 'Preparing process workflow…' };
     }
 
     createActor(id, options) {
-        const actor = new MPPActor(this, id, options);
+        const resolvedOptions = { ...options };
+        if (this.navigation && options?.position) {
+            resolvedOptions.position = this.navigation.nearestClear(
+                options.position,
+                (options.radius ?? 0.38) + NAV_MARGIN,
+            );
+        }
+        const actor = new MPPActor(this, id, resolvedOptions);
         this.actors.set(id, actor);
         return actor;
+    }
+
+    resetActor(actor, preferredPosition, faceTarget = null) {
+        const position = this.navigation
+            ? this.navigation.nearestClear(
+                preferredPosition,
+                actor.radius + NAV_MARGIN,
+            )
+            : preferredPosition;
+        actor.reset(position);
+        if (faceTarget) actor.faceInstant(faceTarget);
+        return position;
     }
 
     addProp(id, prop) {
@@ -428,12 +841,80 @@ class MPPBaseDirector {
         return this.timeScale;
     }
 
+    planActorPath(actor, destination) {
+        const start = actor.root.position.clone();
+        const blockers = [...this.actors.values()]
+            .filter((other) => other !== actor && other.active)
+            .map((other) => other.localBlocker());
+        const path = this.navigation
+            ? this.navigation.plan(start, destination, actor.navigationRadius + NAV_MARGIN, blockers)
+            : [destination.clone()];
+        const directDistance = Math.hypot(destination.x - start.x, destination.z - start.z);
+        const plannedDistance = pathLength(start, path);
+        this.routeHistory.push({
+            actorId: actor.id,
+            start: start.toArray(),
+            destination: destination.toArray(),
+            points: path.map((entry) => entry.toArray()),
+            directDistance: Number(directDistance.toFixed(3)),
+            plannedDistance: Number(plannedDistance.toFixed(3)),
+        });
+        if (this.routeHistory.length > 64) this.routeHistory.shift();
+        if (!path.length) {
+            console.warn(`[mpp-workflow] no collision-free route for ${actor.id}`, destination.toArray());
+        }
+        return path;
+    }
+
+    moveActorSafely(actor, previous, proposed) {
+        if (
+            this.navigation
+            && !this.navigation.isSegmentClear(previous, proposed, actor.navigationRadius + 0.02)
+        ) {
+            proposed.copy(previous);
+            return false;
+        }
+        const obstacles = [...this.actors.values()]
+            .filter((other) => other !== actor && other.active)
+            .map((other) => other.localBlocker());
+        const collided = resolveCircleMovementXZ(
+            proposed,
+            previous,
+            obstacles,
+            actor.navigationRadius,
+        );
+        if (
+            this.navigation
+            && !this.navigation.isSegmentClear(previous, proposed, actor.navigationRadius + 0.02)
+        ) {
+            proposed.copy(previous);
+            return false;
+        }
+        return !collided;
+    }
+
+    updateMinimumActorClearance() {
+        const active = [...this.actors.values()].filter((actor) => actor.active);
+        for (let left = 0; left < active.length; left += 1) {
+            for (let right = left + 1; right < active.length; right += 1) {
+                const a = active[left];
+                const b = active[right];
+                const clearance = Math.hypot(
+                    a.root.position.x - b.root.position.x,
+                    a.root.position.z - b.root.position.z,
+                ) - a.navigationRadius - b.navigationRadius;
+                this.minimumActorClearance = Math.min(this.minimumActorClearance, clearance);
+            }
+        }
+    }
+
     updateRuntime(delta) {
         for (const sequence of [...this.sequences]) {
             sequence.update(delta);
             if (sequence.complete) this.sequences.delete(sequence);
         }
         for (const actor of this.actors.values()) actor.update(delta);
+        this.updateMinimumActorClearance();
     }
 
     getDynamicObstacles() {
@@ -452,6 +933,7 @@ class MPPBaseDirector {
             animation: actor.animation,
             moving: actor.moving,
             carrying: actor.carrying,
+            navigationRadius: Number(actor.navigationRadius.toFixed(3)),
         }]));
     }
 
@@ -586,6 +1068,16 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
 
     async init() {
         try {
+            // These authored objects are clone sources, not additional stock.
+            // Exclude them before navigation is baked so invisible templates
+            // neither double the runtime props nor become phantom obstacles.
+            for (const name of ['MPP_CRATE_INSTANCE_SOURCE', 'MPP_POUCH_SAMPLE_01']) {
+                const source = this.root.getObjectByName(name);
+                if (!source) continue;
+                source.visible = false;
+                source.userData.ignoreCollision = true;
+            }
+            this.navigation = new InteriorNavigation(this.root);
             this.buildRuntime();
             await Promise.all([...this.actors.values()].map((actor) => actor.character.whenReady()));
             if (this.disposed) return false;
@@ -604,31 +1096,37 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             profile: 'technician',
             position: INTERIOR.receivingEntry,
         });
+        sampleTech.faceInstant(INTERIOR.labDoor);
         const labReceiver = this.createActor('labReceiver', {
             profile: 'supervisor',
             position: INTERIOR.labReceiver,
         });
-        labReceiver.root.rotation.y = 0;
+        labReceiver.faceInstant(INTERIOR.labDoor);
         const pumpTech = this.createActor('pumpTechnician', {
             profile: 'technician',
             position: INTERIOR.pumpTechHome,
         });
+        pumpTech.faceInstant(INTERIOR.pumpStation);
         const collector = this.createActor('packagingCollectorFemale', {
             profile: { variant: 'female', top: 0xe9edf2, topSecondary: 0x2b7891, bottom: 0x29465a, accent: 0xe4a43c },
             position: INTERIOR.collectorHome,
         });
+        collector.faceInstant(point(5, -4.625));
         const coldWorker = this.createActor('coldStorageWorker', {
             profile: 'worker',
             position: INTERIOR.coldWorkerHome,
         });
+        coldWorker.faceInstant(INTERIOR.coldPickup);
         const qaWorker = this.createActor('packagingQaTechnician', {
             profile: 'technician',
             position: INTERIOR.qaHome,
         });
+        qaWorker.faceInstant(point(5, -4.625));
         const supervisor = this.createActor('packagingSupervisor', {
             profile: 'supervisor',
             position: point(17.2, -4),
         });
+        supervisor.faceInstant(point(13.5, -4.625));
         supervisor.action = 'Inspect';
         for (const actor of [collector, coldWorker, qaWorker, supervisor]) actor.setActive(false);
 
@@ -636,6 +1134,8 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
         this.attach(sampleTech, intakeSample, new THREE.Vector3(0.24, 1.08, 0.3));
         const packetSample = this.addProp('packetSample', cloneNamed(this.root, 'MPP_POUCH_SAMPLE_01', 'MPP_RUNTIME_PACKET_SAMPLE'));
         packetSample.visible = false;
+        const sampleCarrier = this.addProp('sampleCarrier', createSampleCarrier());
+        sampleCarrier.visible = false;
         for (let index = 0; index < 3; index += 1) {
             const crate = this.addProp(`filledCrate${index + 1}`, cloneNamed(this.root, 'MPP_CRATE_INSTANCE_SOURCE', `MPP_RUNTIME_FILLED_CRATE_${index + 1}`));
             crate.visible = false;
@@ -658,7 +1158,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
         const sample = this.props.intakeSample;
         const stages = [
             {
-                kind: 'move', path: LAB_ENTRY_PATH, speed: 1.5, carrying: true,
+                kind: 'move', path: [INTERIOR.labDoor], navigate: true, speed: 1.5, carrying: true,
                 label: 'MPP LAB • INTAKE SAMPLE',
                 detail: this.sampleReady
                     ? 'The same outside technician is carrying the sealed tanker sample to the laboratory.'
@@ -696,12 +1196,11 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
 
     startPumpSequence() {
         const actor = this.actors.get('pumpTechnician');
-        const returnPath = [...PUMP_PATH].reverse().concat([INTERIOR.pumpTechHome]);
         this.sequences.add(new MPPSequence(this, actor, [
             {
-                kind: 'move', path: PUMP_PATH, speed: 1.65,
+                kind: 'move', path: [INTERIOR.pumpStation], navigate: true, speed: 1.65,
                 label: 'RAW RECEIVING AUTHORIZED',
-                detail: 'The reception technician is following the clear perimeter aisle to the hose motor.',
+                detail: 'The reception technician is taking the shortest clear route to the hose motor.',
             },
             {
                 kind: 'wait', duration: 2, pose: 'Operate', faceTarget: point(63.5, -23),
@@ -709,7 +1208,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
                 detail: 'Approved milk is transferring from the tanker into the raw-receiving line.',
                 onStart: () => { this.pumpStarted = true; },
             },
-            { kind: 'move', path: returnPath, speed: 1.7 },
+            { kind: 'move', path: [INTERIOR.pumpTechHome], navigate: true, speed: 1.7 },
         ], () => {
             actor.action = 'Sit';
             this.packagingDelay = 3;
@@ -721,7 +1220,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
         const source = INTERIOR.pouchSources[index];
         const destination = INTERIOR.crateFill.clone().add(new THREE.Vector3(
             (index % 2) * 0.24 - 0.12,
-            0.2 + Math.floor(index / 2) * 0.09,
+            -0.1 + Math.floor(index / 2) * 0.09,
             (index % 3) * 0.12 - 0.12,
         ));
         return {
@@ -762,14 +1261,14 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
         const actor = this.actors.get('packagingCollectorFemale');
         const crate = this.crates[cycle];
         const emptyCrate = this.props.emptyCrate;
-        actor.reset(INTERIOR.collectorHome, 0);
+        this.resetActor(actor, INTERIOR.collectorHome, point(5, -4.625));
         crate.position.copy(INTERIOR.crateFill);
         crate.visible = true;
         emptyCrate.position.copy(INTERIOR.emptyCrateStandby);
         emptyCrate.visible = true;
         for (const pouch of this.pouches) pouch.visible = false;
         const stages = [
-            { kind: 'move', path: [point(4.8, -4.8), point(2, -6.2)], speed: 1.2 },
+            { kind: 'move', path: [INTERIOR.collectorWork], navigate: true, speed: 1.2 },
             ...this.pouches.map((pouch, index) => this.pouchTransferStage(pouch, index)),
             {
                 kind: 'wait', duration: 1, pose: 'Work', faceTarget: INTERIOR.crateFull,
@@ -785,6 +1284,11 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
                     emptyCrate.visible = false;
                 },
             },
+            {
+                kind: 'move', path: [INTERIOR.collectorHome], navigate: true, speed: 1.25,
+                label: 'PACKAGING • TRANSFER LANE CLEAR',
+                detail: 'Worker 1 returns to her marked standby point before QA and cold-room pickup begin.',
+            },
         ];
         this.sequences.add(new MPPSequence(this, actor, stages, () => {
             this.cycleTransfers.set(cycle, new Set());
@@ -795,22 +1299,22 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
 
     startQaTransfer(cycle) {
         const actor = this.actors.get('packagingQaTechnician');
-        const sample = this.props.packetSample;
-        actor.reset(INTERIOR.qaHome, Math.PI);
+        const sample = this.props.sampleCarrier;
+        this.resetActor(actor, INTERIOR.qaHome, point(5, -4.625));
         this.sequences.add(new MPPSequence(this, actor, [
             {
-                kind: 'move', path: [point(6, -4.5), point(1.8, -10.8)], speed: 1.35,
+                kind: 'move', path: [INTERIOR.qaPickup], navigate: true, speed: 1.35, carryRadius: 0.04,
                 label: 'PACKAGING QA • SAMPLE PICK',
                 detail: 'Worker 3 is taking one sealed packet from the completed crate.',
             },
             {
                 kind: 'wait', duration: 0.8, pose: 'Work', faceTarget: INTERIOR.crateFull,
-                onEnd: () => this.attach(actor, sample, new THREE.Vector3(0.23, 1.05, 0.32)),
+                onEnd: () => this.attach(actor, sample, new THREE.Vector3(0.26, 0.88, 0.34)),
             },
             {
-                kind: 'move', path: [point(12, -10.8), ...QA_TO_LAB_PATH], speed: 1.8, carrying: true,
+                kind: 'move', path: [INTERIOR.labDoor], navigate: true, speed: 1.8, carrying: true, carryRadius: 0.04,
                 label: 'PACKAGING SAMPLE TO LAB',
-                detail: 'The sealed packet follows the perimeter corridor to the test laboratory.',
+                detail: 'The sealed packet is protected in a compact sample carrier on the shortest clear route to the laboratory.',
             },
             {
                 kind: 'wait', duration: 1.2, pose: 'Work', carrying: true, faceTarget: INTERIOR.labReceiver,
@@ -821,49 +1325,44 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
                     actor.carrying = false;
                 },
             },
-            { kind: 'move', path: [...QA_TO_LAB_PATH].reverse(), speed: 1.9 },
+            { kind: 'move', path: [INTERIOR.qaHome], navigate: true, speed: 1.9 },
         ], () => this.finishCycleTransfer(cycle, 'qa')));
-    }
-
-    coldPathFor(cycle) {
-        const placement = INTERIOR.coldPlacements[cycle];
-        return [
-            point(-1.8, -10.8),
-            point(-3.3, -10),
-            point(-6.7, -10),
-            point(-10.2, -10),
-            point(-10.2, placement.z),
-            point(placement.x, placement.z),
-        ];
     }
 
     startColdTransfer(cycle) {
         const actor = this.actors.get('coldStorageWorker');
         const crate = this.crates[cycle];
         const placement = INTERIOR.coldPlacements[cycle];
-        const inbound = this.coldPathFor(cycle);
-        actor.reset(INTERIOR.coldWorkerHome, Math.PI / 2);
+        const dropPoint = INTERIOR.coldDropPoints[cycle];
+        this.resetActor(actor, INTERIOR.coldWorkerHome, INTERIOR.coldPickup);
         this.sequences.add(new MPPSequence(this, actor, [
             {
-                kind: 'move', path: [point(-3.3, -10), point(-1.8, -10.8)], speed: 1.35,
+                kind: 'condition',
+                test: () => this.actors.get('packagingQaTechnician').carrying,
+            },
+            {
+                kind: 'move', path: [INTERIOR.coldPickup], navigate: true, speed: 1.35, carryRadius: 0.34,
                 label: 'COLD-STORAGE WORKER • CRATE PICKUP',
-                detail: 'Worker 2 comes through the airlock after the full-crate signal.',
+                detail: 'Worker 2 approaches after the QA technician has cleared the crate pickup lane.',
             },
             {
                 kind: 'wait', duration: 0.9, pose: 'Work', faceTarget: INTERIOR.crateFull,
-                onEnd: () => this.attach(actor, crate, new THREE.Vector3(0, 1.02, 0.45)),
+                onEnd: () => this.attach(actor, crate, new THREE.Vector3(0, 0.82, 0.6)),
             },
-            { kind: 'move', path: inbound, speed: 1.25, carrying: true },
             {
-                kind: 'wait', duration: 1, pose: 'Work', carrying: true, faceTarget: placement,
-                label: `COLD ROOM • AISLE LOCATION ${cycle + 1}`,
-                detail: 'The filled crate is stored in a different clear aisle location for this batch.',
+                kind: 'move', path: [dropPoint], navigate: true, speed: 1.25,
+                carrying: true, carryRadius: 0.34,
+            },
+            {
+                kind: 'wait', duration: 1, pose: 'Work', carrying: true, carryRadius: 0.34, faceTarget: placement,
+                label: `COLD ROOM • RACK SLOT ${cycle + 1}`,
+                detail: 'The detailed blue crate is aligned into a verified empty lower-shelf rack slot.',
                 onEnd: () => {
                     this.detach(crate, placement);
                     actor.carrying = false;
                 },
             },
-            { kind: 'move', path: [...inbound].reverse(), speed: 1.4 },
+            { kind: 'move', path: [INTERIOR.coldWorkerHome], navigate: true, speed: 1.4 },
         ], () => this.finishCycleTransfer(cycle, 'cold')));
     }
 
@@ -888,6 +1387,12 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
     }
 
     getDebugState() {
+        const carrierSize = new THREE.Box3()
+            .setFromObject(this.props.sampleCarrier)
+            .getSize(new THREE.Vector3());
+        const detourRatios = this.routeHistory
+            .filter((route) => route.directDistance > 0.01)
+            .map((route) => route.plannedDistance / route.directDistance);
         return {
             mode: 'interior-process',
             ready: this.ready,
@@ -904,6 +1409,19 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             },
             coldPlacementCount: INTERIOR.coldPlacements.length,
             coldPlacements: INTERIOR.coldPlacements.map((entry) => entry.toArray()),
+            coldDropPoints: INTERIOR.coldDropPoints.map((entry) => entry.toArray()),
+            sampleCarrierSize: carrierSize.toArray().map((value) => Number(value.toFixed(3))),
+            navigation: {
+                triangleCount: this.navigation?.triangles.length ?? 0,
+                routeCount: this.routeHistory.length,
+                failedRouteCount: this.routeHistory.filter((route) => route.points.length === 0).length,
+                directRouteCount: this.routeHistory.filter((route) => route.points.length === 1).length,
+                maxDetourRatio: Number(Math.max(1, ...detourRatios).toFixed(3)),
+                minimumActorClearance: Number.isFinite(this.minimumActorClearance)
+                    ? Number(this.minimumActorClearance.toFixed(3))
+                    : null,
+                routes: this.routeHistory.map((route) => ({ ...route, points: route.points.map((entry) => [...entry]) })),
+            },
             status: { ...this.status },
             actors: this.actorDebug(),
         };

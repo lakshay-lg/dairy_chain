@@ -641,18 +641,16 @@ try {
         `MPP repeated load must use the one full visual: ${result.mppRepeat.debug.loadedFiles.join(', ')}`,
     );
 
-    // --- trigger detection --------------------------------------------------
-    // MCC_GATE_ENTRY_TRIGGER is an EMPTY marker (no geometry), so Box3
-    // containment returns an empty box and can never fire. The exit trigger IS
-    // a mesh. Both forms must work, and a trigger must not re-fire until the
-    // player has left it — MCC_EXTERIOR_RETURN_MAIN sits only 2.4 units from
-    // the entry marker, so without a latch an exit would immediately re-enter.
+    // --- explicit door interaction -----------------------------------------
+    // Proximity to either an empty exterior marker or a mesh interior door may
+    // show a prompt, but must never transition until interact() (the E key path)
+    // is called.
     const triggers = await page.evaluate(async () => {
         const THREE = await import('three');
         const { FacilityInteriorTransition } = await import('/src/systems/environment/facility-interior.js');
 
         const world = new THREE.Group();
-        const marker = new THREE.Object3D();       // empty, like the real gate
+        const marker = new THREE.Object3D();       // empty, like a real door marker
         marker.position.set(6.3, 0.1, 12.8);
         world.add(marker);
         const volume = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
@@ -663,7 +661,7 @@ try {
         const t = new FacilityInteriorTransition({
             scene: new THREE.Group(),
             loader: null,
-            interiors: {},
+            interiors: { mccInterior: { contract: { facilityLabel: 'Milk Collection Center' } } },
             enterEnvironment: async () => {},
             exitEnvironment: async () => {},
             placePlayer: () => {},
@@ -675,7 +673,7 @@ try {
         const P = (x, y, z) => new THREE.Vector3(x, y, z);
         const out = {};
 
-        // Empty-marker trigger: near must hit, far must not.
+        // Empty-marker interaction: near must hit, far must not.
         out.boxIsEmptyForMarker = (() => {
             const b = new THREE.Box3().setFromObject(marker);
             return b.isEmpty();
@@ -683,15 +681,34 @@ try {
         out.nearMarker = t.containsPlayer(marker, P(6.3, 1.0, 13.2));
         out.farMarker = t.containsPlayer(marker, P(6.3, 1.0, 16.0));
         out.wrongFloor = t.containsPlayer(marker, P(6.3, 40, 12.8));
+        out.nearDoorMarker = t.isNearDoor(marker, P(6.3, 1.0, 14.9));
         // Mesh volume trigger still uses real containment.
         out.insideVolume = t.containsPlayer(volume, P(0, 1, 0));
         out.outsideVolume = t.containsPlayer(volume, P(9, 1, 9));
 
-        // Latch: starts disarmed, arms once the player is outside, fires once.
-        t.update(P(6.3, 1.0, 13.2)); out.firedWhileDisarmed = entries;
-        t.update(P(6.3, 1.0, 30.0));                       // leave -> arm
-        t.update(P(6.3, 1.0, 13.2)); out.firedAfterArming = entries;
-        t.update(P(6.3, 1.0, 13.2)); out.firedOnRepeat = entries;
+        t.update(P(6.3, 1.0, 13.2));
+        out.entriesOnProximity = entries;
+        out.entryPrompt = t.getDebugState().interaction;
+        out.entryInteractResult = await t.interact();
+        out.entriesAfterInteraction = entries;
+        out.repeatInteractResult = await t.interact();
+        out.entriesAfterRepeat = entries;
+
+        const tExit = new FacilityInteriorTransition({
+            scene: new THREE.Group(), loader: null,
+            interiors: { mccInterior: { contract: { facilityLabel: 'Milk Collection Center' } } },
+            enterEnvironment: async () => {}, exitEnvironment: async () => {}, placePlayer: () => {},
+        });
+        let exits = 0;
+        tExit.state = 'interior';
+        tExit.activeId = 'mccInterior';
+        tExit.interior = { exitTrigger: volume, update: () => {}, getDebugState: () => ({}) };
+        tExit.exit = async () => { exits += 1; tExit.setState('exterior'); return true; };
+        tExit.update(P(2.5, 1, 0));
+        out.exitsOnProximity = exits;
+        out.exitPrompt = tExit.getDebugState().interaction;
+        out.exitInteractResult = await tExit.interact();
+        out.exitsAfterInteraction = exits;
 
         // The return position must be captured on the way IN, from the anchor,
         // because the exterior core has not streamed back in by the time the map
@@ -705,12 +722,12 @@ try {
             enterEnvironment: async () => {}, exitEnvironment: async () => {}, placePlayer: () => {},
         });
         t2.watchEntryTrigger('mccInterior', marker, anchor);
-        t2.lastPlayerPosition.set(6.3, 1.0, 12.9);       // standing in the gate
+        t2.lastPlayerPosition.set(6.3, 1.0, 12.9);       // standing at the door
         const captured = t2.captureReturnState('mccInterior');
         out.capturedFromAnchor = captured.worldPosition;
         out.capturedFallback = captured.fallback ?? null;
 
-        // With no anchor available it must still fall back to the gate, never
+        // With no anchor available it must still fall back to the door, never
         // to nothing (which leaves the player at the map's default spawn).
         const t3 = new FacilityInteriorTransition({
             scene: new THREE.Group(), loader: null, interiors: {},
@@ -722,9 +739,8 @@ try {
         out.fallbackPosition = fallback.worldPosition;
         out.fallbackReason = fallback.fallback ?? null;
 
-        // All facility gates may be streamed at once. Registering MPP and Cold
-        // Storage/DC must not replace MCC, and crossing a marker must select
-        // the matching interior.
+        // All three building doors may be registered at once. Proximity selects
+        // one prompt, and only explicit interaction enters the matching facility.
         const mppMarker = new THREE.Object3D();
         mppMarker.position.set(-10, 0.1, 5);
         world.add(mppMarker);
@@ -751,13 +767,17 @@ try {
         tMulti.watchEntryTrigger('mppInterior', mppMarker, null);
         tMulti.watchEntryTrigger('coldStorageInterior', coldMarker, null);
         out.registeredEntryIds = tMulti.getDebugState().watchingEntryTriggers;
-        tMulti.update(P(30, 1, 30));                  // outside both -> arm
-        tMulti.update(P(-10, 1, 5));                  // cross MPP gate
+        tMulti.update(P(-10, 1, 5));
+        out.enteredBeforeInteraction = [...enteredIds];
+        out.multiPrompt = tMulti.getDebugState().interaction;
+        await tMulti.interact();
         out.enteredIds = enteredIds;
 
-        // Returning at the real MCC_EXTERIOR_RETURN_MAIN offset must not re-enter.
+        // Returning beside the same door may show the prompt, but cannot re-enter.
         t.setState('exterior');
-        t.update(P(6.3, 1.0, 15.2)); out.reEntryFromReturnAnchor = entries;
+        t.update(P(6.3, 1.0, 12.8));
+        out.reEntryFromReturnAnchor = entries;
+        out.returnPrompt = t.getDebugState().interaction;
         return out;
     });
 
@@ -765,12 +785,18 @@ try {
     check(triggers.nearMarker === true, 'point trigger must fire within its radius');
     check(triggers.farMarker === false, 'point trigger must not fire far away');
     check(triggers.wrongFloor === false, 'point trigger must not fire from a different floor');
+    check(triggers.nearDoorMarker === true, 'door proximity should be broader than physical collision');
     check(triggers.insideVolume === true, 'mesh trigger must still use real Box3 containment');
     check(triggers.outsideVolume === false, 'mesh trigger must not fire outside its volume');
-    check(triggers.firedWhileDisarmed === 0, 'a trigger must not fire before the player has left it once');
-    check(triggers.firedAfterArming === 1, `entering after arming should fire once, fired ${triggers.firedAfterArming}`);
-    check(triggers.firedOnRepeat === 1, `staying inside must not re-fire, fired ${triggers.firedOnRepeat}`);
+    check(triggers.entriesOnProximity === 0, 'standing near an exterior door must not auto-enter');
+    check(triggers.entryPrompt?.mode === 'enter', `exterior proximity should show an enter prompt: ${JSON.stringify(triggers.entryPrompt)}`);
+    check(triggers.entryInteractResult === true && triggers.entriesAfterInteraction === 1, 'pressing E should enter exactly once');
+    check(triggers.repeatInteractResult === false && triggers.entriesAfterRepeat === 1, 'E without an active prompt must do nothing');
+    check(triggers.exitsOnProximity === 0, 'standing near an interior door must not auto-exit');
+    check(triggers.exitPrompt?.mode === 'exit', `interior proximity should show an exit prompt: ${JSON.stringify(triggers.exitPrompt)}`);
+    check(triggers.exitInteractResult === true && triggers.exitsAfterInteraction === 1, 'pressing E should exit exactly once');
     check(triggers.reEntryFromReturnAnchor === 1, 'landing on the return anchor must not immediately re-enter');
+    check(triggers.returnPrompt?.mode === 'enter', 'returning beside the door may offer entry without forcing it');
     check(
         triggers.capturedFromAnchor
             && Math.abs(triggers.capturedFromAnchor.x - 6.3) < 1e-6
@@ -780,7 +806,7 @@ try {
     check(triggers.capturedFallback === null, 'capturing from a real anchor must not report a fallback');
     check(
         triggers.fallbackPosition && Math.abs(triggers.fallbackPosition.z - 12.9) < 1e-6,
-        `without an anchor the return must fall back to the gate, got ${JSON.stringify(triggers.fallbackPosition)}`,
+        `without an anchor the return must fall back to the door, got ${JSON.stringify(triggers.fallbackPosition)}`,
     );
     check(triggers.fallbackReason === 'player-position', 'the fallback must be reported, not silent');
     check(
@@ -791,8 +817,16 @@ try {
         `MCC, MPP, and Cold Storage/DC entry triggers must coexist, got ${JSON.stringify(triggers.registeredEntryIds)}`,
     );
     check(
+        triggers.enteredBeforeInteraction?.length === 0,
+        `door proximity must not enter before E, got ${JSON.stringify(triggers.enteredBeforeInteraction)}`,
+    );
+    check(
+        triggers.multiPrompt?.id === 'mppInterior',
+        `the MPP door must select the MPP prompt, got ${JSON.stringify(triggers.multiPrompt)}`,
+    );
+    check(
         triggers.enteredIds?.length === 1 && triggers.enteredIds[0] === 'mppInterior',
-        `crossing the MPP gate must enter mppInterior, got ${JSON.stringify(triggers.enteredIds)}`,
+        `interacting at the MPP door must enter mppInterior, got ${JSON.stringify(triggers.enteredIds)}`,
     );
 
     // --- complete MPP enter/exit lifecycle --------------------------------
@@ -963,12 +997,15 @@ try {
             object.geometry.addEventListener('dispose', () => { geometryDisposed = true; });
         });
 
-        // Exercise the real gameplay path: move fully away from the exit
-        // volume to arm it, then walk the grounded capsule back through it.
+        // Exercise the real gameplay path: walking near the door only exposes
+        // the prompt; the explicit interaction performs the exit.
         transition.update(new THREE.Vector3(8, 2.215, 4.25));
-        const armedBeforeWalkingToExit = transition.getDebugState().armed;
         transition.update(new THREE.Vector3(8, 2.215, 6.05));
-        const stateImmediatelyAfterExitTrigger = transition.getDebugState().transitionState;
+        const stateBeforeExitInteraction = transition.getDebugState().transitionState;
+        const exitPrompt = transition.getDebugState().interaction;
+        const exitPromise = transition.interact();
+        const stateImmediatelyAfterExitInteraction = transition.getDebugState().transitionState;
+        const exitInteractionAccepted = await exitPromise;
         for (let attempt = 0; attempt < 50 && transition.state !== 'exterior'; attempt += 1) {
             await new Promise((resolve) => setTimeout(resolve, 10));
         }
@@ -987,8 +1024,10 @@ try {
             childrenDuring,
             childrenAfter: appScene.children.map((child) => child.name),
             geometryDisposed,
-            armedBeforeWalkingToExit,
-            stateImmediatelyAfterExitTrigger,
+            stateBeforeExitInteraction,
+            exitPrompt,
+            exitInteractionAccepted,
+            stateImmediatelyAfterExitInteraction,
         };
     });
 
@@ -1018,12 +1057,16 @@ try {
         `transition must place the player at DC_INTERIOR_SPAWN_MAIN, got ${JSON.stringify(coldLifecycle.placedAt)}`,
     );
     check(
-        coldLifecycle.armedBeforeWalkingToExit === true,
-        'walking away from the Cold Storage/DC exit must arm its trigger',
+        coldLifecycle.stateBeforeExitInteraction === 'interior',
+        'walking into the Cold Storage/DC door area must not auto-exit',
     );
     check(
-        coldLifecycle.stateImmediatelyAfterExitTrigger === 'exiting',
-        `walking the grounded player into TRIGGER_DC_INTERIOR_EXIT must start exit, got ${coldLifecycle.stateImmediatelyAfterExitTrigger}`,
+        coldLifecycle.exitPrompt?.mode === 'exit' && coldLifecycle.exitInteractionAccepted === true,
+        `the Cold Storage/DC door must offer and accept an explicit exit: ${JSON.stringify(coldLifecycle.exitPrompt)}`,
+    );
+    check(
+        coldLifecycle.stateImmediatelyAfterExitInteraction === 'exiting',
+        `pressing E at the Cold Storage/DC door must start exit, got ${coldLifecycle.stateImmediatelyAfterExitInteraction}`,
     );
     check(
         coldLifecycle.returnedState?.anchorName === 'COLD_STORAGE_EXTERIOR_RETURN_MAIN',

@@ -38,6 +38,16 @@ export const ASSETS = Object.freeze({
                     exitTrigger: 'TRIGGER_DC_INTERIOR_EXIT',
                     exteriorEntryTrigger: 'COLD_STORAGE_GATE_ENTRY_TRIGGER',
                     exteriorReturnAnchor: 'COLD_STORAGE_EXTERIOR_RETURN_MAIN',
+                    exteriorDoorPosition: Object.freeze([19, 0.12, 12.1]),
+                    facilityLabel: 'Distribution Center',
+                    hiddenExteriorNames: Object.freeze([
+                        'COLD_STORAGE_VEHICLE_GATE_MOVING',
+                        'COLLIDER_COLD_VEHICLE_GATE',
+                    ]),
+                    preservedExteriorNames: Object.freeze([
+                        'COLD_STORAGE_PEDESTRIAN_GATE_MOVING',
+                        'COLLIDER_COLD_PEDESTRIAN_GATE',
+                    ]),
                     interactionPrefixes: Object.freeze(['INTERACT_DC_']),
                     screenPrefixes: Object.freeze([
                         'DISPLAY_DC_',
@@ -142,6 +152,16 @@ export const ASSETS = Object.freeze({
                     exitTrigger: 'TRIGGER_MCC_INTERIOR_EXIT',
                     exteriorEntryTrigger: 'MCC_GATE_ENTRY_TRIGGER',
                     exteriorReturnAnchor: 'MCC_EXTERIOR_RETURN_MAIN',
+                    exteriorDoorPosition: Object.freeze([-5.7, 0.12, 7.4]),
+                    facilityLabel: 'Milk Collection Center',
+                    hiddenExteriorNames: Object.freeze([
+                        'MCC_VEHICLE_GATE_MOVING',
+                        'COLLIDER_VEHICLE_GATE',
+                    ]),
+                    preservedExteriorNames: Object.freeze([
+                        'MCC_PEDESTRIAN_GATE_MOVING',
+                        'COLLIDER_PEDESTRIAN_GATE',
+                    ]),
                     interactionPrefixes: Object.freeze(['INTERACT_MCC_']),
                     screenPrefixes: Object.freeze(['DISPLAY_MCC_', 'SCREEN_MCC_']),
                     // The visual uses the spacious V3 dispatch expansion. Its
@@ -265,6 +285,16 @@ export const ASSETS = Object.freeze({
                     exitTrigger: 'COLLIDER_MPP_RAW_RECEIVING_DOOR',
                     exteriorEntryTrigger: 'MPP_GATE_ENTRY_TRIGGER',
                     exteriorReturnAnchor: 'MPP_EXTERIOR_RETURN_MAIN',
+                    exteriorDoorPosition: Object.freeze([14.04, 0.12, 7.17]),
+                    facilityLabel: 'Milk Processing Plant',
+                    hiddenExteriorNames: Object.freeze([
+                        'MPP_VEHICLE_GATE_MOVING',
+                        'COL_MPP_VEHICLE_GATE',
+                    ]),
+                    preservedExteriorNames: Object.freeze([
+                        'MPP_PEDESTRIAN_GATE_MOVING',
+                        'COL_MPP_PEDESTRIAN_GATE',
+                    ]),
                     interactionPrefixes: Object.freeze(['INTERACT_MPP_']),
                     focusPrefixes: Object.freeze(['FOCUS_MPP_']),
                     screenPrefixes: Object.freeze(['SCREEN_MPP_']),

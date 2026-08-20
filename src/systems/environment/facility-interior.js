@@ -8,11 +8,12 @@ import { FacilityInteriorVisualEnhancement } from './facility-interior-visuals.j
 // streaming. This module deliberately does not touch that. An interior is
 // never parented to the exterior facility root or its THREE.LOD, and is never
 // loaded because the player walked near the building — only an explicit
-// trigger crossing brings it in.
+// door interaction brings it in.
 //
 // Every interior has one complete visual asset. LOD belongs to the exterior
 // facility system only: once the player enters a room, no reduced proxy scene
-// can be selected by graphics quality or distance.
+// can be selected by graphics quality or distance. Loading begins only after
+// the player presses the door interaction key; proximity merely shows a prompt.
 
 const COLLIDER_PREFIXES = ['COLLIDER_', 'COL_MPP_'];
 const RESERVED_PREFIXES = ['COLLIDER_', 'COL_MPP_', 'TRIGGER_', 'PIVOT_', 'DISPLAY_'];
@@ -21,6 +22,9 @@ const DEFAULT_CONTRACT = Object.freeze({
     exitTrigger: 'TRIGGER_MCC_INTERIOR_EXIT',
     exteriorEntryTrigger: 'MCC_GATE_ENTRY_TRIGGER',
     exteriorReturnAnchor: 'MCC_EXTERIOR_RETURN_MAIN',
+    exteriorDoorPosition: null,
+    facilityLabel: 'Facility',
+    hiddenExteriorNames: Object.freeze([]),
     interactionPrefixes: Object.freeze(['MCC_']),
     focusPrefixes: Object.freeze([]),
     screenPrefixes: Object.freeze(['DISPLAY_']),
@@ -518,17 +522,17 @@ export class FacilityInterior {
 const _triggerBox = new THREE.Box3();
 const _triggerPoint = new THREE.Vector3();
 
-// Facility triggers are authored in two forms, so both must work:
-//   interior exit triggers are MESHES -> real Box3 containment.
-//   exterior gates are EMPTY markers  -> Box3 comes back empty, so fall back
-//                                         to a radius.
-// Compared on XZ only: the markers sit at floor level (y = 0.1) while the
-// player's origin does not, so a spherical test would miss.
+// Door interactions are authored in two forms: interior doors generally use
+// mesh volumes while exterior door prompts use empty markers. Proximity is
+// deliberately broader than collision, because the player should see the
+// prompt before physically touching a door.
 const POINT_TRIGGER_RADIUS = 1.5;
 const POINT_TRIGGER_VERTICAL_TOLERANCE = 3;
 const PLAYER_TRIGGER_RADIUS = 0.4;
 const PLAYER_TRIGGER_BELOW_ROOT = 1;
 const PLAYER_TRIGGER_ABOVE_ROOT = 0.8;
+const DOOR_INTERACTION_DISTANCE = 2.35;
+const DOOR_INTERACTION_VERTICAL_TOLERANCE = 4;
 
 /**
  * Drives entry into and exit from a facility interior.
@@ -555,6 +559,7 @@ export class FacilityInteriorTransition {
         exitEnvironment,
         placePlayer,
         onStateChange = () => {},
+        onInteractionChange = () => {},
     }) {
         this.scene = scene;
         this.loader = loader;
@@ -564,19 +569,17 @@ export class FacilityInteriorTransition {
         this.exitEnvironment = exitEnvironment;
         this.placePlayer = placePlayer;
         this.onStateChange = onStateChange;
+        this.onInteractionChange = onInteractionChange;
 
         this.state = 'exterior';   // exterior | entering | interior | exiting
         this.activeId = null;
         this.interior = null;
         this.returnState = null;
         this.entryTriggers = new Map();
+        this.nearbyInteraction = null;
         this.disposed = false;
-        // A trigger must not fire again until the player has left it once.
-        // MCC_EXTERIOR_RETURN_MAIN sits only 2.4 units from the entry trigger,
-        // so without this an exit would immediately re-enter.
-        this.armed = false;
         // Last position seen by update(), so the diagnostic can report how far
-        // the player still is from the entry trigger.
+        // the player still is from the nearest entry door.
         this.lastPlayerPosition = new THREE.Vector3();
     }
 
@@ -585,13 +588,16 @@ export class FacilityInteriorTransition {
     }
 
     /**
-     * Point the controller at the entry trigger of a loaded exterior core.
+     * Point the controller at the interaction marker of a loaded exterior.
      * Called by the host once the exterior facility core has streamed in; the
      * interior is NOT loaded here, and approaching the exterior must never
      * cause a load.
      */
     watchEntryTrigger(id, triggerObject, returnAnchorObject = null) {
-        if (this.state !== 'exterior') return;
+        // Exterior cores can finish streaming while exitEnvironment() is still
+        // resolving. Register them during `exiting` so the freshly restored
+        // map has working door prompts as soon as state becomes `exterior`.
+        if (this.state !== 'exterior' && this.state !== 'exiting') return;
         if (!triggerObject) {
             this.entryTriggers.delete(id);
             return;
@@ -613,39 +619,81 @@ export class FacilityInteriorTransition {
         // map's default spawn instead of outside the facility.
     }
 
-    /** Per-frame trigger test. Cheap: one Box3 containment per facility gate. */
+    /** Per-frame proximity test. It only shows a prompt; it never transitions. */
     update(playerPosition, delta = 0) {
         this.lastPlayerPosition.copy(playerPosition);
         this.interior?.update(delta);
-        if (this.disposed || this.locked) return;
+        if (this.disposed || this.locked) {
+            this.setNearbyInteraction(null);
+            return;
+        }
         let activeEntry = null;
-        let trigger = this.interior?.exitTrigger;
+        let door = this.interior?.exitTrigger;
         if (this.state === 'exterior') {
-            trigger = null;
+            door = null;
             for (const entry of this.entryTriggers.values()) {
                 if (!entry.object?.parent) continue;
-                if (!this.containsPlayer(entry.object, playerPosition)) continue;
+                if (!this.isNearDoor(entry.object, playerPosition)) continue;
                 activeEntry = entry;
-                trigger = entry.object;
+                door = entry.object;
                 break;
             }
         }
-        if (!trigger) {
-            if (this.state === 'exterior' && this.entryTriggers.size) this.armed = true;
+        if (!door || !this.isNearDoor(door, playerPosition)) {
+            this.setNearbyInteraction(null);
             return;
         }
+        const id = this.state === 'exterior' ? activeEntry.id : this.activeId;
+        const contract = {
+            ...DEFAULT_CONTRACT,
+            ...(this.interiors?.[id]?.contract ?? {}),
+        };
+        this.setNearbyInteraction({
+            id,
+            mode: this.state === 'exterior' ? 'enter' : 'exit',
+            label: `${this.state === 'exterior' ? 'Enter' : 'Exit'} ${contract.facilityLabel}`,
+        });
+    }
 
-        const inside = this.state === 'exterior'
-            ? true
-            : this.containsPlayer(trigger, playerPosition);
-        if (!inside) {
-            this.armed = true;
-            return;
+    setNearbyInteraction(interaction) {
+        const previous = this.nearbyInteraction;
+        if (
+            previous?.id === interaction?.id
+            && previous?.mode === interaction?.mode
+            && previous?.label === interaction?.label
+        ) return;
+        this.nearbyInteraction = interaction;
+        this.onInteractionChange(interaction ? { ...interaction } : null);
+    }
+
+    async interact() {
+        if (this.disposed || this.locked || !this.nearbyInteraction) return false;
+        const interaction = this.nearbyInteraction;
+        this.setNearbyInteraction(null);
+        return interaction.mode === 'enter'
+            ? this.enter(interaction.id)
+            : this.exit();
+    }
+
+    isNearDoor(object, playerPosition) {
+        object.updateWorldMatrix(true, false);
+        _triggerBox.setFromObject(object);
+        if (!_triggerBox.isEmpty()) {
+            const bodyMinY = playerPosition.y - PLAYER_TRIGGER_BELOW_ROOT;
+            const bodyMaxY = playerPosition.y + PLAYER_TRIGGER_ABOVE_ROOT;
+            return playerPosition.x >= _triggerBox.min.x - DOOR_INTERACTION_DISTANCE
+                && playerPosition.x <= _triggerBox.max.x + DOOR_INTERACTION_DISTANCE
+                && playerPosition.z >= _triggerBox.min.z - DOOR_INTERACTION_DISTANCE
+                && playerPosition.z <= _triggerBox.max.z + DOOR_INTERACTION_DISTANCE
+                && bodyMaxY >= _triggerBox.min.y - 0.75
+                && bodyMinY <= _triggerBox.max.y + 0.75;
         }
-        if (!this.armed) return;
-        this.armed = false;
-        if (this.state === 'exterior') void this.enter(activeEntry.id);
-        else void this.exit();
+        object.getWorldPosition(_triggerPoint);
+        if (Math.abs(playerPosition.y - _triggerPoint.y) > DOOR_INTERACTION_VERTICAL_TOLERANCE) return false;
+        return Math.hypot(
+            playerPosition.x - _triggerPoint.x,
+            playerPosition.z - _triggerPoint.z,
+        ) <= DOOR_INTERACTION_DISTANCE;
     }
 
     containsPlayer(object, playerPosition) {
@@ -761,22 +809,21 @@ export class FacilityInteriorTransition {
             state.worldPosition = { x: position.x, y: position.y, z: position.z };
         } else {
             // Falling back to the player's own position is still far better than
-            // the map's default spawn: they are standing in the gate.
+            // the map's default spawn: they are standing at the entry door.
             state.worldPosition = {
                 x: this.lastPlayerPosition.x,
                 y: this.lastPlayerPosition.y,
                 z: this.lastPlayerPosition.z,
             };
             state.fallback = 'player-position';
-            console.warn(`[interior] ${anchorName} was not available; using the gate position for return`);
+            console.warn(`[interior] ${anchorName} was not available; using the door position for return`);
         }
         return state;
     }
 
     setState(next) {
         this.state = next;
-        // Spawning inside a trigger volume must not immediately fire it.
-        if (next === 'interior' || next === 'exterior') this.armed = false;
+        this.setNearbyInteraction(null);
         this.onStateChange(next);
     }
 
@@ -787,7 +834,7 @@ export class FacilityInteriorTransition {
             locked: this.locked,
             watchingEntryTrigger: this.entryTriggers.keys().next().value ?? null,
             watchingEntryTriggers: [...this.entryTriggers.keys()],
-            armed: this.armed,
+            interaction: this.nearbyInteraction ? { ...this.nearbyInteraction } : null,
             entryTrigger: this.entryTriggerDebug(),
             entryTriggers: [...this.entryTriggers.keys()].map((id) => this.entryTriggerDebug(id)),
             returnState: this.returnState ? { ...this.returnState } : null,
@@ -795,9 +842,7 @@ export class FacilityInteriorTransition {
         };
     }
 
-    // Where the entry trigger is and how far the player still has to walk.
-    // Exterior gate triggers are empty markers, so they are invisible in-game and
-    // there is otherwise no way to find it from the console.
+    // Where the entry door marker is and how far the player still has to walk.
     entryTriggerDebug(id = this.entryTriggers.keys().next().value) {
         const entry = this.entryTriggers.get(id);
         const object = entry?.object;
@@ -810,8 +855,8 @@ export class FacilityInteriorTransition {
             id,
             worldPosition: { x: +_triggerPoint.x.toFixed(2), y: +_triggerPoint.y.toFixed(2), z: +_triggerPoint.z.toFixed(2) },
             horizontalDistance: +Math.hypot(dx, dz).toFixed(2),
-            radius: POINT_TRIGGER_RADIUS,
-            insideNow: this.containsPlayer(object, this.lastPlayerPosition),
+            radius: DOOR_INTERACTION_DISTANCE,
+            insideNow: this.isNearDoor(object, this.lastPlayerPosition),
         };
     }
 
@@ -823,6 +868,7 @@ export class FacilityInteriorTransition {
         this.activeId = null;
         this.entryTriggers.clear();
         this.returnState = null;
+        this.setNearbyInteraction(null);
         this.state = 'exterior';
     }
 }
