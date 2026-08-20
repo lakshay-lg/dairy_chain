@@ -13,25 +13,28 @@ const interiorGltf = readGlbJson('public/assets/models/facilities/mpp_interior.g
 const interiorNames = new Set((interiorGltf.nodes ?? []).map((node) => node.name));
 for (const name of [
     'MPP_MOTOR_A_RAW_RECEIVING',
-    'MPP_LAB_CHEMISTRY',
-    'MPP_PACKAGING_INSPECTION',
-    'MPP_CRATE_INSTANCE_SOURCE',
-    'MPP_POUCH_SAMPLE_01',
+    'MPP_STATIC_LAB',
+    'MPP_PACKAGING_INSPECTION_BELT',
+    'MPP_POUCH_PACKER_B',
+    'MPP_POUCH_PACKER_B_CONVEYOR_BELT',
+    'MPP_CRATE_LOADING',
+    'MPP_COLD_LOADS_V2_FOR_WORKER.003',
     'MPP_COLD_RACK_V2_ROW_01',
     'MPP_COLD_RACK_V2_ROW_05',
+    'DC_LOGISTICS_CHAIR_ARM_PAD_01',
+    'DC_LOGISTICS_CHAIR_ARM_PAD_01.001',
+    'DC_LOGISTICS_CHAIR_ARM_PAD_01.002',
+    'DC_LOGISTICS_COMPUTER_KEYBOARD',
+    'IOT_PANEL_STATIC',
+    'IOT_PANEL_STATIC.001',
+    'IOT_PANEL_STATIC.002',
+    'IOT_PANEL_STATIC.003',
 ]) assert(interiorNames.has(name), `MPP interior is missing authored workflow anchor ${name}`);
 
-const crateNode = interiorGltf.nodes.find((node) => node.name === 'MPP_CRATE_INSTANCE_SOURCE');
-const crateMesh = interiorGltf.meshes?.[crateNode?.mesh];
-const cratePositionCount = (crateMesh?.primitives ?? []).reduce((sum, primitive) => (
-    sum + (interiorGltf.accessors?.[primitive.attributes?.POSITION]?.count ?? 0)
-), 0);
-const crateMaterialNames = (crateMesh?.primitives ?? []).map((primitive) => (
-    interiorGltf.materials?.[primitive.material]?.name
-));
-assert(cratePositionCount > 800, 'the packaging crate should use the detailed cold-room crate geometry');
-assert(crateMaterialNames.includes('MPP_MAT_ColdCrateBlueV2'), 'the packaging crate should use the cold-room crate material');
-assert(crateMaterialNames.includes('MPP_MAT_ColdPalletV2'), 'the packaging crate should retain its matching pallet base');
+const packageTexturePath = 'public/assets/textures/mpp-packaging/cow-milk-package.png';
+assert(fs.existsSync(packageTexturePath), 'the replaceable MPP package-label PNG should exist');
+const packagePng = fs.readFileSync(packageTexturePath);
+assert.equal(packagePng.subarray(1, 4).toString('ascii'), 'PNG', 'the MPP package label should be a PNG image');
 
 const exteriorGltf = readGlbJson('public/assets/models/facilities/mpp_exterior_core.glb');
 const exteriorNames = new Set((exteriorGltf.nodes ?? []).map((node) => node.name));
@@ -71,6 +74,7 @@ try {
 
     const result = await page.evaluate(async () => {
         const THREE = await import('three');
+        const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
         const {
             MPPDispatchDirector,
             MPPExteriorWorkflowDirector,
@@ -118,8 +122,6 @@ try {
         exterior.dispose();
 
         const interiorRoot = new THREE.Group();
-        interiorRoot.add(namedGroup('MPP_CRATE_INSTANCE_SOURCE'));
-        interiorRoot.add(namedGroup('MPP_POUCH_SAMPLE_01'));
         const routeObstacle = new THREE.Mesh(
             new THREE.BoxGeometry(5, 3, 5),
             new THREE.MeshBasicMaterial(),
@@ -136,12 +138,42 @@ try {
         });
         await interior.init();
         let interiorFrames = 0;
-        for (; interiorFrames < 800 && !interior.packagingComplete; interiorFrames += 1) {
+        for (; interiorFrames < 8_000 && !interior.packagingComplete; interiorFrames += 1) {
             interior.update(1 / 60, new THREE.Vector3(1000, 0, 1000));
         }
         const interiorState = interior.getDebugState();
         const coldCratePositions = interior.crates.map((crate) => crate.position.toArray());
         interior.dispose();
+
+        const actualLoader = new GLTFLoader();
+        const [actualCore, actualVisual] = await Promise.all([
+            actualLoader.loadAsync('/public/assets/models/facilities/mpp_interior_core.glb'),
+            actualLoader.loadAsync('/public/assets/models/facilities/mpp_interior.glb'),
+        ]);
+        const actualInteriorRoot = new THREE.Group();
+        actualInteriorRoot.add(actualCore.scene, actualVisual.scene);
+        const actualInterior = new MPPInteriorWorkflowDirector({
+            root: actualInteriorRoot,
+            hud: hud(),
+            timeScale: 60,
+            characterFactory,
+            sampleReady: true,
+        });
+        await actualInterior.init();
+        let actualInteriorFrames = 0;
+        for (; actualInteriorFrames < 8_000 && !actualInterior.packagingComplete; actualInteriorFrames += 1) {
+            actualInterior.update(1 / 60, new THREE.Vector3(1000, 0, 1000));
+        }
+        const actualDebug = actualInterior.getDebugState();
+        const actualInteriorState = {
+            ready: actualDebug.ready,
+            packagingComplete: actualDebug.packagingComplete,
+            completedCrates: actualDebug.completedCrates,
+            failedRouteCount: actualDebug.navigation.failedRouteCount,
+            minimumActorClearance: actualDebug.navigation.minimumActorClearance,
+            routeCount: actualDebug.navigation.routeCount,
+        };
+        actualInterior.dispose();
 
         const dcGate = namedGroup('COLD_STORAGE_GATE_ENTRY_TRIGGER', [-220, 0, -170]);
         const dcReturn = namedGroup('COLD_STORAGE_EXTERIOR_RETURN_MAIN', [-220, 0, -165]);
@@ -211,6 +243,8 @@ try {
             interiorFrames,
             interiorState,
             coldCratePositions,
+            actualInteriorFrames,
+            actualInteriorState,
             dispatchFrames,
             dispatchState,
             dcState,
@@ -223,27 +257,53 @@ try {
     assert.equal(result.interiorState.labApproved, true, 'the lab should approve the intake sample');
     assert.equal(result.interiorState.pumpStarted, true, 'the raw-receiving motor should start after approval');
     assert.equal(result.interiorState.packagingComplete, true, 'all packaging cycles should complete');
-    assert.equal(result.interiorState.completedCrates, 3, 'three filled crates should reach cold storage');
+    assert.equal(result.interiorState.firstPackageQaComplete, true, 'NPC 4 should perform the first-package QA run once');
+    assert.equal(result.interiorState.completedCrates, 10, 'ten filled crates should reach cold storage');
+    assert.equal(result.interiorState.packagesProduced, 81, 'one QA pack plus 80 storage packs should be produced');
+    assert.equal(result.interiorState.packagesPerCrate, 8, 'each cold-storage crate should contain eight packs');
+    assert.equal(result.interiorState.targetCrates, 10, 'the packaging loop should target ten crates');
+    assert.deepEqual(result.interiorState.crateFillCounts, Array(10).fill(8), 'all ten crates should visibly retain eight packs');
     assert.deepEqual(result.interiorState.staffing, {
-        labTechnicians: 4,
-        femaleSupervisors: 2,
-        packagingWorkers: 3,
-    }, 'MPP staffing should stay within the reference counts');
+        total: 7,
+        male: 5,
+        female: 2,
+        roles: {
+            npc1: 'male intake courier / reception computer',
+            npc2: 'male reception supervisor / motor control',
+            npc3: 'female laboratory assistant',
+            npc4: 'male first-package QA courier',
+            npc5: 'male packaging-to-crate worker',
+            npc6: 'male cold-storage crate worker',
+            npc7: 'female process supervisor',
+        },
+    }, 'MPP staffing should match the seven requested roles');
     assert.deepEqual(result.coldCratePositions.map(([x, y, z]) => [
         Number(x.toFixed(3)),
         Number(y.toFixed(3)),
         Number(z.toFixed(3)),
     ]), [
-        [-33.125, 1.148, -12.5],
-        [-29.755, 1.148, -6.25],
-        [-37.255, 1.148, 0],
-    ], 'filled crates should align with the three verified empty cold-room rack slots');
-    assert(result.interiorState.sampleCarrierSize.every((value) => value < 0.55), 'the QA sample carrier should remain hand-sized');
-    assert(result.interiorState.sampleCarrierSize.every((value) => value > 0.1), 'the QA sample carrier should remain visible and usable');
+        [-37.25, 0.82, -12.5],
+        [-32.25, 0.82, -12.5],
+        [-37.25, 0.82, -6.25],
+        [-32.25, 0.82, -6.25],
+        [-37.25, 0.82, 0],
+        [-32.25, 0.82, 0],
+        [-37.25, 0.82, 6.25],
+        [-32.25, 0.82, 6.25],
+        [-37.25, 0.82, -18.75],
+        [-32.25, 0.82, -18.75],
+    ], 'filled crates should align with ten lower-shelf cold-room rack slots');
+    assert.equal(result.interiorState.packageTextureUrl, '/public/assets/textures/mpp-packaging/cow-milk-package.png');
     assert(result.interiorState.navigation.triangleCount > 0, 'the interior navigator should index solid equipment');
     assert.equal(result.interiorState.navigation.failedRouteCount, 0, 'every worker route should have a collision-free solution');
     assert(result.interiorState.navigation.routes.some((route) => route.points.length > 1), 'a blocked direct path should detour around equipment');
     assert(result.interiorState.navigation.minimumActorClearance >= -0.001, 'active workers should never overlap each other');
+    assert.equal(result.interiorState.navigation.playerAvoidanceEnabled, true, 'interior workers should treat the player as a dynamic obstacle');
+    assert.equal(result.actualInteriorState.ready, true, 'the workflow should initialize against the authored MPP core and visual');
+    assert.equal(result.actualInteriorState.packagingComplete, true, 'the authored MPP interior should complete all ten crate cycles');
+    assert.equal(result.actualInteriorState.completedCrates, 10, 'the authored MPP interior should rack ten filled crates');
+    assert.equal(result.actualInteriorState.failedRouteCount, 0, 'the authored MPP geometry should provide a route for every NPC move');
+    assert(result.actualInteriorState.minimumActorClearance >= -0.001, 'NPCs should not overlap in the authored MPP interior');
     assert.equal(result.dispatchState.state, 'arrived', 'the flatbed should reach the DC gate');
     assert.equal(result.dispatchState.roadConstrained, true, 'the flatbed should use the road graph');
     assert.equal(result.dispatchState.crateCount, 6, 'the flatbed should carry six crates');
@@ -255,6 +315,7 @@ try {
     console.log('MPP workflow test passed:', {
         interiorFrames: result.interiorFrames,
         completedCrates: result.interiorState.completedCrates,
+        authoredInteriorFrames: result.actualInteriorFrames,
         dispatchFrames: result.dispatchFrames,
         route: result.dispatchState.routeNodeIds,
         adoptedIncomingTruck: result.dcState.adoptedIncomingTruck,

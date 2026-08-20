@@ -2360,6 +2360,7 @@ interiorTransition = new FacilityInteriorTransition({
                 mppInteriorWorkflowDirector = new MPPInteriorWorkflowDirector({
                     root: interiorRoot,
                     sampleReady: mppSampleReady,
+                    packageTextureUrl: ASSETS.textures.mppPackaging,
                     onPackagingComplete: () => { mppPackagingComplete = true; },
                 });
                 void mppInteriorWorkflowDirector.init();

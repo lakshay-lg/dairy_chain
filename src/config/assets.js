@@ -405,6 +405,8 @@ export const ASSETS = Object.freeze({
             normal: `${ASSET_ROOT}/textures/animals/cow/normal.jpg`,
             roughness: `${ASSET_ROOT}/textures/animals/cow/roughness.jpg`,
         }),
+        // Replace this PNG to reskin every runtime MPP tetrapack on reload.
+        mppPackaging: `${ASSET_ROOT}/textures/mpp-packaging/cow-milk-package.png`,
     }),
 });
 

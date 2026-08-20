@@ -24,48 +24,61 @@ const NAV_MAX_Y = 1.9;
 const NAV_SPATIAL_CELL = 2.5;
 const NAV_GRID_STEP = 0.8;
 const NAV_MARGIN = 0.12;
+const PACKAGES_PER_CRATE = 8;
+const TOTAL_PACKAGING_CRATES = 10;
+const CONVEYOR_SPEED = 0.5;
+const DEFAULT_PACKAGE_TEXTURE = '/public/assets/textures/mpp-packaging/cow-milk-package.png';
 
 const point = (x, z, y = FLOOR_Y) => new THREE.Vector3(x, y, z);
 const clamp01 = (value) => Math.max(0, Math.min(1, value));
-const smooth = (value) => {
-    const t = clamp01(value);
-    return t * t * (3 - 2 * t);
-};
 
 const INTERIOR = Object.freeze({
+    receivingOutside: point(71.25, 30.5),
     receivingEntry: point(71.25, 26.5),
     labDoor: point(78.5, -2.75),
     labReceiver: point(78.5, -3.85),
-    pumpTechHome: point(79.5, 21.5),
-    pumpStation: point(64, -21.5),
-    collectorHome: point(3.2, -3.3),
-    collectorWork: point(2.95, -6.05),
-    qaHome: point(10, -3.2),
-    qaPickup: point(1.8, -10.8),
-    coldWorkerHome: point(-6.9, -9.9),
-    coldPickup: point(-1.8, -10.8),
-    crateFill: new THREE.Vector3(0, 2.016, -7.5),
-    crateFull: new THREE.Vector3(0, 2.016, -12.25),
-    emptyCrateStandby: new THREE.Vector3(-1.5, 2.016, -12.25),
-    pouchSources: Object.freeze([
-        new THREE.Vector3(6.375, 1.72, -6),
-        new THREE.Vector3(7.125, 1.72, -6),
-        new THREE.Vector3(13.125, 1.72, -6),
-        new THREE.Vector3(13.875, 1.72, -6),
-        new THREE.Vector3(14.625, 1.72, -6),
+    receptionChair1: point(69.29, 17),
+    receptionChair2: point(73.75, 16.75),
+    receptionApproach: point(78.4, 20.8),
+    receptionKeyboard: point(69.76, 18.4),
+    supervisorPanel: point(59.33, 29.72),
+    packageWorkerHome: point(3, -2.2),
+    packagePickup: point(3.45, -4.9),
+    packageHandoff: point(77.3, -3.6),
+    qaCourierHome: point(6, -3.3),
+    coldWorkerHome: point(-7.5, -9.9),
+    coldPickup: point(-1.4, -7.5),
+    processChair: point(6.7, 0.75),
+    crateLoading: new THREE.Vector3(0, 0.82, -7.5),
+    conveyorPath: Object.freeze([
+        new THREE.Vector3(13.75, 1.72, -8.45),
+        new THREE.Vector3(13.75, 1.72, -5.05),
+        new THREE.Vector3(9.65, 1.72, -4.89),
+        new THREE.Vector3(3.75, 1.72, -4.89),
     ]),
-    // Verified empty lower-shelf slots in authored rack rows 04, 03 and 02.
-    // X values combine the row origin (-27.5) with an actually vacant bay;
-    // Y is the exact centre height of the detailed cold-room crate geometry.
     coldPlacements: Object.freeze([
-        new THREE.Vector3(-33.125, 1.148, -12.5),
-        new THREE.Vector3(-29.755, 1.148, -6.25),
-        new THREE.Vector3(-37.255, 1.148, 0),
+        new THREE.Vector3(-37.25, 0.82, -12.5),
+        new THREE.Vector3(-32.25, 0.82, -12.5),
+        new THREE.Vector3(-37.25, 0.82, -6.25),
+        new THREE.Vector3(-32.25, 0.82, -6.25),
+        new THREE.Vector3(-37.25, 0.82, 0),
+        new THREE.Vector3(-32.25, 0.82, 0),
+        new THREE.Vector3(-37.25, 0.82, 6.25),
+        new THREE.Vector3(-32.25, 0.82, 6.25),
+        new THREE.Vector3(-37.25, 0.82, -18.75),
+        new THREE.Vector3(-32.25, 0.82, -18.75),
     ]),
     coldDropPoints: Object.freeze([
-        point(-33.125, -10.95),
-        point(-29.755, -7.8),
-        point(-37.255, -1.55),
+        point(-37.25, -10.95),
+        point(-32.25, -10.95),
+        point(-37.25, -4.65),
+        point(-32.25, -4.65),
+        point(-37.25, 1.6),
+        point(-32.25, 1.6),
+        point(-37.25, 4.65),
+        point(-32.25, 4.65),
+        point(-37.25, -17.15),
+        point(-32.25, -17.15),
     ]),
 });
 
@@ -132,27 +145,124 @@ function createSampleVial(name = 'MPP_RUNTIME_SAMPLE_VIAL') {
     return group;
 }
 
-function createSampleCarrier(name = 'MPP_RUNTIME_QA_SAMPLE_CARRIER') {
+function createFallbackPackageTexture() {
+    const pixels = new Uint8Array([
+        242, 246, 241, 255,
+        25, 146, 99, 255,
+        25, 146, 99, 255,
+        242, 246, 241, 255,
+    ]);
+    const texture = new THREE.DataTexture(pixels, 2, 2, THREE.RGBAFormat);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.needsUpdate = true;
+    return texture;
+}
+
+async function loadPackageTexture(url) {
+    try {
+        const texture = await new THREE.TextureLoader().loadAsync(url);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.wrapS = THREE.ClampToEdgeWrapping;
+        texture.wrapT = THREE.ClampToEdgeWrapping;
+        texture.anisotropy = 4;
+        return texture;
+    } catch (error) {
+        console.warn(`[mpp-workflow] package texture unavailable at ${url}; using fallback`, error);
+        return createFallbackPackageTexture();
+    }
+}
+
+function createTetrapack(texture, name) {
     const group = new THREE.Group();
     group.name = name;
-    const shell = new THREE.MeshStandardMaterial({ color: 0xe9f4f5, roughness: 0.42, metalness: 0.04 });
-    const trim = new THREE.MeshStandardMaterial({ color: 0x167f8c, roughness: 0.46, metalness: 0.16 });
-    const label = new THREE.MeshStandardMaterial({ color: 0xf8ffff, roughness: 0.68 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.2), shell);
-    body.position.y = 0.12;
-    const lid = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.055, 0.215), trim);
-    lid.position.y = 0.267;
-    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.014, 6, 16, Math.PI), trim);
-    handle.position.y = 0.337;
-    const frontLabel = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.09, 0.012), label);
-    frontLabel.position.set(0, 0.13, 0.106);
-    const latchLeft = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.055, 0.025), trim);
-    latchLeft.position.set(-0.12, 0.235, 0.112);
-    const latchRight = latchLeft.clone();
-    latchRight.position.x = 0.12;
-    group.add(body, lid, handle, frontLabel, latchLeft, latchRight);
+    const side = new THREE.MeshStandardMaterial({
+        name: 'MPP_RUNTIME_PACKAGE_SIDE',
+        color: 0xf1f5ef,
+        roughness: 0.68,
+        metalness: 0,
+    });
+    const label = new THREE.MeshStandardMaterial({
+        name: 'MPP_RUNTIME_PACKAGE_LABEL',
+        color: 0xffffff,
+        roughness: 0.6,
+        metalness: 0,
+        map: texture,
+        transparent: true,
+        alphaTest: 0.02,
+    });
+    const body = new THREE.Mesh(
+        new THREE.BoxGeometry(0.44, 0.11, 0.5),
+        [side, side, label, label, side, side],
+    );
+    body.name = `${name}_BODY`;
+    body.position.y = 0.055;
+    const seamMaterial = new THREE.MeshStandardMaterial({
+        name: 'MPP_RUNTIME_PACKAGE_SEAM',
+        color: 0xe8eee9,
+        roughness: 0.82,
+        metalness: 0,
+    });
+    for (const z of [-0.265, 0.265]) {
+        const seam = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.035, 0.03), seamMaterial);
+        seam.position.set(0, 0.055, z);
+        group.add(seam);
+    }
+    group.add(body);
     setRuntimeFlags(group);
     return group;
+}
+
+function createRuntimeCrate(name) {
+    const group = new THREE.Group();
+    group.name = name;
+    const blue = new THREE.MeshStandardMaterial({
+        name: 'MPP_RUNTIME_COLD_CRATE_BLUE',
+        color: 0x176c91,
+        roughness: 0.58,
+        metalness: 0.08,
+    });
+    const dark = new THREE.MeshStandardMaterial({
+        name: 'MPP_RUNTIME_COLD_PALLET',
+        color: 0x18333e,
+        roughness: 0.72,
+        metalness: 0.18,
+    });
+    const addBox = (size, position, material) => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
+        mesh.position.fromArray(position);
+        group.add(mesh);
+    };
+    addBox([1.12, 0.12, 0.9], [0, 0.06, 0], dark);
+    addBox([1.08, 0.08, 0.86], [0, 0.16, 0], blue);
+    for (const x of [-0.52, 0.52]) addBox([0.08, 0.62, 0.9], [x, 0.45, 0], blue);
+    for (const z of [-0.41, 0.41]) addBox([1.04, 0.62, 0.08], [0, 0.45, z], blue);
+    for (const x of [-0.31, -0.1, 0.1, 0.31]) {
+        addBox([0.06, 0.48, 0.035], [x, 0.45, 0.452], dark);
+        addBox([0.06, 0.48, 0.035], [x, 0.45, -0.452], dark);
+    }
+    setRuntimeFlags(group);
+    return group;
+}
+
+function polylineLength(points) {
+    let total = 0;
+    for (let index = 1; index < points.length; index += 1) total += points[index - 1].distanceTo(points[index]);
+    return total;
+}
+
+function samplePolyline(points, progress, target = new THREE.Vector3()) {
+    const total = polylineLength(points);
+    let remaining = clamp01(progress) * total;
+    for (let index = 1; index < points.length; index += 1) {
+        const from = points[index - 1];
+        const to = points[index];
+        const segment = from.distanceTo(to);
+        if (remaining <= segment || index === points.length - 1) {
+            return target.lerpVectors(from, to, segment > 0 ? remaining / segment : 1);
+        }
+        remaining -= segment;
+    }
+    return target.copy(points[points.length - 1]);
 }
 
 function pointSegmentDistanceSqXZ(px, pz, ax, az, bx, bz) {
@@ -358,7 +468,10 @@ class InteriorNavigation {
         if (!this.triangles.length && !blockers.length) return [target];
         if (isSegmentNavigable(start, target)) return [target];
 
-        const margin = 12;
+        // The reception counter and lab partition require a wider search than
+        // the direct start/target bounds; otherwise valid routes around their
+        // far ends are incorrectly reported as disconnected.
+        const margin = 32;
         const minGridX = Math.floor((Math.min(start.x, target.x) - margin) / NAV_GRID_STEP);
         const maxGridX = Math.ceil((Math.max(start.x, target.x) + margin) / NAV_GRID_STEP);
         const minGridZ = Math.floor((Math.min(start.z, target.z) - margin) / NAV_GRID_STEP);
@@ -732,7 +845,17 @@ class MPPSequence {
             const target = this.data.path[this.data.waypoint];
             if (!target) {
                 this.actor.moving = false;
-                if (!this.data.routeFailed) this.advance();
+                if (this.data.routeFailed && this.stage.navigate) {
+                    this.data.stalledFor += delta;
+                    if (this.data.stalledFor >= 0.5) {
+                        this.data.path = this.director.planActorPath(this.actor, this.data.destination);
+                        this.data.waypoint = 0;
+                        this.data.routeFailed = this.data.path.length === 0;
+                        this.data.stalledFor = 0;
+                    }
+                } else {
+                    this.advance();
+                }
                 return;
             }
             if (this.actor.moveTowards(target, this.stage.speed ?? 1.2, delta)) {
@@ -780,6 +903,8 @@ class MPPBaseDirector {
         this.navigation = null;
         this.routeHistory = [];
         this.minimumActorClearance = Infinity;
+        this.minimumPlayerClearance = Infinity;
+        this.playerBlocker = null;
         this.ready = false;
         this.disposed = false;
         this.status = { title: 'MILK PROCESSING PLANT', detail: 'Preparing process workflow…' };
@@ -816,6 +941,39 @@ class MPPBaseDirector {
         return prop;
     }
 
+    authoredPoint(name, fallback, offset = null) {
+        const object = this.root.getObjectByName(name);
+        if (!object) return fallback.clone();
+        object.getWorldPosition(_world);
+        const position = this.root.worldToLocal(_world.clone());
+        position.y = FLOOR_Y;
+        if (offset) position.add(offset);
+        return position;
+    }
+
+    setPlayerPosition(worldPosition) {
+        if (!worldPosition?.isVector3) {
+            this.playerBlocker = null;
+            return;
+        }
+        const local = this.root.worldToLocal(worldPosition.clone());
+        this.playerBlocker = {
+            id: 'mpp-player',
+            x: local.x,
+            z: local.z,
+            radius: PLAYER_RADIUS,
+            enabled: true,
+        };
+    }
+
+    localObstacles(actor) {
+        const obstacles = [...this.actors.values()]
+            .filter((other) => other !== actor && other.active)
+            .map((other) => other.localBlocker());
+        if (this.playerBlocker?.enabled) obstacles.push(this.playerBlocker);
+        return obstacles;
+    }
+
     attach(actor, prop, position = new THREE.Vector3(0, 1.05, 0.38)) {
         actor.root.add(prop);
         prop.position.copy(position);
@@ -843,9 +1001,7 @@ class MPPBaseDirector {
 
     planActorPath(actor, destination) {
         const start = actor.root.position.clone();
-        const blockers = [...this.actors.values()]
-            .filter((other) => other !== actor && other.active)
-            .map((other) => other.localBlocker());
+        const blockers = this.localObstacles(actor);
         const path = this.navigation
             ? this.navigation.plan(start, destination, actor.navigationRadius + NAV_MARGIN, blockers)
             : [destination.clone()];
@@ -859,7 +1015,7 @@ class MPPBaseDirector {
             directDistance: Number(directDistance.toFixed(3)),
             plannedDistance: Number(plannedDistance.toFixed(3)),
         });
-        if (this.routeHistory.length > 64) this.routeHistory.shift();
+        if (this.routeHistory.length > 512) this.routeHistory.shift();
         if (!path.length) {
             console.warn(`[mpp-workflow] no collision-free route for ${actor.id}`, destination.toArray());
         }
@@ -874,9 +1030,7 @@ class MPPBaseDirector {
             proposed.copy(previous);
             return false;
         }
-        const obstacles = [...this.actors.values()]
-            .filter((other) => other !== actor && other.active)
-            .map((other) => other.localBlocker());
+        const obstacles = this.localObstacles(actor);
         const collided = resolveCircleMovementXZ(
             proposed,
             previous,
@@ -904,6 +1058,14 @@ class MPPBaseDirector {
                     a.root.position.z - b.root.position.z,
                 ) - a.navigationRadius - b.navigationRadius;
                 this.minimumActorClearance = Math.min(this.minimumActorClearance, clearance);
+            }
+            if (this.playerBlocker?.enabled) {
+                const actor = active[left];
+                const clearance = Math.hypot(
+                    actor.root.position.x - this.playerBlocker.x,
+                    actor.root.position.z - this.playerBlocker.z,
+                ) - actor.navigationRadius - this.playerBlocker.radius;
+                this.minimumPlayerClearance = Math.min(this.minimumPlayerClearance, clearance);
             }
         }
     }
@@ -943,6 +1105,7 @@ class MPPBaseDirector {
         this.sequences.clear();
         for (const actor of this.actors.values()) actor.dispose();
         this.actors.clear();
+        disposeObject(this.group);
         this.hud.dispose();
         this.group.removeFromParent();
     }
@@ -1051,33 +1214,60 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
 }
 
 export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
-    constructor({ sampleReady = false, onPackagingComplete = null, ...options }) {
+    constructor({
+        sampleReady = false,
+        onPackagingComplete = null,
+        packageTextureUrl = DEFAULT_PACKAGE_TEXTURE,
+        ...options
+    }) {
         super({ ...options, groupName: 'MPP_INTERIOR_WORKFLOW_RUNTIME' });
         this.sampleReady = sampleReady;
         this.onPackagingComplete = onPackagingComplete;
+        this.packageTextureUrl = packageTextureUrl.replace(/^\.\//, '/');
+        this.packageTexture = null;
         this.labApproved = false;
         this.pumpStarted = false;
+        this.npc1Seated = false;
+        this.supervisorCycleComplete = false;
         this.packagingStarted = false;
         this.packagingComplete = false;
+        this.firstPackageQaComplete = false;
         this.completedCrates = 0;
+        this.packagesProduced = 0;
         this.packagingDelay = 0;
         this.crates = [];
         this.pouches = [];
-        this.cycleTransfers = new Map();
+        this.points = {};
+        this.npc7PatrolIndex = 0;
     }
 
     async init() {
         try {
-            // These authored objects are clone sources, not additional stock.
-            // Exclude them before navigation is baked so invisible templates
-            // neither double the runtime props nor become phantom obstacles.
             for (const name of ['MPP_CRATE_INSTANCE_SOURCE', 'MPP_POUCH_SAMPLE_01']) {
                 const source = this.root.getObjectByName(name);
                 if (!source) continue;
                 source.visible = false;
                 source.userData.ignoreCollision = true;
             }
+            for (const name of [
+                'MPP_RAW_RECEIVING_DOOR',
+                'COLLIDER_MPP_RAW_RECEIVING_DOOR',
+                'MPP_COLD_AIRLOCK_INNER_DOOR',
+                'MPP_COLD_AIRLOCK_OUTER_DOOR',
+                'COLLIDER_MPP_COLD_AIRLOCK_INNER_DOOR',
+                'COLLIDER_MPP_COLD_AIRLOCK_OUTER_DOOR',
+            ]) {
+                const passage = this.root.getObjectByName(name);
+                if (passage) passage.userData.ignoreCollision = true;
+            }
+            this.root.traverse((object) => {
+                if (object.name.startsWith('DC_LOGISTICS_CHAIR_')) {
+                    object.userData.ignoreCollision = true;
+                }
+            });
             this.navigation = new InteriorNavigation(this.root);
+            this.packageTexture = await loadPackageTexture(this.packageTextureUrl);
+            if (this.disposed) return false;
             this.buildRuntime();
             await Promise.all([...this.actors.values()].map((actor) => actor.character.whenReady()));
             if (this.disposed) return false;
@@ -1092,151 +1282,216 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
     }
 
     buildRuntime() {
-        const sampleTech = this.createActor('intakeTechnician', {
-            profile: 'technician',
-            position: INTERIOR.receivingEntry,
+        this.points = {
+            chair1: this.authoredPoint('DC_LOGISTICS_CHAIR_ARM_PAD_01.001', INTERIOR.receptionChair1),
+            chair2: this.authoredPoint('DC_LOGISTICS_CHAIR_ARM_PAD_01.002', INTERIOR.receptionChair2),
+            keyboard: this.authoredPoint('DC_LOGISTICS_COMPUTER_KEYBOARD', INTERIOR.receptionKeyboard),
+            supervisorPanel: this.authoredPoint('IOT_PANEL_STATIC.003', INTERIOR.supervisorPanel),
+            processChair: this.authoredPoint('DC_LOGISTICS_CHAIR_ARM_PAD_01', INTERIOR.processChair),
+            // Approach the PHE through its authored control side; the vessel
+            // centre itself is correctly inside solid equipment geometry.
+            chillingPhe: this.authoredPoint('MPP_CHILLING_PHE_CONTROL', point(22.125, -14.75)),
+            iotMain: this.authoredPoint('IOT_PANEL_STATIC', point(-4.76, -5.06)),
+            iotOne: this.authoredPoint('IOT_PANEL_STATIC.001', point(43.65, -9.87)),
+            iotTwo: this.authoredPoint('IOT_PANEL_STATIC.002', point(16.13, -9.73)),
+            crateLoading: this.authoredPoint('MPP_CRATE_LOADING', point(0, -7.5)),
+        };
+        this.points.crateLoading.y = INTERIOR.crateLoading.y;
+        this.points.crateDrop = point(this.points.crateLoading.x + 1.35, this.points.crateLoading.z);
+
+        const npc1 = this.createActor('npc1IntakeCourier', {
+            profile: { variant: 'male', top: 0xe7f0ef, topSecondary: 0x286d86, bottom: 0x24445b, accent: 0x1aa8a0 },
+            position: INTERIOR.receivingOutside,
         });
-        sampleTech.faceInstant(INTERIOR.labDoor);
-        const labReceiver = this.createActor('labReceiver', {
-            profile: 'supervisor',
+        npc1.faceInstant(INTERIOR.receivingEntry);
+        const npc2 = this.createActor('npc2ReceptionSupervisor', {
+            profile: { variant: 'male', top: 0xe9e3d6, topSecondary: 0x2f6b75, bottom: 0x354554, accent: 0xd09c36 },
+            position: this.points.chair1,
+        });
+        npc2.faceInstant(this.points.keyboard);
+        npc2.action = 'Sit';
+        npc2.root.position.copy(this.points.chair1);
+        const npc3 = this.createActor('npc3LabAssistant', {
+            profile: { variant: 'female', top: 0xf3f6f4, topSecondary: 0x267f8b, bottom: 0x304d5e, accent: 0x35b9a9 },
             position: INTERIOR.labReceiver,
         });
-        labReceiver.faceInstant(INTERIOR.labDoor);
-        const pumpTech = this.createActor('pumpTechnician', {
-            profile: 'technician',
-            position: INTERIOR.pumpTechHome,
+        npc3.faceInstant(INTERIOR.labDoor);
+        const npc4 = this.createActor('npc4FirstPackCourier', {
+            profile: { variant: 'male', top: 0xe8eef0, topSecondary: 0x3b7692, bottom: 0x2f4657, accent: 0xe0a33c },
+            position: INTERIOR.qaCourierHome,
         });
-        pumpTech.faceInstant(INTERIOR.pumpStation);
-        const collector = this.createActor('packagingCollectorFemale', {
-            profile: { variant: 'female', top: 0xe9edf2, topSecondary: 0x2b7891, bottom: 0x29465a, accent: 0xe4a43c },
-            position: INTERIOR.collectorHome,
+        npc4.faceInstant(INTERIOR.packagePickup);
+        const npc5 = this.createActor('npc5PackagingWorker', {
+            profile: { variant: 'male', top: 0xe9edf2, topSecondary: 0x2b7891, bottom: 0x29465a, accent: 0xe4a43c },
+            position: INTERIOR.packageWorkerHome,
         });
-        collector.faceInstant(point(5, -4.625));
-        const coldWorker = this.createActor('coldStorageWorker', {
-            profile: 'worker',
+        npc5.faceInstant(INTERIOR.packagePickup);
+        const npc6 = this.createActor('npc6ColdStorageWorker', {
+            profile: { variant: 'male', top: 0xe7edf1, topSecondary: 0x315e9b, bottom: 0x27476e, accent: 0x68b9d2 },
             position: INTERIOR.coldWorkerHome,
         });
-        coldWorker.faceInstant(INTERIOR.coldPickup);
-        const qaWorker = this.createActor('packagingQaTechnician', {
-            profile: 'technician',
-            position: INTERIOR.qaHome,
+        npc6.faceInstant(INTERIOR.coldPickup);
+        const npc7 = this.createActor('npc7ProcessSupervisor', {
+            profile: { variant: 'female', top: 0xe9e3d6, topSecondary: 0x7a4d91, bottom: 0x354554, accent: 0xd09c36 },
+            position: this.points.processChair,
         });
-        qaWorker.faceInstant(point(5, -4.625));
-        const supervisor = this.createActor('packagingSupervisor', {
-            profile: 'supervisor',
-            position: point(17.2, -4),
-        });
-        supervisor.faceInstant(point(13.5, -4.625));
-        supervisor.action = 'Inspect';
-        for (const actor of [collector, coldWorker, qaWorker, supervisor]) actor.setActive(false);
+        npc7.faceInstant(INTERIOR.packagePickup);
+        npc7.action = 'Sit';
 
         const intakeSample = this.addProp('intakeSample', createSampleVial('MPP_RUNTIME_INTAKE_SAMPLE'));
-        this.attach(sampleTech, intakeSample, new THREE.Vector3(0.24, 1.08, 0.3));
-        const packetSample = this.addProp('packetSample', cloneNamed(this.root, 'MPP_POUCH_SAMPLE_01', 'MPP_RUNTIME_PACKET_SAMPLE'));
-        packetSample.visible = false;
-        const sampleCarrier = this.addProp('sampleCarrier', createSampleCarrier());
-        sampleCarrier.visible = false;
-        for (let index = 0; index < 3; index += 1) {
-            const crate = this.addProp(`filledCrate${index + 1}`, cloneNamed(this.root, 'MPP_CRATE_INSTANCE_SOURCE', `MPP_RUNTIME_FILLED_CRATE_${index + 1}`));
+        this.attach(npc1, intakeSample, new THREE.Vector3(0.24, 1.08, 0.3));
+
+        const packageTemplate = createTetrapack(this.packageTexture, 'MPP_RUNTIME_PACKAGE_TEMPLATE');
+        const packageCount = 1 + PACKAGES_PER_CRATE * TOTAL_PACKAGING_CRATES;
+        for (let index = 0; index < packageCount; index += 1) {
+            const pouch = this.addProp(`pouch${index + 1}`, packageTemplate.clone(true));
+            pouch.name = `MPP_RUNTIME_TETRAPACK_${String(index + 1).padStart(3, '0')}`;
+            pouch.visible = false;
+            this.pouches.push(pouch);
+        }
+        const crateTemplate = createRuntimeCrate('MPP_RUNTIME_COLD_CRATE_TEMPLATE');
+        for (let index = 0; index < TOTAL_PACKAGING_CRATES; index += 1) {
+            const crate = this.addProp(`filledCrate${index + 1}`, crateTemplate.clone(true));
+            crate.name = `MPP_RUNTIME_FILLED_CRATE_${String(index + 1).padStart(2, '0')}`;
             crate.visible = false;
             this.crates.push(crate);
         }
-        const emptyCrate = this.addProp('emptyCrate', cloneNamed(this.root, 'MPP_CRATE_INSTANCE_SOURCE', 'MPP_RUNTIME_EMPTY_CRATE'));
-        emptyCrate.position.copy(INTERIOR.emptyCrateStandby);
-        emptyCrate.visible = false;
-        this.pouches = INTERIOR.pouchSources.map((position, index) => {
-            const pouch = this.addProp(`pouch${index + 1}`, cloneNamed(this.root, 'MPP_POUCH_SAMPLE_01', `MPP_RUNTIME_POUCH_${index + 1}`));
-            pouch.position.copy(position);
-            pouch.visible = false;
-            return pouch;
-        });
     }
 
     startLabApproval() {
-        const actor = this.actors.get('intakeTechnician');
-        const receiver = this.actors.get('labReceiver');
+        const actor = this.actors.get('npc1IntakeCourier');
         const sample = this.props.intakeSample;
         const stages = [
             {
-                kind: 'move', path: [INTERIOR.labDoor], navigate: true, speed: 1.5, carrying: true,
+                kind: 'move', path: [INTERIOR.receivingEntry], navigate: true, speed: 1.35, carrying: true,
+                label: 'MPP RAW RECEIVING • NPC 1 ENTERING',
+                detail: 'NPC 1 is entering through the raw-receiving door with the tanker milk sample.',
+            },
+            {
+                kind: 'move', path: [INTERIOR.packageHandoff], navigate: true, speed: 1.5, carrying: true,
                 label: 'MPP LAB • INTAKE SAMPLE',
                 detail: this.sampleReady
-                    ? 'The same outside technician is carrying the sealed tanker sample to the laboratory.'
-                    : 'The intake technician is taking the prepared tanker sample to the laboratory.',
+                    ? 'NPC 1 is carrying the sealed tanker sample to NPC 3 outside the laboratory.'
+                    : 'NPC 1 is taking the prepared milk sample to NPC 3 outside the laboratory.',
             },
             {
                 kind: 'wait', duration: 1.2, pose: 'Work', carrying: true, faceTarget: INTERIOR.labReceiver,
+                label: 'MILK SAMPLE HANDOVER',
+                detail: 'NPC 1 is handing the intake sample to NPC 3 for laboratory approval.',
                 onEnd: () => {
-                    this.detach(sample, INTERIOR.labReceiver.clone().add(new THREE.Vector3(0, 1.05, 0.2)));
                     sample.visible = false;
                     actor.carrying = false;
-                    receiver.action = 'Operate';
+                    this.startIntakeLabTest();
                 },
             },
             {
-                kind: 'wait', duration: 3.2, pose: 'Inspect', faceTarget: INTERIOR.labReceiver,
-                label: 'LAB TESTING IN PROGRESS',
-                detail: 'The intake sample is being checked before raw-milk unloading is authorized.',
+                kind: 'wait', duration: 1.2, pose: 'Idle', faceTarget: INTERIOR.labDoor,
+                detail: 'NPC 1 waits for NPC 3 to clear the shared laboratory doorway before returning.',
             },
             {
-                kind: 'wait', duration: 1, pose: 'Work', faceTarget: INTERIOR.labReceiver,
-                label: 'LAB RESULT • APPROVED',
-                detail: 'The tanker batch passed. Reception can now start the hose and raw-receiving motor.',
-                onStart: () => {
-                    this.labApproved = true;
-                    receiver.action = 'Idle';
-                },
+                kind: 'move', path: [INTERIOR.receptionApproach], navigate: true, speed: 1.55,
+                label: 'NPC 1 • RETURNING TO RECEPTION',
+                detail: 'NPC 1 is taking the shortest clear path back to the second reception chair.',
+            },
+            {
+                kind: 'wait', duration: 0.8, pose: 'Sit', faceTarget: this.points.keyboard,
+                onStart: () => actor.root.position.copy(this.points.chair2),
             },
         ];
         this.sequences.add(new MPPSequence(this, actor, stages, () => {
-            actor.setActive(false);
-            this.startPumpSequence();
+            actor.action = 'Sit';
+            this.npc1Seated = true;
         }));
     }
 
-    startPumpSequence() {
-        const actor = this.actors.get('pumpTechnician');
+    startIntakeLabTest() {
+        const actor = this.actors.get('npc3LabAssistant');
         this.sequences.add(new MPPSequence(this, actor, [
             {
-                kind: 'move', path: [INTERIOR.pumpStation], navigate: true, speed: 1.65,
-                label: 'RAW RECEIVING AUTHORIZED',
-                detail: 'The reception technician is taking the shortest clear route to the hose motor.',
+                kind: 'wait', duration: 1, pose: 'Work', faceTarget: INTERIOR.packageHandoff,
+                label: 'LAB ASSISTANT • SAMPLE RECEIVED',
+                detail: 'NPC 3 is logging the raw-milk sample before entering the testing laboratory.',
             },
             {
-                kind: 'wait', duration: 2, pose: 'Operate', faceTarget: point(63.5, -23),
-                label: 'HOSE CONNECTED • MOTOR STARTING',
-                detail: 'Approved milk is transferring from the tanker into the raw-receiving line.',
-                onStart: () => { this.pumpStarted = true; },
+                kind: 'wait', duration: 4.5, pose: 'Operate', faceTarget: INTERIOR.labDoor,
+                label: 'LAB TESTING IN PROGRESS',
+                detail: 'NPC 3 is inside the laboratory testing the intake sample.',
+                onStart: () => actor.setActive(false),
             },
-            { kind: 'move', path: [INTERIOR.pumpTechHome], navigate: true, speed: 1.7 },
+            {
+                kind: 'condition',
+                test: () => this.npc1Seated,
+            },
+            {
+                kind: 'wait', duration: 1, pose: 'Work',
+                label: 'LAB RESULT • APPROVED',
+                detail: 'The tanker batch passed. NPC 2 can now start the raw-receiving motor.',
+                onStart: () => {
+                    this.resetActor(actor, INTERIOR.labReceiver, INTERIOR.packageHandoff);
+                    this.labApproved = true;
+                },
+            },
+        ], () => {
+            actor.action = 'Idle';
+            this.startSupervisorMotorSequence();
+        }));
+    }
+
+    startSupervisorMotorSequence() {
+        const actor = this.actors.get('npc2ReceptionSupervisor');
+        actor.action = 'Idle';
+        this.sequences.add(new MPPSequence(this, actor, [
+            {
+                kind: 'wait', duration: 0.6, pose: 'Idle', faceTarget: INTERIOR.receptionApproach,
+                onEnd: () => actor.root.position.copy(INTERIOR.receptionApproach),
+            },
+            {
+                kind: 'move', path: [this.points.supervisorPanel], navigate: true, speed: 1.55,
+                label: 'RAW RECEIVING AUTHORIZED',
+                detail: 'NPC 2 is following the shortest clear route to IOT_PANEL_STATIC.003.',
+            },
+            {
+                kind: 'wait', duration: 2.4, pose: 'Operate', faceTarget: this.points.supervisorPanel,
+                label: 'MILK MOTOR • STARTING',
+                detail: 'NPC 2 is pressing the IoT controls to start the approved milk-transfer motor.',
+                onEnd: () => { this.pumpStarted = true; },
+            },
+            {
+                kind: 'move', path: [INTERIOR.receptionApproach], navigate: true, speed: 1.6,
+                label: 'NPC 2 • RETURNING TO RECEPTION',
+                detail: 'The supervisor is returning to the first reception chair.',
+            },
+            {
+                kind: 'wait', duration: 0.8, pose: 'Sit', faceTarget: this.points.keyboard,
+                onStart: () => actor.root.position.copy(this.points.chair1),
+            },
         ], () => {
             actor.action = 'Sit';
+            this.supervisorCycleComplete = true;
             this.packagingDelay = 3;
             this.setStatus('EXPLORE THE MPP', 'Move toward the packaging area. The next production stage will begin shortly.');
         }));
     }
 
-    pouchTransferStage(pouch, index) {
-        const source = INTERIOR.pouchSources[index];
-        const destination = INTERIOR.crateFill.clone().add(new THREE.Vector3(
-            (index % 2) * 0.24 - 0.12,
-            -0.1 + Math.floor(index / 2) * 0.09,
-            (index % 3) * 0.12 - 0.12,
-        ));
+    packageConveyorStage(pouch, packageNumber, detail) {
+        const path = INTERIOR.conveyorPath;
         return {
-            kind: 'wait', duration: 0.75, pose: 'Work', faceTarget: source,
-            label: `PACKAGING • POUCH ${index + 1}/5`,
-            detail: 'Worker 1 is collecting sealed pouches from the line and stacking them in the active crate.',
+            kind: 'wait',
+            duration: polylineLength(path) / CONVEYOR_SPEED,
+            pose: 'Inspect',
+            faceTarget: INTERIOR.packagePickup,
+            label: `PACKAGING LINE • PACK ${packageNumber}/${1 + PACKAGES_PER_CRATE * TOTAL_PACKAGING_CRATES}`,
+            detail,
             onStart: (director, actor, data) => {
                 pouch.visible = true;
-                pouch.position.copy(source);
-                data.start = source.clone();
-                data.end = destination;
+                this.group.attach(pouch);
+                pouch.position.copy(path[0]);
+                pouch.rotation.set(0, Math.PI / 2, 0);
+                this.packagesProduced = Math.max(this.packagesProduced, packageNumber);
             },
-            onUpdate: (director, actor, progress, data) => {
-                const t = smooth(progress);
-                pouch.position.lerpVectors(data.start, data.end, t);
-                pouch.position.y += Math.sin(Math.PI * t) * 0.22;
+            onUpdate: (director, actor, progress) => {
+                samplePolyline(path, progress, pouch.position);
+                pouch.position.y += Math.sin(progress * Math.PI * 16) * 0.008;
             },
         };
     }
@@ -1244,152 +1499,231 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
     startPackaging() {
         if (this.packagingStarted) return;
         this.packagingStarted = true;
-        for (const id of ['packagingCollectorFemale', 'coldStorageWorker', 'packagingQaTechnician', 'packagingSupervisor']) {
-            this.actors.get(id).setActive(true);
+        for (const id of ['npc1IntakeCourier', 'npc2ReceptionSupervisor']) {
+            const actor = this.actors.get(id);
+            actor.faceInstant(this.points.keyboard);
+            actor.action = 'Operate';
         }
-        this.runPackagingCycle();
+        this.startFirstPackageQaRun();
+    }
+
+    startFirstPackageQaRun() {
+        const actor = this.actors.get('npc4FirstPackCourier');
+        const pouch = this.pouches[0];
+        this.resetActor(actor, INTERIOR.qaCourierHome, INTERIOR.packagePickup);
+        this.sequences.add(new MPPSequence(this, actor, [
+            this.packageConveyorStage(
+                pouch,
+                1,
+                'The first horizontal company-branded pack is moving slowly from MPP_POUCH_PACKER_B to the inspection belt.',
+            ),
+            { kind: 'move', path: [INTERIOR.packagePickup], navigate: true, speed: 1.3, carryRadius: 0.05 },
+            {
+                kind: 'wait', duration: 0.7, pose: 'Work', faceTarget: INTERIOR.packagePickup,
+                onEnd: () => this.attach(actor, pouch, new THREE.Vector3(0.25, 0.92, 0.36)),
+            },
+            {
+                kind: 'move', path: [INTERIOR.packageHandoff], navigate: true, speed: 1.55, carrying: true, carryRadius: 0.05,
+                label: 'FIRST PACK • LAB QA',
+                detail: 'NPC 4 is carrying only the first finished pack to NPC 3 for laboratory testing.',
+            },
+            {
+                kind: 'wait', duration: 1.1, pose: 'Work', carrying: true, faceTarget: INTERIOR.labReceiver,
+                label: 'FIRST PACK HANDED TO NPC 3',
+                detail: 'NPC 3 receives the one-time finished-package sample and enters the laboratory.',
+                onEnd: () => {
+                    pouch.visible = false;
+                    actor.carrying = false;
+                    this.startPackagedSampleTest();
+                },
+            },
+            { kind: 'move', path: [INTERIOR.qaCourierHome], navigate: true, speed: 1.6 },
+        ], () => {
+            actor.action = 'Idle';
+            this.firstPackageQaComplete = true;
+            this.startNpc7Patrol();
+            this.runPackagingCycle();
+        }));
+    }
+
+    startPackagedSampleTest() {
+        const actor = this.actors.get('npc3LabAssistant');
+        this.resetActor(actor, INTERIOR.labReceiver, INTERIOR.packageHandoff);
+        this.sequences.add(new MPPSequence(this, actor, [
+            {
+                kind: 'wait', duration: 1.2, pose: 'Work', faceTarget: INTERIOR.packageHandoff,
+                label: 'FINISHED-PACK QA • SAMPLE LOGGED',
+                detail: 'NPC 3 is recording the first finished pack before laboratory testing.',
+            },
+            {
+                kind: 'wait', duration: 4, pose: 'Operate', faceTarget: INTERIOR.labDoor,
+                label: 'FINISHED-PACK LAB TESTING',
+                detail: 'NPC 3 is inside the lab checking the first sealed production pack.',
+                onStart: () => actor.setActive(false),
+            },
+        ], () => { actor.action = 'Idle'; }));
+    }
+
+    cratePackageSlot(index) {
+        return new THREE.Vector3(
+            (index % 2) * 0.48 - 0.24,
+            0.24 + Math.floor(index / 4) * 0.14,
+            (Math.floor(index / 2) % 2) * 0.46 - 0.23,
+        );
+    }
+
+    placePackageInCrate(actor, pouch, crate, slotIndex) {
+        crate.add(pouch);
+        pouch.position.copy(this.cratePackageSlot(slotIndex));
+        pouch.rotation.set(0, (slotIndex % 2) * Math.PI, 0);
+        pouch.visible = true;
+        actor.carrying = false;
+        actor.carryRadius = 0;
     }
 
     runPackagingCycle() {
         const cycle = this.completedCrates;
-        if (cycle >= this.crates.length) {
-            this.packagingComplete = true;
-            this.onPackagingComplete?.();
-            this.setStatus('MPP PACKAGING COMPLETE', 'Exit the MPP. The filled flatbed will wait outside and depart for the Distribution Center with you.');
+        if (cycle >= TOTAL_PACKAGING_CRATES) {
+            this.finishPackaging();
             return;
         }
-        const actor = this.actors.get('packagingCollectorFemale');
+        const actor = this.actors.get('npc5PackagingWorker');
         const crate = this.crates[cycle];
-        const emptyCrate = this.props.emptyCrate;
-        this.resetActor(actor, INTERIOR.collectorHome, point(5, -4.625));
-        crate.position.copy(INTERIOR.crateFill);
+        this.resetActor(actor, INTERIOR.packageWorkerHome, INTERIOR.packagePickup);
+        crate.position.copy(this.points.crateLoading);
+        crate.rotation.set(0, 0, 0);
         crate.visible = true;
-        emptyCrate.position.copy(INTERIOR.emptyCrateStandby);
-        emptyCrate.visible = true;
-        for (const pouch of this.pouches) pouch.visible = false;
-        const stages = [
-            { kind: 'move', path: [INTERIOR.collectorWork], navigate: true, speed: 1.2 },
-            ...this.pouches.map((pouch, index) => this.pouchTransferStage(pouch, index)),
-            {
-                kind: 'wait', duration: 1, pose: 'Work', faceTarget: INTERIOR.crateFull,
-                label: 'CRATE FULL • CHANGEOVER',
-                detail: 'Worker 1 slides the filled crate aside and moves the empty crate into the loading position.',
-                onUpdate: (director, worker, progress) => {
-                    const t = smooth(progress);
-                    crate.position.lerpVectors(INTERIOR.crateFill, INTERIOR.crateFull, t);
-                    emptyCrate.position.lerpVectors(INTERIOR.emptyCrateStandby, INTERIOR.crateFill, t);
+        const stages = [{ kind: 'move', path: [INTERIOR.packagePickup], navigate: true, speed: 1.25 }];
+        for (let slot = 0; slot < PACKAGES_PER_CRATE; slot += 1) {
+            const packageIndex = 1 + cycle * PACKAGES_PER_CRATE + slot;
+            const packageNumber = packageIndex + 1;
+            const pouch = this.pouches[packageIndex];
+            stages.push(
+                this.packageConveyorStage(
+                    pouch,
+                    packageNumber,
+                    `NPC 5 is waiting at the inspection-belt end; crate ${cycle + 1}/10 is ${slot}/8 full.`,
+                ),
+                {
+                    kind: 'wait', duration: 0.65, pose: 'Work', faceTarget: INTERIOR.packagePickup,
+                    onEnd: () => this.attach(actor, pouch, new THREE.Vector3(0.24, 0.9, 0.35)),
                 },
-                onEnd: () => {
-                    for (const pouch of this.pouches) pouch.visible = false;
-                    emptyCrate.visible = false;
+                {
+                    kind: 'move', path: [this.points.crateDrop], navigate: true, speed: 1.3, carrying: true, carryRadius: 0.05,
+                    label: `CRATE ${cycle + 1}/10 • ${slot + 1}/8 PACKS`,
+                    detail: 'NPC 5 is transferring the horizontal pack from the inspection belt into MPP_COLD_LOADS_V2_FOR_WORKER.003.',
                 },
-            },
-            {
-                kind: 'move', path: [INTERIOR.collectorHome], navigate: true, speed: 1.25,
-                label: 'PACKAGING • TRANSFER LANE CLEAR',
-                detail: 'Worker 1 returns to her marked standby point before QA and cold-room pickup begin.',
-            },
-        ];
-        this.sequences.add(new MPPSequence(this, actor, stages, () => {
-            this.cycleTransfers.set(cycle, new Set());
-            this.startQaTransfer(cycle);
-            this.startColdTransfer(cycle);
-        }));
-    }
-
-    startQaTransfer(cycle) {
-        const actor = this.actors.get('packagingQaTechnician');
-        const sample = this.props.sampleCarrier;
-        this.resetActor(actor, INTERIOR.qaHome, point(5, -4.625));
-        this.sequences.add(new MPPSequence(this, actor, [
-            {
-                kind: 'move', path: [INTERIOR.qaPickup], navigate: true, speed: 1.35, carryRadius: 0.04,
-                label: 'PACKAGING QA • SAMPLE PICK',
-                detail: 'Worker 3 is taking one sealed packet from the completed crate.',
-            },
-            {
-                kind: 'wait', duration: 0.8, pose: 'Work', faceTarget: INTERIOR.crateFull,
-                onEnd: () => this.attach(actor, sample, new THREE.Vector3(0.26, 0.88, 0.34)),
-            },
-            {
-                kind: 'move', path: [INTERIOR.labDoor], navigate: true, speed: 1.8, carrying: true, carryRadius: 0.04,
-                label: 'PACKAGING SAMPLE TO LAB',
-                detail: 'The sealed packet is protected in a compact sample carrier on the shortest clear route to the laboratory.',
-            },
-            {
-                kind: 'wait', duration: 1.2, pose: 'Work', carrying: true, faceTarget: INTERIOR.labReceiver,
-                label: 'PACKAGING SAMPLE HANDED OVER',
-                detail: 'Laboratory testing begins on the finished packet while the crate moves to cold storage.',
-                onEnd: () => {
-                    sample.visible = false;
-                    actor.carrying = false;
+                {
+                    kind: 'wait', duration: 0.7, pose: 'Work', carrying: true, faceTarget: this.points.crateLoading,
+                    onEnd: () => this.placePackageInCrate(actor, pouch, crate, slot),
                 },
-            },
-            { kind: 'move', path: [INTERIOR.qaHome], navigate: true, speed: 1.9 },
-        ], () => this.finishCycleTransfer(cycle, 'qa')));
+            );
+            if (slot < PACKAGES_PER_CRATE - 1) {
+                stages.push({ kind: 'move', path: [INTERIOR.packagePickup], navigate: true, speed: 1.35 });
+            }
+        }
+        stages.push({
+            kind: 'move', path: [INTERIOR.packageWorkerHome], navigate: true, speed: 1.35,
+            label: `CRATE ${cycle + 1}/10 FULL`,
+            detail: 'Eight company-branded packs are visibly stacked in the crate. NPC 6 is taking over.',
+        });
+        this.sequences.add(new MPPSequence(this, actor, stages, () => this.startColdTransfer(cycle)));
     }
 
     startColdTransfer(cycle) {
-        const actor = this.actors.get('coldStorageWorker');
+        const actor = this.actors.get('npc6ColdStorageWorker');
         const crate = this.crates[cycle];
         const placement = INTERIOR.coldPlacements[cycle];
         const dropPoint = INTERIOR.coldDropPoints[cycle];
         this.resetActor(actor, INTERIOR.coldWorkerHome, INTERIOR.coldPickup);
         this.sequences.add(new MPPSequence(this, actor, [
             {
-                kind: 'condition',
-                test: () => this.actors.get('packagingQaTechnician').carrying,
+                kind: 'move', path: [INTERIOR.coldPickup], navigate: true, speed: 1.35, carryRadius: 0.42,
+                label: `NPC 6 • FULL CRATE ${cycle + 1}/10`,
+                detail: 'NPC 6 is coming out of cold storage to collect the eight-pack crate.',
             },
             {
-                kind: 'move', path: [INTERIOR.coldPickup], navigate: true, speed: 1.35, carryRadius: 0.34,
-                label: 'COLD-STORAGE WORKER • CRATE PICKUP',
-                detail: 'Worker 2 approaches after the QA technician has cleared the crate pickup lane.',
-            },
-            {
-                kind: 'wait', duration: 0.9, pose: 'Work', faceTarget: INTERIOR.crateFull,
-                onEnd: () => this.attach(actor, crate, new THREE.Vector3(0, 0.82, 0.6)),
+                kind: 'wait', duration: 0.9, pose: 'Work', faceTarget: this.points.crateLoading,
+                onEnd: () => this.attach(actor, crate, new THREE.Vector3(0, 0.72, 0.62)),
             },
             {
                 kind: 'move', path: [dropPoint], navigate: true, speed: 1.25,
-                carrying: true, carryRadius: 0.34,
+                carrying: true, carryRadius: 0.42,
             },
             {
-                kind: 'wait', duration: 1, pose: 'Work', carrying: true, carryRadius: 0.34, faceTarget: placement,
-                label: `COLD ROOM • RACK SLOT ${cycle + 1}`,
-                detail: 'The detailed blue crate is aligned into a verified empty lower-shelf rack slot.',
+                kind: 'wait', duration: 1, pose: 'Work', carrying: true, carryRadius: 0.42, faceTarget: placement,
+                label: `COLD ROOM • RACK SLOT ${cycle + 1}/10`,
+                detail: 'The full crate is being seated on the lower rack shelf at the authored shelf height.',
                 onEnd: () => {
                     this.detach(crate, placement);
                     actor.carrying = false;
                 },
             },
             { kind: 'move', path: [INTERIOR.coldWorkerHome], navigate: true, speed: 1.4 },
-        ], () => this.finishCycleTransfer(cycle, 'cold')));
+        ], () => {
+            this.completedCrates += 1;
+            this.runPackagingCycle();
+        }));
     }
 
-    finishCycleTransfer(cycle, transfer) {
-        const completed = this.cycleTransfers.get(cycle);
-        if (!completed) return;
-        completed.add(transfer);
-        if (!completed.has('qa') || !completed.has('cold')) return;
-        this.cycleTransfers.delete(cycle);
-        this.completedCrates += 1;
-        this.runPackagingCycle();
+    startNpc7Patrol() {
+        if (this.packagingComplete || this.disposed) return;
+        const actor = this.actors.get('npc7ProcessSupervisor');
+        const patrol = [
+            { name: 'MPP_CHILLING_PHE', point: this.points.chillingPhe, pose: 'Inspect' },
+            { name: 'IOT_PANEL_STATIC.001', point: this.points.iotOne, pose: 'Operate' },
+            { name: 'IOT_PANEL_STATIC.002', point: this.points.iotTwo, pose: 'Operate' },
+            { name: 'IOT_PANEL_STATIC', point: this.points.iotMain, pose: 'Work' },
+        ][this.npc7PatrolIndex % 4];
+        this.sequences.add(new MPPSequence(this, actor, [
+            {
+                kind: 'wait', duration: 6 + (this.npc7PatrolIndex % 3) * 2, pose: 'Sit',
+                faceTarget: INTERIOR.packagePickup,
+            },
+            {
+                kind: 'move', path: [patrol.point], navigate: true, speed: 1.35,
+                label: `NPC 7 • ${patrol.name}`,
+                detail: 'The process supervisor is taking the shortest clear route to inspect settings and note performance or defects.',
+            },
+            {
+                kind: 'wait', duration: 3.5, pose: patrol.pose, faceTarget: patrol.point,
+                label: `NPC 7 • CHECKING ${patrol.name}`,
+                detail: 'The supervisor is tweaking IoT settings and recording process observations.',
+            },
+            { kind: 'move', path: [this.points.processChair], navigate: true, speed: 1.4 },
+            { kind: 'wait', duration: 0.8, pose: 'Sit', faceTarget: INTERIOR.packagePickup },
+        ], () => {
+            actor.action = 'Sit';
+            this.npc7PatrolIndex += 1;
+            this.startNpc7Patrol();
+        }));
     }
 
-    update(delta) {
+    finishPackaging() {
+        if (this.packagingComplete) return;
+        this.packagingComplete = true;
+        for (const id of ['npc1IntakeCourier', 'npc2ReceptionSupervisor']) {
+            this.actors.get(id).action = 'Sit';
+        }
+        this.onPackagingComplete?.();
+        this.setStatus(
+            'MPP PACKAGING COMPLETE • 10 CRATES STORED',
+            'Production has stopped after 80 storage packs. Exit the MPP to continue the Distribution Center dispatch.',
+        );
+    }
+
+    update(delta, playerPosition = null) {
         if (this.disposed) return;
+        this.setPlayerPosition(playerPosition);
         const dt = Math.min(Math.max(delta, 0), 0.1) * this.timeScale;
         this.updateRuntime(dt);
-        if (this.pumpStarted && !this.packagingStarted && this.sequences.size === 0) {
+        if (this.pumpStarted && this.supervisorCycleComplete && !this.packagingStarted) {
             this.packagingDelay -= dt;
             if (this.packagingDelay <= 0) this.startPackaging();
         }
     }
 
     getDebugState() {
-        const carrierSize = new THREE.Box3()
-            .setFromObject(this.props.sampleCarrier)
-            .getSize(new THREE.Vector3());
         const detourRatios = this.routeHistory
             .filter((route) => route.directDistance > 0.01)
             .map((route) => route.plannedDistance / route.directDistance);
@@ -1399,18 +1733,35 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             sampleReady: this.sampleReady,
             labApproved: this.labApproved,
             pumpStarted: this.pumpStarted,
+            npc1Seated: this.npc1Seated,
+            supervisorCycleComplete: this.supervisorCycleComplete,
             packagingStarted: this.packagingStarted,
             packagingComplete: this.packagingComplete,
+            firstPackageQaComplete: this.firstPackageQaComplete,
             completedCrates: this.completedCrates,
+            packagesProduced: this.packagesProduced,
+            packagesPerCrate: PACKAGES_PER_CRATE,
+            targetCrates: TOTAL_PACKAGING_CRATES,
+            conveyorSpeed: CONVEYOR_SPEED,
+            packageTextureUrl: this.packageTextureUrl,
+            crateFillCounts: this.crates.map((crate) => crate.children.filter((child) => child.name.startsWith('MPP_RUNTIME_TETRAPACK_')).length),
             staffing: {
-                labTechnicians: 4,
-                femaleSupervisors: 2,
-                packagingWorkers: 3,
+                total: 7,
+                male: 5,
+                female: 2,
+                roles: Object.freeze({
+                    npc1: 'male intake courier / reception computer',
+                    npc2: 'male reception supervisor / motor control',
+                    npc3: 'female laboratory assistant',
+                    npc4: 'male first-package QA courier',
+                    npc5: 'male packaging-to-crate worker',
+                    npc6: 'male cold-storage crate worker',
+                    npc7: 'female process supervisor',
+                }),
             },
             coldPlacementCount: INTERIOR.coldPlacements.length,
             coldPlacements: INTERIOR.coldPlacements.map((entry) => entry.toArray()),
             coldDropPoints: INTERIOR.coldDropPoints.map((entry) => entry.toArray()),
-            sampleCarrierSize: carrierSize.toArray().map((value) => Number(value.toFixed(3))),
             navigation: {
                 triangleCount: this.navigation?.triangles.length ?? 0,
                 routeCount: this.routeHistory.length,
@@ -1420,11 +1771,21 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
                 minimumActorClearance: Number.isFinite(this.minimumActorClearance)
                     ? Number(this.minimumActorClearance.toFixed(3))
                     : null,
+                minimumPlayerClearance: Number.isFinite(this.minimumPlayerClearance)
+                    ? Number(this.minimumPlayerClearance.toFixed(3))
+                    : null,
+                playerAvoidanceEnabled: Boolean(this.playerBlocker),
                 routes: this.routeHistory.map((route) => ({ ...route, points: route.points.map((entry) => [...entry]) })),
             },
             status: { ...this.status },
             actors: this.actorDebug(),
         };
+    }
+
+    dispose() {
+        this.packageTexture?.dispose();
+        this.packageTexture = null;
+        super.dispose();
     }
 }
 
