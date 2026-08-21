@@ -28,6 +28,24 @@ const facilities = [
     },
 ];
 
+const gccNodeNames = new Set(
+    (readGlbJson('public/assets/models/environments/ghee-main-map.glb').nodes ?? [])
+        .map((node) => node.name),
+);
+assert(gccNodeNames.has('GPP_ENTRANCE_GATE'), 'GCC map must expose the GPP entrance gate');
+assert(gccNodeNames.has('MCC_ENTRY_GATE'), 'GCC map must expose the MCC entrance gate');
+const gppNodeNames = new Set(
+    (readGlbJson('public/assets/models/facilities/gpp_interior.glb').nodes ?? [])
+        .map((node) => node.name),
+);
+assert(gppNodeNames.has('GPP_INTERIOR_SPAWN_MAIN'), 'GPP interior needs its spawn anchor');
+assert(gppNodeNames.has('GPP_INTERIOR_EXIT'), 'GPP interior needs its exit trigger');
+assert.equal(
+    ASSETS.models.facilities.gppInterior.combined,
+    './public/assets/models/facilities/gpp_interior.glb',
+    'GPP must use its combined authored interior once',
+);
+
 for (const facility of facilities) {
     const names = new Set((readGlbJson(facility.core).nodes ?? []).map((node) => node.name));
     const contract = facility.assets.contract;
@@ -69,11 +87,15 @@ try {
 
     const result = await page.evaluate(async () => {
         const THREE = await import('three');
-        const { FacilityInteriorTransition } = await import('/src/systems/environment/facility-interior.js');
+        const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+        const { FacilityInterior, FacilityInteriorTransition } = await import('/src/systems/environment/facility-interior.js');
+        const { buildWorldCollider, findWalkableSurfaceY } = await import('/src/core/collision.js');
+        const { ASSETS } = await import('/src/config/assets.js');
         const labels = {
             mccInterior: 'Milk Collection Center',
             mppInterior: 'Milk Processing Plant',
             coldStorageInterior: 'Distribution Center',
+            gppInterior: 'Ghee Processing Plant',
         };
         const interiors = Object.fromEntries(Object.entries(labels).map(([id, facilityLabel]) => [
             id,
@@ -84,6 +106,7 @@ try {
             mccInterior: [0, 0.1, 0],
             mppInterior: [20, 0.1, 0],
             coldStorageInterior: [40, 0.1, 0],
+            gppInterior: [60, 0.1, 0],
         };
         const markers = {};
         for (const [id, position] of Object.entries(positions)) {
@@ -124,6 +147,25 @@ try {
         const exitsOnProximity = exits;
         const exitAccepted = await transition.interact();
 
+        const gpp = new FacilityInterior({
+            id: 'gppInterior',
+            assets: {
+                ...ASSETS.models.facilities.gppInterior,
+                combined: ASSETS.models.facilities.gppInterior.combined.replace(/^\.\//, '/'),
+            },
+            loader: new GLTFLoader(),
+        });
+        const gppLoaded = await gpp.load();
+        const gppState = gpp.getDebugState();
+        const gppSpawn = gpp.spawnPosition(new THREE.Vector3())?.toArray() ?? null;
+        const gppWorldCollider = buildWorldCollider(gpp.group);
+        const gppGroundY = gppSpawn
+            ? findWalkableSurfaceY(gppWorldCollider, gppSpawn[0], gppSpawn[2], gppSpawn[1])
+            : null;
+        const gppSpawnVisible = gpp.spawn?.visible ?? null;
+        const gppExit = gpp.exitTrigger?.name ?? null;
+        gpp.dispose();
+
         return {
             entryPrompt,
             enteredOnProximity,
@@ -133,6 +175,12 @@ try {
             exitsOnProximity,
             exitAccepted,
             exits,
+            gppLoaded,
+            gppState,
+            gppSpawn,
+            gppGroundY,
+            gppSpawnVisible,
+            gppExit,
         };
     });
 
@@ -145,11 +193,25 @@ try {
     assert.equal(result.exitPrompt?.mode, 'exit');
     assert.equal(result.exitAccepted, true);
     assert.equal(result.exits, 1, 'explicit interaction should exit exactly once');
+    assert.equal(result.gppLoaded, true, 'the combined GPP interior should load');
+    assert(result.gppState.colliderCount > 0, 'the combined GPP interior should expose colliders');
+    assert.equal(result.gppState.loadedFiles.length, 1, 'the combined GPP interior must load only once');
+    assert.equal(result.gppExit, 'GPP_INTERIOR_EXIT');
+    assert.equal(result.gppSpawn?.length, 3, 'the GPP spawn anchor should resolve in world space');
+    assert.notEqual(result.gppGroundY, null, 'the GPP spawn must have collidable ground beneath it');
+    assert(result.gppGroundY <= result.gppSpawn[1], 'the GPP floor must be at or below the spawn anchor');
+    assert.equal(result.gppSpawnVisible, false, 'the authored GPP spawn marker must not render in-game');
+    assert.equal(result.gppState.runtimeLightCount, 8, 'GPP should install two broad lights and six localized fills');
+    assert(
+        result.gppState.visualEnhancement.texturedMaterialNames.includes('GPP_MAT_HygienicFloor'),
+        'GPP should texture its otherwise flat hygienic shell',
+    );
 
     console.log('Facility door interaction test passed:', {
         entry: result.entryPrompt.label,
         exit: result.exitPrompt.label,
         vehicleGatesRemoved: facilities.length,
+        gppColliders: result.gppState.colliderCount,
     });
 } finally {
     await browser?.close();

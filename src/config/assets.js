@@ -22,6 +22,7 @@ export const ASSETS = Object.freeze({
         }),
         environments: Object.freeze({
             originalMainMap: `${ASSET_ROOT}/models/environments/original-main-map.glb`,
+            gccMainMap: `${ASSET_ROOT}/models/environments/ghee-main-map.glb`,
         }),
         facilities: Object.freeze({
             coldStorageExterior: Object.freeze({
@@ -264,6 +265,43 @@ export const ASSETS = Object.freeze({
                     }),
                 }),
             }),
+            gppInterior: Object.freeze({
+                // The GPP export intentionally contains both render geometry
+                // and its authored COLLIDER_/interaction nodes in one GLB.
+                combined: `${ASSET_ROOT}/models/facilities/gpp_interior.glb`,
+                contract: Object.freeze({
+                    spawnAnchor: 'GPP_INTERIOR_SPAWN_MAIN',
+                    exitTrigger: 'GPP_INTERIOR_EXIT',
+                    exteriorEntryTrigger: 'GPP_ENTRANCE_GATE',
+                    exteriorReturnAnchor: 'GPP_ENTRANCE_GATE',
+                    facilityLabel: 'Ghee Processing Plant',
+                    interactionPrefixes: Object.freeze(['INTERACT_GPP_']),
+                    focusPrefixes: Object.freeze(['FOCUS_GPP_']),
+                    screenPrefixes: Object.freeze(['DISPLAY_GPP_', 'SCREEN_GPP_']),
+                    spawnOffset: Object.freeze([0, 0, 0]),
+                    entryCameraOffset: Object.freeze([0, 2.2, 2]),
+                    runtimeLighting: Object.freeze({
+                        hemisphereSky: 0xeaf8ff,
+                        hemisphereGround: 0x314751,
+                        hemisphereIntensity: 0.95,
+                        keyColor: 0xfff4df,
+                        keyIntensity: 1.2,
+                        keyPosition: Object.freeze([300, 30, 35]),
+                        keyTarget: Object.freeze([270, 1, 0]),
+                        // Even shadow-free point fills provide localized specular
+                        // cues that make steel, blue process equipment and the
+                        // hygienic shell read as separate materials.
+                        pointLights: Object.freeze([
+                            Object.freeze({ position: Object.freeze([220, 13, -24]), color: 0xe2f6ff, intensity: 78, distance: 58, decay: 2 }),
+                            Object.freeze({ position: Object.freeze([270, 13, -24]), color: 0xe2f6ff, intensity: 78, distance: 58, decay: 2 }),
+                            Object.freeze({ position: Object.freeze([320, 13, -24]), color: 0xe2f6ff, intensity: 78, distance: 58, decay: 2 }),
+                            Object.freeze({ position: Object.freeze([220, 13, 24]), color: 0xfff1d7, intensity: 68, distance: 58, decay: 2 }),
+                            Object.freeze({ position: Object.freeze([270, 13, 24]), color: 0xfff1d7, intensity: 68, distance: 58, decay: 2 }),
+                            Object.freeze({ position: Object.freeze([320, 13, 24]), color: 0xfff1d7, intensity: 68, distance: 58, decay: 2 }),
+                        ]),
+                    }),
+                }),
+            }),
             mppExterior: Object.freeze({
                 core: `${ASSET_ROOT}/models/facilities/mpp_exterior_core.glb`,
                 vehicles: `${ASSET_ROOT}/models/facilities/mpp_exterior_vehicles.glb`,
@@ -412,10 +450,17 @@ export const ASSETS = Object.freeze({
 
 export const SCENES = Object.freeze({
     ORIGINAL_MAIN_MAP: ASSETS.models.environments.originalMainMap,
+    GCC_MAIN_MAP: ASSETS.models.environments.gccMainMap,
 });
 
 export const SCENE_OPTIONS = Object.freeze({
     'Original Main Map': SCENES.ORIGINAL_MAIN_MAP,
+    'GCC / Ghee Main Map': SCENES.GCC_MAIN_MAP,
+});
+
+export const SCENE_SPAWNS = Object.freeze({
+    // Outside the GPP entrance, on the GCC map's authored ground plane.
+    [SCENES.GCC_MAIN_MAP]: Object.freeze([-95, 0, -41]),
 });
 
 export const DEFAULT_SCENE = SCENES.ORIGINAL_MAIN_MAP;

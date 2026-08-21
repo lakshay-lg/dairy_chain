@@ -168,6 +168,19 @@ function createRuntimeLighting(config) {
         key.target.position.fromArray(config.keyTarget ?? [0, 0, 0]);
         rig.add(key, key.target);
     }
+    for (const [index, definition] of (config.pointLights ?? []).entries()) {
+        if (!(definition.intensity > 0) || !Array.isArray(definition.position)) continue;
+        const light = new THREE.PointLight(
+            definition.color ?? 0xffffff,
+            definition.intensity,
+            definition.distance ?? 0,
+            definition.decay ?? 2,
+        );
+        light.name = `INTERIOR_POINT_FILL_${String(index + 1).padStart(2, '0')}`;
+        light.position.fromArray(definition.position);
+        light.castShadow = false;
+        rig.add(light);
+    }
     return rig;
 }
 
@@ -335,28 +348,53 @@ export class FacilityInterior {
 
     async load() {
         if (this.disposed) return false;
+        const combinedPath = this.assets.combined;
         const corePath = this.assets.core;
         const visualPath = this.assets.visual;
 
-        // Both in flight together; the group stays invisible until both land.
-        const [core, visual] = await Promise.all([
-            this.loadGltf(corePath),
-            this.loadGltf(visualPath),
-        ]);
+        // Most interiors use a lightweight core plus a complete visual. GPP is
+        // authored as one combined file, so load it once and classify each mesh
+        // by name without duplicating the whole building.
+        const [core, visual] = combinedPath
+            ? [await this.loadGltf(combinedPath), null]
+            : await Promise.all([
+                this.loadGltf(corePath),
+                this.loadGltf(visualPath),
+            ]);
         if (this.disposed) {
             disposeObject(core);
             disposeObject(visual);
             return false;
         }
-        if (!core || !visual) {
+        if (!core || (!combinedPath && !visual)) {
             console.error(`[interior] ${this.id}: core or visual failed to load`);
             disposeObject(core);
             disposeObject(visual);
             return false;
         }
 
-        core.name = `${this.id}_CORE`;
-        this.colliders = prepareInteriorCore(core, this.maxAnisotropy);
+        core.name = combinedPath ? `${this.id}_COMBINED` : `${this.id}_CORE`;
+        if (combinedPath) {
+            core.traverse((object) => {
+                object.userData.ignoreEditorSelection = true;
+                if (!object.isMesh) return;
+                const collider = isCollider(object);
+                object.userData.ignoreCollision = !collider;
+                object.castShadow = !collider;
+                object.receiveShadow = !collider;
+                if (collider) this.colliders.push(object);
+                forEachMaterial(object, (material) => {
+                    if (collider) material.visible = false;
+                    for (const value of Object.values(material)) {
+                        if (!value?.isTexture) continue;
+                        value.anisotropy = this.maxAnisotropy;
+                        value.needsUpdate = true;
+                    }
+                });
+            });
+        } else {
+            this.colliders = prepareInteriorCore(core, this.maxAnisotropy);
+        }
         const disabledColliderNames = new Set(this.contract.disabledColliderNames ?? []);
         for (const collider of this.colliders) {
             if (disabledColliderNames.has(collider.name)) {
@@ -369,31 +407,34 @@ export class FacilityInterior {
         this.colliders = this.colliders
             .filter((collider) => !disabledColliderNames.has(collider.name));
 
+        const visualRoot = combinedPath ? core : visual;
         const visualColliderNames = this.contract.visualColliderNames ?? [];
-        const visualResult = prepareInteriorVisual(
-            visual,
-            this.maxAnisotropy,
-            this.contract.hiddenVisualNames,
-            this.contract.hiddenVisualSuffixes,
-            visualColliderNames,
-        );
+        const visualResult = combinedPath
+            ? { hiddenVisualNames: [], visualColliders: [] }
+            : prepareInteriorVisual(
+                visual,
+                this.maxAnisotropy,
+                this.contract.hiddenVisualNames,
+                this.contract.hiddenVisualSuffixes,
+                visualColliderNames,
+            );
         this.hiddenVisualNames = visualResult.hiddenVisualNames;
         this.visualColliderNames = visualResult.visualColliders.map((object) => object.name);
         this.colliders.push(...visualResult.visualColliders);
 
         this.group.add(core);
-        this.group.add(visual);
+        if (visual) this.group.add(visual);
         this.lighting = createRuntimeLighting(this.contract.runtimeLighting);
         if (this.lighting) this.group.add(this.lighting);
         this.visualEnhancement = new FacilityInteriorVisualEnhancement({
             id: this.id,
-            visual,
+            visual: visualRoot,
             config: this.contract.visualEnhancement,
         });
         if (this.visualEnhancement.group) this.group.add(this.visualEnhancement.group);
         const passageResult = applyOpenPassages(
             core,
-            visual,
+            visualRoot,
             this.contract.openPassages,
         );
         this.openPassages = passageResult.states;
@@ -403,17 +444,21 @@ export class FacilityInterior {
         this.colliders = this.colliders.filter((collider) => !disabledColliders.has(collider.name));
         this.colliders.push(...passageResult.replacementColliders);
         this.core = core;
-        this.visual = visual;
-        this.loadedFiles = [corePath, visualPath];
+        this.visual = visualRoot;
+        this.loadedFiles = combinedPath ? [combinedPath] : [corePath, visualPath];
 
         this.anchors = collectNamedObjects(core, this.contract.interactionPrefixes, {
             exclude: [this.contract.spawnAnchor],
         });
         this.focusAnchors = collectNamedObjects(core, this.contract.focusPrefixes);
         this.pivots = collectPivots(core);
-        this.screens = collectScreens(visual, this.contract.screenPrefixes);
+        this.screens = collectScreens(visualRoot, this.contract.screenPrefixes);
         this.spawn = core.getObjectByName(this.contract.spawnAnchor) ?? null;
         this.exitTrigger = core.getObjectByName(this.contract.exitTrigger) ?? null;
+        // Spawn anchors are usually empties. If an author uses a visible plane
+        // to place one in Blender, retain its transform but never render the
+        // marker in-game.
+        if (this.spawn?.isMesh) this.spawn.visible = false;
         const exitTriggerPosition = this.contract.exitTriggerPosition;
         if (this.exitTrigger && Array.isArray(exitTriggerPosition) && exitTriggerPosition.length >= 3) {
             this.exitTrigger.position.fromArray(exitTriggerPosition);
@@ -499,7 +544,7 @@ export class FacilityInterior {
         this.visualEnhancement?.dispose();
         this.visualEnhancement = null;
         disposeObject(this.core);
-        disposeObject(this.visual);
+        if (this.visual !== this.core) disposeObject(this.visual);
         this.core = null;
         this.visual = null;
         this.colliders.length = 0;

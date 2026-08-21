@@ -34,6 +34,22 @@ const COLD_STORAGE_MATERIAL_TREATMENT = Object.freeze({
     }),
 });
 
+// The combined GPP export has no environment map and previously relied on the
+// outdoor sun. Its highly metallic dark structure therefore rendered almost
+// black indoors, while the hygienic shell, walls and floor collapsed into one
+// flat grey value. Keep the authored textures, but give the untextured plant
+// materials a brighter, more diffuse industrial palette with readable accents.
+const GPP_MATERIAL_TREATMENT = Object.freeze({
+    GPP_MAT_HygienicFloor: Object.freeze({ color: 0x82999d, roughness: 0.84, metalness: 0.02 }),
+    GPP_MAT_DarkStructure: Object.freeze({ color: 0x294550, roughness: 0.5, metalness: 0.28 }),
+    GPP_MAT_EquipmentSteel: Object.freeze({ color: 0xaebfc2, roughness: 0.32, metalness: 0.42 }),
+    GPP_MAT_ProcessBlue: Object.freeze({ color: 0x087fa8, roughness: 0.43, metalness: 0.12 }),
+    MCC_MAT_DarkIndustrial: Object.freeze({ color: 0x324a53, roughness: 0.5, metalness: 0.3 }),
+    'MCC_MAT_Stainless304.001': Object.freeze({ color: 0xb9cbce, roughness: 0.3, metalness: 0.52 }),
+    MCC_MAT_GasketRubber: Object.freeze({ color: 0x172329, roughness: 0.82, metalness: 0 }),
+    IOT_MAT_Atlas: Object.freeze({ emissiveIntensity: 1.35 }),
+});
+
 function applyMaterialProperties(material, properties) {
     if (properties.color != null && material.color) material.color.setHex(properties.color);
     if (properties.emissive != null && material.emissive) material.emissive.setHex(properties.emissive);
@@ -49,13 +65,78 @@ function applyMaterialTreatment(visual, treatment) {
         if (!object.material) return;
         const materials = Array.isArray(object.material) ? object.material : [object.material];
         for (const material of materials) {
-            const properties = treatment[material.name];
+            // Blender appends .001/.002 when otherwise identical material
+            // slots are duplicated. Let those variants inherit the deliberate
+            // base treatment while preserving their maps and UVs.
+            const baseName = material.name.replace(/\.\d{3}$/, '');
+            const properties = treatment[material.name] ?? treatment[baseName];
             if (!properties || adjusted.has(material)) continue;
             applyMaterialProperties(material, properties);
             adjusted.add(material);
         }
     });
     return [...adjusted].map((material) => material.name).sort();
+}
+
+function createGppHygienicTextures() {
+    const size = 128;
+    const colorData = new Uint8Array(size * size * 4);
+    const roughnessData = new Uint8Array(size * size * 4);
+    const rng = seededRandom(0x47505046);
+    for (let index = 0; index < size * size; index += 1) {
+        const grain = rng();
+        const fleck = rng() > 0.986;
+        const color = fleck ? 210 + Math.floor(grain * 18) : 238 + Math.floor(grain * 17);
+        const roughness = 198 + Math.floor(rng() * 57);
+        const offset = index * 4;
+        colorData[offset] = color - 4;
+        colorData[offset + 1] = color;
+        colorData[offset + 2] = Math.min(255, color + 2);
+        colorData[offset + 3] = 255;
+        roughnessData[offset] = roughness;
+        roughnessData[offset + 1] = roughness;
+        roughnessData[offset + 2] = roughness;
+        roughnessData[offset + 3] = 255;
+    }
+    const color = new THREE.DataTexture(colorData, size, size, THREE.RGBAFormat);
+    color.name = 'GPP_HYGIENIC_EPOXY_COLOR';
+    color.colorSpace = THREE.SRGBColorSpace;
+    const roughness = new THREE.DataTexture(roughnessData, size, size, THREE.RGBAFormat);
+    roughness.name = 'GPP_HYGIENIC_EPOXY_ROUGHNESS';
+    for (const texture of [color, roughness]) {
+        texture.wrapS = THREE.RepeatWrapping;
+        texture.wrapT = THREE.RepeatWrapping;
+        texture.repeat.set(8, 5);
+        texture.magFilter = THREE.LinearFilter;
+        texture.minFilter = THREE.LinearMipmapLinearFilter;
+        texture.generateMipmaps = true;
+        texture.anisotropy = 8;
+        texture.needsUpdate = true;
+    }
+    return { color, roughness };
+}
+
+function applyGppHygienicTexture(visual) {
+    const textures = createGppHygienicTextures();
+    const materials = new Set();
+    visual.traverse((object) => {
+        if (!object.material) return;
+        const objectMaterials = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of objectMaterials) {
+            if (material.name.replace(/\.\d{3}$/, '') !== 'GPP_MAT_HygienicFloor') continue;
+            // Never override an authored base texture added by a future export.
+            if (!material.map) material.map = textures.color;
+            if (!material.roughnessMap) material.roughnessMap = textures.roughness;
+            material.needsUpdate = true;
+            materials.add(material.name);
+        }
+    });
+    if (!materials.size) {
+        textures.color.dispose();
+        textures.roughness.dispose();
+        return { materialNames: [], textures: [] };
+    }
+    return { materialNames: [...materials].sort(), textures: Object.values(textures) };
 }
 
 function seededRandom(seed = 0x434f4c44) {
@@ -185,12 +266,22 @@ export class FacilityInteriorVisualEnhancement {
         this.config = config ?? {};
         this.time = 0;
         this.adjustedMaterialNames = [];
+        this.texturedMaterialNames = [];
+        this.generatedTextures = [];
         this.atmosphere = null;
 
         if (id === 'mppInterior') {
             this.adjustedMaterialNames = applyMaterialTreatment(visual, MPP_MATERIAL_TREATMENT);
         } else if (id === 'coldStorageInterior') {
             this.adjustedMaterialNames = applyMaterialTreatment(visual, COLD_STORAGE_MATERIAL_TREATMENT);
+        } else if (id === 'gppInterior') {
+            this.adjustedMaterialNames = applyMaterialTreatment(visual, {
+                ...MPP_MATERIAL_TREATMENT,
+                ...GPP_MATERIAL_TREATMENT,
+            });
+            const hygienicSurface = applyGppHygienicTexture(visual);
+            this.texturedMaterialNames = hygienicSurface.materialNames;
+            this.generatedTextures = hygienicSurface.textures;
         }
 
         this.atmosphere = createColdAtmosphere(this.config.coldAtmosphere);
@@ -211,6 +302,7 @@ export class FacilityInteriorVisualEnhancement {
             id: this.id,
             adjustedMaterialCount: this.adjustedMaterialNames.length,
             adjustedMaterialNames: [...this.adjustedMaterialNames],
+            texturedMaterialNames: [...this.texturedMaterialNames],
             coldAtmosphere: Boolean(this.atmosphere),
             particleCount: this.atmosphere?.particleCount ?? 0,
             coldLightCount: this.atmosphere?.lights.length ?? 0,
@@ -223,6 +315,9 @@ export class FacilityInteriorVisualEnhancement {
         this.atmosphere = null;
         this.visual = null;
         this.adjustedMaterialNames = [];
+        this.texturedMaterialNames = [];
+        // FacilityInterior owns and disposes the material-bound textures with
+        // the rest of the visual. Clear references here without double-dispose.
+        this.generatedTextures = [];
     }
 }
-

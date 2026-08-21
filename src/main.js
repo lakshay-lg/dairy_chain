@@ -9,7 +9,7 @@ import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader.js';
 import Stats from 'three/examples/jsm/libs/stats.module.js';
 import GUI from 'lil-gui';
-import { ASSETS, DEFAULT_SCENE, SCENE_OPTIONS, SCENES } from './config/assets.js';
+import { ASSETS, DEFAULT_SCENE, SCENE_OPTIONS, SCENES, SCENE_SPAWNS } from './config/assets.js';
 import { buildWorldCollider, CapsuleController } from './core/collision.js';
 import { BuddyController, BUDDY_MODES } from './core/buddy-controller.js';
 import { FollowCamera } from './core/follow-camera.js';
@@ -1242,6 +1242,27 @@ function prepareFacilityExteriorInteractions(root) {
     }
 }
 
+function prepareEmbeddedFacilityInteractions(root) {
+    const embeddedEntries = [
+        ['gppInterior', 'GPP_ENTRANCE_GATE'],
+        ['mccInterior', 'MCC_ENTRY_GATE'],
+    ];
+    for (const [id, objectName] of embeddedEntries) {
+        const gate = root.getObjectByName(objectName);
+        // With no separate return marker, the transition captures the player's
+        // exact door-side position before unloading the GCC map.
+        interiorTransition?.watchEntryTrigger(id, gate ?? null);
+    }
+}
+
+function clearFacilityExteriorInteractions() {
+    for (const [id, assets] of Object.entries(facilityAssets)) {
+        if (assets.contract?.exteriorEntryTrigger) {
+            interiorTransition?.watchEntryTrigger(id, null);
+        }
+    }
+}
+
 const MAIN_MAP_FACILITIES = Object.freeze([
     Object.freeze({
         id: 'COLD_STORAGE',
@@ -1437,6 +1458,7 @@ let pendingMppDispatch = false;
 // the interior exit path to place the player only after the exterior world is
 // actually ready.
 let onSceneReadyOnce = null;
+let exteriorSceneFile = DEFAULT_SCENE;
 window.getFacilityLODState = () => facilitySystem?.getDebugState() ?? null;
 window.getFacilityInteriorState = () => interiorTransition?.getDebugState() ?? null;
 window.getBillboardState = (id = null) => billboardSystem?.getState(id) ?? null;
@@ -1788,11 +1810,12 @@ function disposeCurrentEnvironment() {
 }
 
 function loadScene(filename) {
-    if (filename !== SCENES.ORIGINAL_MAIN_MAP) {
-        console.warn('[scene] Only Original Main Map is available; ignoring alternate scene request.', filename);
-        filename = SCENES.ORIGINAL_MAIN_MAP;
-        envSettings.sceneFile = filename;
+    if (!Object.values(SCENES).includes(filename)) {
+        console.warn('[scene] Unknown scene; loading the default map.', filename);
+        filename = DEFAULT_SCENE;
     }
+    envSettings.sceneFile = filename;
+    exteriorSceneFile = filename;
     const requestedLoad = ++sceneLoadToken;
     disposeCurrentEnvironment();
 
@@ -1850,6 +1873,7 @@ function loadScene(filename) {
             }
 
             scene.add(currentBgScene);
+            clearFacilityExteriorInteractions();
             if (filename === SCENES.ORIGINAL_MAIN_MAP) {
                 farmLifeDirector = new FarmLifeDirector({
                     root: currentBgScene,
@@ -2188,9 +2212,20 @@ function loadScene(filename) {
                 });
             }
 
+            if (filename === SCENES.GCC_MAIN_MAP) prepareEmbeddedFacilityInteractions(currentBgScene);
+
             // Rebuild the world collider for the newly loaded GLTF scene. Water visuals and triggers are excluded.
             worldCollider = buildWorldCollider(currentBgScene);
             controller.reset();
+            const configuredSpawn = SCENE_SPAWNS[filename];
+            if (configuredSpawn && !onSceneReadyOnce) {
+                const [x, fallbackY, z] = configuredSpawn;
+                placePlayerAtWorldPosition(new THREE.Vector3(
+                    x,
+                    groundYUnder(currentBgScene, x, z, fallbackY) + 0.02,
+                    z,
+                ));
+            }
             if (controller.recoverToSurface(playerCollider, worldCollider, { onlyIfBelow: true })) {
                 playerMesh.position.copy(playerCollider.position);
             }
@@ -2309,8 +2344,8 @@ interiorTransition = new FacilityInteriorTransition({
             }
             resolve();
         };
-        envSettings.sceneFile = SCENES.ORIGINAL_MAIN_MAP;
-        loadScene(SCENES.ORIGINAL_MAIN_MAP);
+        envSettings.sceneFile = exteriorSceneFile;
+        loadScene(exteriorSceneFile);
     }),
     placePlayer: (position, { cameraOffset = null } = {}) => {
         placePlayerAtWorldPosition(position, cameraOffset);
