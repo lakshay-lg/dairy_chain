@@ -21,7 +21,18 @@ const { port } = server.address();
 const failures = [];
 let browser;
 try {
-    browser = await puppeteer.launch({ headless: true, timeout: 120_000, args: ['--no-sandbox'] });
+    const installedChromium = [
+        process.env.PUPPETEER_EXECUTABLE_PATH,
+        '/usr/bin/google-chrome',
+        '/usr/bin/google-chrome-stable',
+        '/home/lakshay/.cache/ms-playwright/chromium-1228/chrome-linux64/chrome',
+    ].find((path) => path && fs.existsSync(path));
+    browser = await puppeteer.launch({
+        headless: true,
+        timeout: 120_000,
+        executablePath: installedChromium,
+        args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    });
     const page = await browser.newPage();
     page.on('pageerror', (error) => failures.push(`page error: ${error.message}`));
     await page.goto(`http://127.0.0.1:${port}/scripts/fixtures/river-geometry.html`, {
@@ -51,11 +62,19 @@ try {
             };
         };
         const hudMessages = [];
+        const completedConversationCallbacks = [];
+        const completedConversationEvents = [];
+        const onConversationEvent = ({ detail }) => completedConversationEvents.push({
+            role: detail.role,
+            completedConversationCount: detail.completedConversationCount,
+        });
+        window.addEventListener('farm:caretaker-conversation-complete', onConversationEvent);
         const hud = {
             show: (title, detail) => hudMessages.push([title, detail]),
             hide() {},
             dispose() {},
         };
+        let farmInputCaptured = false;
         const director = new FarmLifeDirector({
             root,
             createFarmer: makeFarmer,
@@ -63,6 +82,11 @@ try {
             transitionAnimal: () => {},
             random: () => 0.5,
             hud,
+            onConversationComplete: (detail) => completedConversationCallbacks.push({
+                role: detail.role,
+                completedConversationCount: detail.completedConversationCount,
+            }),
+            capturesInput: () => farmInputCaptured,
         });
         director.setHabitat('cowPasture', { type: 'rect', x: 0, z: 0, halfWidth: 10, halfDepth: 8 });
         director.setHabitat('henPen', { type: 'circle', x: 20, z: 0, radius: 4 });
@@ -165,15 +189,27 @@ try {
             current.x - firstCow.mesh.position.x,
             current.z - firstCow.mesh.position.z,
         );
-        director.talkToCaretaker();
         const caretaker = director.farmers.find((farmer) => farmer.role === 'caretaker');
-        const caretakerBeforeTalk = caretaker.group.position.clone();
         const nearbyPlayer = caretaker.group.position.clone();
+        director.update(1 / 60, nearbyPlayer);
+        farmInputCaptured = true;
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE' }));
+        const modalBlockedConversation = director.getDebugState().conversation.active;
+        farmInputCaptured = false;
+        director.talkToCaretaker();
+        director.update(11, nearbyPlayer);
+        const abortedConversationCount = director.getDebugState().completedConversationCount;
+        director.update(1 / 60, player);
+
+        director.talkToCaretaker();
+        const caretakerBeforeTalk = caretaker.group.position.clone();
         director.update(1, nearbyPlayer);
         const farmerStoppedForConversation = caretakerBeforeTalk.distanceToSquared(caretaker.group.position) < 1e-9
             && caretaker.animation === 'idle';
         for (let line = 0; line < director.dialogue.length; line += 1) director.talkToCaretaker();
+        director.advanceConversation();
         const debug = director.getDebugState();
+        window.removeEventListener('farm:caretaker-conversation-complete', onConversationEvent);
         director.dispose();
 
         return {
@@ -185,6 +221,10 @@ try {
             clearance,
             farmerStoppedForConversation,
             hudMessages,
+            abortedConversationCount,
+            modalBlockedConversation,
+            completedConversationCallbacks,
+            completedConversationEvents,
         };
     });
 
@@ -200,6 +240,17 @@ try {
     assert(result.farmerStoppedForConversation, 'the caretaker must stop walking while talking');
     assert.equal(result.debug.conversation.active, false, 'the conversation must close after its final line');
     assert.equal(result.debug.conversation.lockedUntilExit, true, 'dialogue must not loop until the player leaves');
+    assert.equal(result.abortedConversationCount, 0, 'a dialogue timeout must not count as conversation completion');
+    assert.equal(result.modalBlockedConversation, false, 'captured modal input must not start farm interactions');
+    assert.equal(result.debug.completedConversationCount, 1, 'deliberately closing the final dialogue line must count exactly once');
+    assert.deepEqual(result.completedConversationCallbacks, [{
+        role: 'caretaker',
+        completedConversationCount: 1,
+    }], 'the completion callback must fire exactly once for deliberate completion');
+    assert.deepEqual(result.completedConversationEvents, [{
+        role: 'caretaker',
+        completedConversationCount: 1,
+    }], 'the caretaker completion event must mirror the callback exactly once');
     const dialogue = result.debug.dialogue.join(' ').toLowerCase();
     for (const phrase of ['naturally', 'without exploitation', 'natural green fodder', 'health checks', 'grazing']) {
         assert(dialogue.includes(phrase), `caretaker dialogue is missing: ${phrase}`);

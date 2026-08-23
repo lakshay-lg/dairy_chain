@@ -115,6 +115,7 @@ try {
         const { DCInteriorWorkflowDirector, DCExteriorWorkflowDirector } = await import('/src/systems/gameplay/dc-workflow.js');
 
         const messages = [];
+        const cityArrivals = [];
         const hud = () => ({
             show: (title, detail) => messages.push([title, detail]),
             hide: () => {},
@@ -162,7 +163,7 @@ try {
         let interiorFrames = 0;
         for (; interiorFrames < 3_000; interiorFrames += 1) {
             interior.update(1 / 60, farPlayer);
-            if (interior.completedWorkerTrips >= 4 && interior.completedDeliveryCycles >= 1) break;
+            if (interior.completedWorkerIds.size === 4 && interior.completedDeliveryCycles >= 1) break;
             if (interiorFrames % 100 === 0) await new Promise((resolve) => setTimeout(resolve, 1));
         }
         const interiorState = interior.getDebugState();
@@ -222,15 +223,23 @@ try {
             timeScale: 60,
             getRoadNetwork: () => roadNetwork,
             characterFactory,
+            onCityArrival: async (endpoint, actorPosition) => {
+                cityArrivals.push({
+                    endpoint: endpoint.toArray(),
+                    actorPosition: actorPosition.toArray(),
+                });
+                return cityArrivals.length >= 2;
+            },
         });
         await exterior.init();
         const nearGate = gate.getWorldPosition(new THREE.Vector3());
         let exteriorFrames = 0;
         for (; exteriorFrames < 3_000; exteriorFrames += 1) {
             exterior.update(1 / 60, nearGate);
-            if (exterior.completedCrates === 6 && exterior.deliveryReachedCity) break;
+            if (exterior.completedCrates === 6 && exterior.deliveryRewardAccepted) break;
             if (exteriorFrames % 100 === 0) await new Promise((resolve) => setTimeout(resolve, 1));
         }
+        for (let frame = 0; frame < 30; frame += 1) exterior.update(1 / 60, nearGate);
         const exteriorState = exterior.getDebugState();
         const installedTruck = Boolean(exterior.props.truck);
         const truckSlots = [
@@ -251,6 +260,7 @@ try {
             installedTruck,
             truckSlots,
             messageCount: messages.length,
+            cityArrivals,
         };
     });
 
@@ -260,6 +270,12 @@ try {
     assert.equal(result.interiorState.deliveryBoyCount, 1, 'only one delivery boy should be spawned inside');
     assert.equal(result.interiorState.backpackAttached, true, 'the delivery bag should be centred behind the interior courier');
     assert(result.interiorState.completedWorkerTrips >= 4, 'all four workers should reach a cold-room rack and return');
+    assert.deepEqual(
+        result.interiorState.completedWorkerIds,
+        ['worker1', 'worker2', 'worker3', 'worker4'],
+        'completion evidence must identify every worker that has finished a rack trip',
+    );
+    assert.equal(result.interiorState.completedWorkerCount, 4, 'all four distinct workers must finish at least one rack trip');
     assert(result.interiorState.completedDeliveryCycles >= 1, 'the QR/order collection sequence should complete');
     assert.deepEqual(
         result.interiorState.mixedProducts,
@@ -293,6 +309,16 @@ try {
     assert.equal(result.exteriorState.completedCrates, 6, 'each of the six truck crates should be unloaded exactly once');
     assert.equal(result.exteriorState.remainingCrates, 0, 'no reserved crate should remain in the truck queue');
     assert.equal(result.exteriorState.deliveryReachedCity, true, 'the delivery boy should complete the city route');
+    assert.equal(result.exteriorState.deliveryRewardAccepted, true, 'a successful retry must complete the delivery reward handoff');
+    assert.equal(result.exteriorState.deliveryAttempts, 2, 'a missed first arrival must schedule exactly one tested retry');
+    assert.equal(result.cityArrivals.length, 2, 'the city-arrival callback must retry after the first rejected arrival');
+    assert.deepEqual(result.cityArrivals[0].endpoint, [-93, 0.04, -245], 'the callback must report the city endpoint in world space');
+    for (const arrival of result.cityArrivals) {
+        arrival.actorPosition.forEach((value, index) => assert(
+            Math.abs(value - arrival.endpoint[index]) < 1e-5,
+            'each arrival callback actor position must match the reached city endpoint',
+        ));
+    }
     assert.equal(result.installedTruck, true, 'the flatbed should be attached to the exterior gate workflow');
     assert(result.messageCount > 0, 'workflow stages should produce status updates');
     assert.equal(failures.length, 0, failures.join('\n'));

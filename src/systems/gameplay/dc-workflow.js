@@ -713,6 +713,7 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
     constructor(options) {
         super({ ...options, groupName: 'DC_INTERIOR_WORKFLOW_RUNTIME' });
         this.completedWorkerTrips = 0;
+        this.completedWorkerIds = new Set();
         this.completedDeliveryCycles = 0;
         this.operatorCrateReady = false;
         this.deliveryActive = false;
@@ -857,6 +858,7 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
             { kind: 'wait', duration: 2.5 + index * 0.35 },
         ], () => {
             this.completedWorkerTrips += 1;
+            this.completedWorkerIds.add(actor.id);
             this.startWorkerLoop(index, 0);
         });
         this.sequences.add(sequence);
@@ -1073,6 +1075,8 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
             backpackAttached: this.props.deliveryBag?.parent === this.actors.get('deliveryBoy')?.root &&
                 Math.abs(this.props.deliveryBag.position.x) < 0.001 && this.props.deliveryBag.position.z < 0,
             completedWorkerTrips: this.completedWorkerTrips,
+            completedWorkerIds: [...this.completedWorkerIds].sort(),
+            completedWorkerCount: this.completedWorkerIds.size,
             completedDeliveryCycles: this.completedDeliveryCycles,
             deliveryActive: this.deliveryActive,
             operatorCrateReady: this.operatorCrateReady,
@@ -1090,9 +1094,16 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
 }
 
 export class DCExteriorWorkflowDirector extends DCBaseDirector {
-    constructor({ onCityDeparture = null, getRoadNetwork = null, incomingTruckName = null, ...options }) {
+    constructor({
+        onCityDeparture = null,
+        onCityArrival = null,
+        getRoadNetwork = null,
+        incomingTruckName = null,
+        ...options
+    }) {
         super({ ...options, groupName: 'DC_EXTERIOR_WORKFLOW_RUNTIME' });
         this.onCityDeparture = onCityDeparture;
+        this.onCityArrival = onCityArrival;
         this.getRoadNetwork = getRoadNetwork;
         this.incomingTruckName = incomingTruckName;
         this.adoptedIncomingTruck = false;
@@ -1101,6 +1112,9 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         this.completedCrates = 0;
         this.deliveryDeparted = false;
         this.deliveryReachedCity = false;
+        this.deliveryRewardAccepted = false;
+        this.deliveryAttempts = 0;
+        this.deliveryRetryDelay = 0;
         this.crateQueue = [];
         this.gate = null;
         this.deliveryRouteNodeIds = [];
@@ -1227,17 +1241,51 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         });
         const actor = this.actors.get('cityDeliveryBoy');
         actor.reset(this.deliveryRoute[0], 0);
+        this.deliveryReachedCity = false;
         actor.riding = true;
         actor.carrying = true;
         const sequence = new DCSequence(this, actor, [
             { kind: 'wait', duration: 1.6, carrying: true },
             { kind: 'move', path: this.deliveryRoute, speed: 7.2, carrying: true },
         ], () => {
+            const actorPosition = actor.root.getWorldPosition(new THREE.Vector3());
+            const endpoint = this.root.localToWorld(new THREE.Vector3(...CITY_POSITION));
             actor.setActive(false);
             this.deliveryReachedCity = true;
+            this.deliveryAttempts += 1;
+            const settle = (accepted) => {
+                if (this.disposed) return;
+                this.deliveryRewardAccepted = accepted !== false;
+                if (this.deliveryRewardAccepted) return;
+                this.deliveryDeparted = false;
+                this.deliveryRetryDelay = 6;
+                this.setStatus(
+                    'CITY DELIVERY • RETRYING',
+                    'Meet the next courier at the city destination to complete the delivery reward.',
+                );
+            };
+            if (typeof this.onCityArrival !== 'function') {
+                settle(true);
+                return;
+            }
+            try {
+                const result = this.onCityArrival(endpoint, actorPosition);
+                if (result && typeof result.then === 'function') {
+                    Promise.resolve(result).then(settle).catch((error) => {
+                        console.warn('[dc-workflow] city-arrival callback failed; scheduling retry', error);
+                        settle(false);
+                    });
+                } else {
+                    settle(result);
+                }
+            } catch (error) {
+                console.warn('[dc-workflow] city-arrival callback failed; scheduling retry', error);
+                settle(false);
+            }
         });
         this.deliveryDeparted = true;
         this.sequences.add(sequence);
+        return true;
     }
 
     startUnloader(index, delay = 0) {
@@ -1295,7 +1343,8 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         const dt = Math.min(Math.max(delta, 0), 0.1) * this.timeScale;
         this.updatePlayerLocal(playerPosition);
         if (!this.started && this.localPlayer.length() <= EXTERIOR_START_DISTANCE) this.beginUnloading();
-        if (this.started && !this.deliveryDeparted) this.startCityDeparture();
+        this.deliveryRetryDelay = Math.max(0, this.deliveryRetryDelay - dt);
+        if (this.started && !this.deliveryDeparted && this.deliveryRetryDelay <= 0) this.startCityDeparture();
         this.updateSequences(dt);
         this.updateActors(dt);
     }
@@ -1321,8 +1370,12 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
             workerCount: [...this.actors.keys()].filter((id) => id.startsWith('unloader')).length,
             deliveryBoyCount: this.actors.has('cityDeliveryBoy') ? 1 : 0,
             deliveryVehicle: this.props.deliveryBike?.name ?? null,
-            deliveryBackpackAttached: this.props.cityDeliveryBag?.parent === this.actors.get('cityDeliveryBoy')?.root &&
-                Math.abs(this.props.cityDeliveryBag.position.x) < 0.001 && this.props.cityDeliveryBag.position.z < 0,
+            deliveryBackpackAttached: Boolean(
+                this.props.cityDeliveryBag &&
+                this.props.cityDeliveryBag.parent === this.actors.get('cityDeliveryBoy')?.root &&
+                Math.abs(this.props.cityDeliveryBag.position.x) < 0.001 &&
+                this.props.cityDeliveryBag.position.z < 0
+            ),
             roadConstrainedDelivery: this.deliveryRouteNodeIds.length > 1,
             deliveryRouteNodeIds: [...this.deliveryRouteNodeIds],
             deliveryRoutePointCount: this.deliveryRoute.length,
@@ -1331,6 +1384,9 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
             completedCrates: this.completedCrates,
             deliveryDeparted: this.deliveryDeparted,
             deliveryReachedCity: this.deliveryReachedCity,
+            deliveryRewardAccepted: this.deliveryRewardAccepted,
+            deliveryAttempts: this.deliveryAttempts,
+            deliveryRetryDelay: Number(this.deliveryRetryDelay.toFixed(2)),
             cityPosition: [...CITY_POSITION],
             status: { ...this.status },
             actors: this.actorDebug(),

@@ -9,6 +9,7 @@ const MIME_TYPES = {
     '.exr': 'application/octet-stream',
     '.glb': 'model/gltf-binary',
     '.gltf': 'model/gltf+json',
+    '.geojson': 'application/geo+json; charset=utf-8',
     '.html': 'text/html; charset=utf-8',
     '.jpeg': 'image/jpeg',
     '.jpg': 'image/jpeg',
@@ -142,4 +143,3 @@ async function run() {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     run();
 }
-

@@ -23,8 +23,16 @@ for (const [id, expectedVisual] of Object.entries({
     assert.equal(interior.visual, expectedVisual, `${id} must use its one complete visual asset`);
     assert(!('lod0' in interior) && !('lod1' in interior) && !('lod2' in interior), `${id} must not expose interior LOD variants`);
 }
-assert.deepEqual(Object.keys(SCENES), ['ORIGINAL_MAIN_MAP'], 'Original Main Map must be the only runtime scene');
-assert.deepEqual(Object.keys(SCENE_OPTIONS), ['Original Main Map'], 'the scene dropdown must expose only Original Main Map');
+assert.deepEqual(
+    Object.keys(SCENES),
+    ['ORIGINAL_MAIN_MAP', 'GCC_MAIN_MAP'],
+    'the runtime scenes must include the original and GCC maps',
+);
+assert.deepEqual(
+    Object.keys(SCENE_OPTIONS),
+    ['Original Main Map', 'GCC / Ghee Main Map'],
+    'the scene dropdown must expose the original and GCC maps',
+);
 assert.equal(DEFAULT_SCENE, SCENES.ORIGINAL_MAIN_MAP, 'Original Main Map must be the default scene');
 
 const assetPath = 'public/assets/models/characters/mcc_npcs.glb';

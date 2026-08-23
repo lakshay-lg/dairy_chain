@@ -1,6 +1,9 @@
 const ASSET_ROOT = './public/assets';
 
 export const ASSETS = Object.freeze({
+    data: Object.freeze({
+        delhiNcrBoundary: `${ASSET_ROOT}/data/delhi-ncr-boundary.geojson`,
+    }),
     models: Object.freeze({
         characters: Object.freeze({
             humanoidMale: `${ASSET_ROOT}/models/characters/planar_male_base_rigged.glb`,

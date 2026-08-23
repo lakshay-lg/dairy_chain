@@ -148,6 +148,8 @@ export class FarmLifeDirector {
         hud = null,
         random = Math.random,
         dialogue = DEFAULT_DIALOGUE,
+        onConversationComplete = null,
+        capturesInput = null,
     } = {}) {
         if (!root) throw new Error('FarmLifeDirector requires a root');
         this.root = root;
@@ -156,6 +158,9 @@ export class FarmLifeDirector {
         this.transitionAnimal = transitionAnimal;
         this.random = random;
         this.dialogue = [...dialogue];
+        this.onConversationComplete = onConversationComplete;
+        this.capturesInput = capturesInput;
+        this.completedConversationCount = 0;
         this.habitats = new Map();
         this.animals = [];
         this.farmers = [];
@@ -174,11 +179,15 @@ export class FarmLifeDirector {
         this.disposed = false;
 
         this.onKeyDown = (event) => {
-            if (event.code !== 'KeyE' || event.repeat) return;
+            if (event.defaultPrevented || event.code !== 'KeyE' || event.repeat) return;
+            if (this.capturesInput?.()) return;
             if (this.interact()) event.preventDefault();
         };
+        this.onHudClick = () => {
+            if (!this.capturesInput?.()) this.interact();
+        };
         if (typeof window !== 'undefined') window.addEventListener('keydown', this.onKeyDown);
-        if (this.hud.element) this.hud.element.addEventListener('click', () => this.interact());
+        if (this.hud.element) this.hud.element.addEventListener('click', this.onHudClick);
     }
 
     setHabitat(id, habitat) {
@@ -693,7 +702,7 @@ export class FarmLifeDirector {
     advanceConversation() {
         if (!this.conversation.active) return false;
         if (this.conversation.lineIndex >= this.dialogue.length - 1) {
-            this.finishConversation();
+            this.finishConversation({ completed: true });
             return true;
         }
         this.conversation.lineIndex += 1;
@@ -701,8 +710,9 @@ export class FarmLifeDirector {
         return true;
     }
 
-    finishConversation() {
+    finishConversation({ completed = false } = {}) {
         if (!this.conversation.active) return;
+        const actor = this.conversation.actor;
         this.conversation.active = false;
         this.conversation.actor = null;
         this.conversation.lineIndex = 0;
@@ -710,6 +720,18 @@ export class FarmLifeDirector {
         this.conversation.lockedUntilExit = true;
         this.nearbyInteraction = null;
         this.hud.hide();
+        if (!completed) return;
+
+        this.completedConversationCount += 1;
+        const detail = {
+            actor,
+            role: actor?.role ?? 'caretaker',
+            completedConversationCount: this.completedConversationCount,
+        };
+        if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('farm:caretaker-conversation-complete', { detail }));
+        }
+        if (typeof this.onConversationComplete === 'function') this.onConversationComplete(detail);
     }
 
     interact() {
@@ -814,6 +836,7 @@ export class FarmLifeDirector {
                 position: farmer.group.position.toArray(),
             })),
             dialogue: [...this.dialogue],
+            completedConversationCount: this.completedConversationCount,
             conversation: {
                 active: this.conversation.active,
                 line: this.conversation.active ? this.conversation.lineIndex + 1 : null,
@@ -827,6 +850,7 @@ export class FarmLifeDirector {
         if (this.disposed) return;
         this.disposed = true;
         if (typeof window !== 'undefined') window.removeEventListener('keydown', this.onKeyDown);
+        if (this.hud.element) this.hud.element.removeEventListener('click', this.onHudClick);
         for (const farmer of this.farmers) {
             if (farmer.character?.dispose) farmer.character.dispose();
             else {

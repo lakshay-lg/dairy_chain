@@ -20,6 +20,7 @@
     "test:mpp": "node scripts/mpp-workflow-test.mjs",
     "test:dc": "node scripts/dc-workflow-test.mjs",
     "test:farm-life": "node scripts/farm-life-test.mjs",
+    "test:rewards": "node scripts/rewards-core-test.mjs && node scripts/rewards-ui-test.mjs && node scripts/rewards-main-test.mjs",
     "test:orchard": "node scripts/regional-fruit-orchard-test.mjs",
     "test:warehouses": "node scripts/facility-warehouse-test.mjs",
     "test:avatar": "node scripts/player-avatar-test.mjs",

@@ -202,6 +202,44 @@ export function buildColliderFromTriangles(tris, cellSize = 2.5) {
 }
 
 /**
+ * Returns whether a standing capsule fits at a world-space ground point.
+ * Ground contact itself is allowed; walls, props, and low ceilings are not.
+ */
+export function capsuleHasClearance(collider, x, feetY, z, {
+  radius = 0.5,
+  height = 1.8,
+  contactAllowance = 0.025,
+} = {}) {
+  if (!collider?.query || !collider?.tris || !Number.isFinite(x + feetY + z)) return false;
+  const safeRadius = Math.max(0.05, Number(radius) || 0.5);
+  const safeHeight = Math.max(safeRadius * 2, Number(height) || 1.8);
+  const allowance = Math.max(0, Math.min(safeRadius * 0.5, Number(contactAllowance) || 0));
+  const bottomY = feetY + safeRadius;
+  const topY = feetY + safeHeight - safeRadius;
+  const blockingDistance = safeRadius - allowance;
+  let clear = true;
+
+  collider.query(
+    x - safeRadius, feetY - allowance, z - safeRadius,
+    x + safeRadius, feetY + safeHeight + allowance, z + safeRadius,
+    (triangleIndex) => {
+      if (!clear) return;
+      const offset = triangleIndex * 9;
+      const triangles = collider.tris;
+      const distance = segTriangle(
+        x, bottomY, z, x, topY, z,
+        triangles[offset], triangles[offset + 1], triangles[offset + 2],
+        triangles[offset + 3], triangles[offset + 4], triangles[offset + 5],
+        triangles[offset + 6], triangles[offset + 7], triangles[offset + 8],
+        _out,
+      );
+      if (distance < 0 || distance < blockingDistance) clear = false;
+    },
+  );
+  return clear;
+}
+
+/**
  * Extract every collidable mesh of `root` into world-space triangles and
  * build the grid collider. Skips userData.ignoreCollision, invisible
  * objects, and (by default) runtime InstancedMesh crops/rocks. Authored GLB

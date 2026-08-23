@@ -10,7 +10,7 @@ import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader.js';
 import Stats from 'three/examples/jsm/libs/stats.module.js';
 import GUI from 'lil-gui';
 import { ASSETS, DEFAULT_SCENE, SCENE_OPTIONS, SCENES, SCENE_SPAWNS } from './config/assets.js';
-import { buildWorldCollider, CapsuleController } from './core/collision.js';
+import { buildWorldCollider, capsuleHasClearance, CapsuleController } from './core/collision.js';
 import { BuddyController, BUDDY_MODES } from './core/buddy-controller.js';
 import { FollowCamera } from './core/follow-camera.js';
 import { AdaptiveStylization } from './core/adaptive-stylization.js';
@@ -68,6 +68,7 @@ import {
     MPP_TO_DC_TRUCK_NAME,
 } from './systems/gameplay/mpp-workflow.js';
 import { FarmLifeDirector } from './systems/gameplay/farm-life.js';
+import { RewardExperience } from './systems/rewards/reward-experience.js';
 
 const savedStateStr = localStorage.getItem('farmGameState');
 let savedState = null;
@@ -467,7 +468,7 @@ window.buddyGuideToMarker = (name) => {
 };
 
 window.addEventListener('keydown', (event) => {
-    if (avatarCustomizer.isOpen || sceneEditor?.capturesInput()) return;
+    if (avatarCustomizer.isOpen || sceneEditor?.capturesInput() || rewardExperience?.capturesInput()) return;
     switch (event.key.toLowerCase()) {
         case 'w': keys.w = true; break;
         case 'a': keys.a = true; break;
@@ -497,6 +498,7 @@ let isDebugMode = false;
 let gui = null;
 let stats = null;
 let sceneEditor = null;
+let rewardExperience = null;
 let touchControls = null;
 let activeRiver = null;
 let sunflowerField = null;
@@ -547,6 +549,24 @@ const perfStats = {
     geometries: 0,
     textures: 0,
 };
+const rewardDebugSettings = {
+    eligibility: 'initializing',
+    identity: 'none',
+    day: '—',
+    balance: 0,
+    hidden: '0 / 2',
+};
+
+function refreshRewardDebugSettings() {
+    const state = rewardExperience?.getDebugState();
+    rewardDebugSettings.eligibility = state?.eligibility?.status ?? (state?.initialized ? 'unchecked' : 'initializing');
+    rewardDebugSettings.identity = state?.activeAccount?.kind === 'profile'
+        ? state.activeAccount.maskedContact ?? 'contact'
+        : state?.activeAccount?.kind ?? 'none';
+    rewardDebugSettings.day = state?.today?.dayKey ?? '—';
+    rewardDebugSettings.balance = state?.today?.balance ?? 0;
+    rewardDebugSettings.hidden = `${state?.today?.hiddenClaimed ?? 0} / 2`;
+}
 const billboardDebugSettings = Object.fromEntries(
     BILLBOARD_DEFINITIONS.map((definition) => {
         const videoPreset = definition.defaultVideo ?? 'landscape';
@@ -687,6 +707,7 @@ async function setDebugBillboardMedia(id, mediaMode) {
 function toggleDebugMode() {
     isDebugMode = !isDebugMode;
     window.__farmIsDebug = isDebugMode;
+    rewardExperience?.setDebug(isDebugMode);
     touchControls?.setDebugActive(isDebugMode);
     sceneEditor?.setDebugEnabled(isDebugMode);
 
@@ -990,6 +1011,18 @@ function toggleDebugMode() {
             perfFolder.add(perfStats, 'triangles').name('Triangles').listen();
             perfFolder.add(perfStats, 'geometries').name('Geometries').listen();
             perfFolder.add(perfStats, 'textures').name('Textures').listen();
+
+            const rewardsFolder = gui.addFolder('Delhi NCR Rewards');
+            const rewardEligibilityController = rewardsFolder.add(rewardDebugSettings, 'eligibility').name('Eligibility').listen();
+            const rewardIdentityController = rewardsFolder.add(rewardDebugSettings, 'identity').name('Identity').listen();
+            const rewardDayController = rewardsFolder.add(rewardDebugSettings, 'day').name('Delhi Day').listen();
+            const rewardBalanceController = rewardsFolder.add(rewardDebugSettings, 'balance').name('Balance').listen();
+            const rewardHiddenController = rewardsFolder.add(rewardDebugSettings, 'hidden').name('Hidden Found').listen();
+            for (const controller of [rewardEligibilityController, rewardIdentityController, rewardDayController, rewardBalanceController, rewardHiddenController]) {
+                if (controller.disable) controller.disable();
+            }
+            rewardsFolder.add({ openRewards: () => rewardExperience?.ui.setOpen(true) }, 'openRewards').name('Open Rewards');
+            rewardsFolder.add({ printState: () => console.log(rewardExperience?.getDebugState()) }, 'printState').name('Print Reward State');
 
             const lightFolder = gui.addFolder('Lighting');
             lightFolder.add(ambientLight, 'intensity', 0, 5).name('Ambient Intensity');
@@ -1459,6 +1492,36 @@ let pendingMppDispatch = false;
 // actually ready.
 let onSceneReadyOnce = null;
 let exteriorSceneFile = DEFAULT_SCENE;
+const capturesExternalOverlayInput = () => Boolean(
+    avatarCustomizer.isOpen || sceneEditor?.capturesInput()
+);
+
+try {
+    rewardExperience = new RewardExperience({
+        boundaryUrl: ASSETS.data.delhiNcrBoundary,
+        originalMapId: SCENES.ORIGINAL_MAIN_MAP,
+        capturesExternalInput: capturesExternalOverlayInput,
+        onOpenChange: ({ onboarding, drawer }) => {
+            if (!onboarding && !drawer) return;
+            keys.w = keys.a = keys.s = keys.d = keys.space = keys.shift = false;
+        },
+    });
+    rewardExperience.setDebug(isDebugMode);
+    void rewardExperience.initialize().catch((error) => {
+        console.error('[rewards] failed to initialize static reward mode', error);
+        rewardExperience?.ui.showToast({
+            title: 'Rewards unavailable',
+            message: 'The scene remains playable, but local reward storage could not start.',
+            tone: 'warning',
+        });
+    });
+} catch (error) {
+    console.error('[rewards] failed to create reward experience', error);
+}
+
+window.getRewardState = () => rewardExperience?.getDebugState() ?? null;
+window.openRewards = () => rewardExperience?.ui.setOpen(true) ?? false;
+window.collectHiddenReward = () => rewardExperience?.interactHidden() ?? Promise.resolve(false);
 window.getFacilityLODState = () => facilitySystem?.getDebugState() ?? null;
 window.getFacilityInteriorState = () => interiorTransition?.getDebugState() ?? null;
 window.getBillboardState = (id = null) => billboardSystem?.getState(id) ?? null;
@@ -1764,6 +1827,7 @@ function attachSceneEditor(sceneId, root) {
 // the loader caches source scenes and they are reused across loads.
 function disposeCurrentEnvironment() {
     playerMotion.reset();
+    rewardExperience?.detachMap();
     farmLifeDirector?.dispose();
     farmLifeDirector = null;
     regionalFruitOrchard?.dispose();
@@ -1887,6 +1951,10 @@ function loadScene(filename) {
                     }),
                     sampleGround: (x, z, fallbackY) => groundYUnder(currentBgScene, x, z, fallbackY),
                     transitionAnimal: transitionAnimalActions,
+                    onConversationComplete: (detail) => rewardExperience?.markFarmConversation(detail),
+                    capturesInput: () => Boolean(
+                        capturesExternalOverlayInput() || rewardExperience?.capturesInput()
+                    ),
                 });
                 spawnOriginalSceneWater(currentBgScene);
                 spawnOriginalSceneCrops(currentBgScene);
@@ -2196,6 +2264,13 @@ function loadScene(filename) {
                             cityWorld.z - playerMesh.position.z,
                         );
                     },
+                    onCityArrival: (endpoint, actorPosition) => {
+                        return rewardExperience?.handleCityArrival(
+                            endpoint,
+                            actorPosition,
+                            playerMesh.position.clone(),
+                        ) ?? true;
+                    },
                 });
                 void dcExteriorWorkflowDirector.init();
                 billboardSystem = new AdvertisingBillboardSystem({
@@ -2217,6 +2292,44 @@ function loadScene(filename) {
             // Rebuild the world collider for the newly loaded GLTF scene. Water visuals and triggers are excluded.
             worldCollider = buildWorldCollider(currentBgScene);
             controller.reset();
+            if (filename === SCENES.ORIGINAL_MAIN_MAP) {
+                const rewardRoot = currentBgScene;
+                const rewardGroundMeshes = [];
+                rewardRoot.traverse((object) => {
+                    if (object.isMesh && object.visible && !object.userData.ignoreCollision) {
+                        rewardGroundMeshes.push(object);
+                    }
+                });
+                rewardExperience?.attachOriginalMap({
+                    root: rewardRoot,
+                    mapId: filename,
+                    sampleGround: (x, z, fallbackY) => hiddenRewardGroundY(
+                        rewardRoot,
+                        rewardGroundMeshes,
+                        x,
+                        z,
+                        fallbackY,
+                    ),
+                    validateCandidate: (position, { groundY }) => {
+                        hiddenRewardClearancePoint.set(position.x, groundY, position.z);
+                        rewardRoot.localToWorld(hiddenRewardClearancePoint);
+                        return capsuleHasClearance(
+                            worldCollider,
+                            hiddenRewardClearancePoint.x,
+                            hiddenRewardClearancePoint.y,
+                            hiddenRewardClearancePoint.z,
+                            { radius: 0.55, height: 1.9 },
+                        );
+                    },
+                    avoidanceZones: [
+                        { id: 'default-spawn', x: 0, z: 0, radius: 14 },
+                        { id: 'city-destination', x: -105, z: -237, radius: 10 },
+                        { id: 'central-signpost', x: -26, z: -18, radius: 5 },
+                        { id: 'industrial-signpost', x: -231, z: -106, radius: 5 },
+                        { id: 'farm-signpost', x: 309, z: -163, radius: 5 },
+                    ],
+                });
+            }
             const configuredSpawn = SCENE_SPAWNS[filename];
             if (configuredSpawn && !onSceneReadyOnce) {
                 const [x, fallbackY, z] = configuredSpawn;
@@ -2356,10 +2469,20 @@ interiorTransition = new FacilityInteriorTransition({
     onInteractionChange: setFacilityDoorPrompt,
     onStateChange: (state) => {
         if (state === 'exiting') {
-            if (interiorTransition?.activeId === 'mccInterior') pendingMccDispatch = true;
-            if (interiorTransition?.activeId === 'mppInterior') {
+            const activeId = interiorTransition?.activeId;
+            const mccState = activeId === 'mccInterior' ? mccProcessDirector?.getDebugState() ?? {} : null;
+            const mppState = activeId === 'mppInterior' ? mppInteriorWorkflowDirector?.getDebugState() ?? {} : null;
+            const dcState = activeId === 'coldStorageInterior' ? dcInteriorWorkflowDirector?.getDebugState() ?? {} : null;
+            const completionEvidence = mccState ?? mppState ?? dcState;
+            if (activeId && completionEvidence) {
+                rewardExperience?.handleFacilityExit(activeId, completionEvidence);
+            }
+            if (activeId === 'mccInterior') {
+                pendingMccDispatch = Number(mccState?.completedCycles) >= 1;
+            }
+            if (activeId === 'mppInterior') {
                 mppPackagingComplete = mppPackagingComplete
-                    || Boolean(mppInteriorWorkflowDirector?.getDebugState().packagingComplete);
+                    || Boolean(mppState?.packagingComplete);
                 pendingMppDispatch = mppPackagingComplete;
             }
             mccProcessDirector?.dispose();
@@ -2438,6 +2561,7 @@ interiorTransition = new FacilityInteriorTransition({
 });
 
 function activateFacilityDoorInteraction(event = null) {
+    if (rewardExperience?.capturesInput()) return false;
     if (!interiorTransition?.nearbyInteraction || interiorTransition.locked) return false;
     event?.preventDefault();
     event?.stopImmediatePropagation();
@@ -2447,7 +2571,7 @@ function activateFacilityDoorInteraction(event = null) {
 
 window.addEventListener('keydown', (event) => {
     if (event.code !== 'KeyE' || event.repeat) return;
-    if (avatarCustomizer.isOpen || sceneEditor?.capturesInput()) return;
+    if (avatarCustomizer.isOpen || sceneEditor?.capturesInput() || rewardExperience?.capturesInput()) return;
     activateFacilityDoorInteraction(event);
 }, true);
 facilityDoorPrompt.addEventListener('click', () => activateFacilityDoorInteraction());
@@ -2556,6 +2680,33 @@ function spawnCow(parent, position, rotationY = null, rotationX = 0, rotationZ =
 const groundRay = new THREE.Raycaster();
 const GROUND_DOWN = new THREE.Vector3(0, -1, 0);
 const groundProbe = new THREE.Vector3();
+const hiddenRewardGroundPoint = new THREE.Vector3();
+const hiddenRewardGroundNormal = new THREE.Vector3();
+const hiddenRewardClearancePoint = new THREE.Vector3();
+
+// Reward spots must resolve to a nearby, walkable outdoor surface. Limiting
+// the probe to the authored zone's floor avoids selecting roofs or tree tops.
+function hiddenRewardGroundY(parent, groundMeshes, localX, localZ, fallbackY = 0) {
+    if (!parent || !Number.isFinite(localX + localZ + fallbackY)) return null;
+    groundProbe.set(localX, fallbackY + 6, localZ);
+    parent.localToWorld(groundProbe);
+    groundRay.set(groundProbe, GROUND_DOWN);
+    groundRay.far = 12;
+    const hits = groundRay.intersectObjects(groundMeshes, false);
+    for (const hit of hits) {
+        const object = hit.object;
+        if (!object.isMesh || !object.visible || object.userData.ignoreCollision) continue;
+        if (hit.face) {
+            hiddenRewardGroundNormal.copy(hit.face.normal).transformDirection(object.matrixWorld);
+            if (Math.abs(hiddenRewardGroundNormal.y) < 0.72) continue;
+        }
+        hiddenRewardGroundPoint.copy(hit.point);
+        parent.worldToLocal(hiddenRewardGroundPoint);
+        if (Math.abs(hiddenRewardGroundPoint.y - fallbackY) > 1.5) continue;
+        return hiddenRewardGroundPoint.y;
+    }
+    return null;
+}
 
 // Surface height under a point expressed in `parent`'s local space, returned in
 // that same local space. Drops a ray from well overhead rather than trusting an
@@ -2832,12 +2983,16 @@ const playerPositionBeforeDynamicCollision = new THREE.Vector3();
 const buddyPositionBeforeDynamicCollision = new THREE.Vector3();
 
 let lastRealTime = Date.now();
+let lastRewardEvidenceTime = -Infinity;
+let rewardWorkflowEvidence = {};
 
 function animate() {
     requestAnimationFrame(animate);
     const delta = clock.getDelta();
     const elapsedTime = clock.getElapsedTime();
-    const editorCapturesInput = avatarCustomizer.isOpen || (sceneEditor?.capturesInput() ?? false);
+    const editorCapturesInput = avatarCustomizer.isOpen ||
+        (sceneEditor?.capturesInput() ?? false) ||
+        (rewardExperience?.capturesInput() ?? false);
     const renderCamera = sceneEditor?.getRenderCamera(camera) ?? camera;
     
     // --- Day / Night Logic ---
@@ -2892,6 +3047,22 @@ function animate() {
     mppDispatchDirector?.update(delta, playerMesh.position);
     dcExteriorWorkflowDirector?.update(delta, playerMesh.position);
     dcInteriorWorkflowDirector?.update(delta, playerMesh.position);
+    if (elapsedTime - lastRewardEvidenceTime >= 0.25) {
+        lastRewardEvidenceTime = elapsedTime;
+        rewardWorkflowEvidence = {
+            mcc: mccProcessDirector?.getDebugState() ?? null,
+            mpp: mppInteriorWorkflowDirector?.getDebugState() ?? null,
+            dc: dcInteriorWorkflowDirector?.getDebugState() ?? null,
+            delivery: dcExteriorWorkflowDirector?.getDebugState() ?? null,
+        };
+        refreshRewardDebugSettings();
+    }
+    rewardExperience?.update(delta, {
+        playerPosition: playerMesh.position,
+        farmBounds: envSettings.sceneFile === SCENES.ORIGINAL_MAIN_MAP ? window.farmBounds : null,
+        workflow: rewardWorkflowEvidence,
+        elapsedTime,
+    });
     
     // --- Update VFX ---
     if (vfxFireflies && activeGraphicsProfile.fireflyScale > 0) {
@@ -3213,7 +3384,7 @@ function printPlayerPosition() {
 }
 
 window.addEventListener('keydown', (event) => {
-    if (avatarCustomizer.isOpen) return;
+    if (avatarCustomizer.isOpen || rewardExperience?.capturesInput()) return;
     // Debug toggle: Shift + G
     if (event.shiftKey && event.key.toLowerCase() === 'g') {
         toggleDebugMode();
