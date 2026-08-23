@@ -53,6 +53,11 @@ import { Fireflies, Dandelions, BirdFlock, Rainbow } from './systems/environment
 import { Sunflowers } from './systems/crops/sunflowers.js';
 import { Pumpkins } from './systems/crops/pumpkins.js';
 import { applyCropGroundMaterial } from './systems/crops/crop-ground-materials.js';
+import { ChunkedCropField } from './systems/crops/chunked-crop-field.js';
+import {
+    allocateCropPopulation,
+    resolveCropPopulationBudget,
+} from './systems/crops/crop-performance-policy.js';
 import { RegionalFruitOrchard } from './systems/crops/regional-fruit-orchard.js';
 import { Windmills } from './systems/props/windmills.js';
 import { isTouchDevice, onViewportChange } from './mobile/device.js';
@@ -1483,6 +1488,9 @@ let dcExteriorWorkflowDirector = null;
 let dcInteriorWorkflowDirector = null;
 let farmLifeDirector = null;
 let regionalFruitOrchard = null;
+const originalSceneCropFields = new Map();
+const cropLodCameraPosition = new THREE.Vector3();
+let cropLodUpdateTimer = 0;
 let pendingMccDispatch = false;
 let mppSampleReady = false;
 let mppPackagingComplete = false;
@@ -1495,6 +1503,54 @@ let exteriorSceneFile = DEFAULT_SCENE;
 const capturesExternalOverlayInput = () => Boolean(
     avatarCustomizer.isOpen || sceneEditor?.capturesInput()
 );
+
+function cropPopulationForProfile(profile = activeGraphicsProfile) {
+    return allocateCropPopulation(
+        resolveCropPopulationBudget(profile?.vegetationScale),
+    );
+}
+
+function applyOriginalCropQuality(profile = activeGraphicsProfile) {
+    if (originalSceneCropFields.size === 0) return;
+    const populations = cropPopulationForProfile(profile);
+    for (const [type, field] of originalSceneCropFields) {
+        field.setQuality({
+            profileId: profile.id,
+            populationCap: populations[type],
+        });
+    }
+    camera.getWorldPosition(cropLodCameraPosition);
+    for (const field of originalSceneCropFields.values()) {
+        field.updateLod(cropLodCameraPosition, { force: true });
+    }
+    cropLodUpdateTimer = 0;
+}
+
+function updateOriginalCropLods(renderCamera, delta) {
+    if (originalSceneCropFields.size === 0) return;
+    cropLodUpdateTimer -= delta;
+    if (cropLodUpdateTimer > 0) return;
+    cropLodUpdateTimer = 0.15;
+    renderCamera.getWorldPosition(cropLodCameraPosition);
+    for (const field of originalSceneCropFields.values()) {
+        field.updateLod(cropLodCameraPosition);
+    }
+}
+
+function disposeOriginalSceneCrops() {
+    for (const field of originalSceneCropFields.values()) field.dispose();
+    originalSceneCropFields.clear();
+    cropLodUpdateTimer = 0;
+}
+
+window.getCropPerformanceState = () => ({
+    profile: activeGraphicsProfile.id,
+    vegetationScale: activeGraphicsProfile.vegetationScale,
+    populationBudget: cropPopulationForProfile(activeGraphicsProfile),
+    fields: Object.fromEntries(
+        [...originalSceneCropFields].map(([type, field]) => [type, field.getDebugState()]),
+    ),
+});
 
 try {
     rewardExperience = new RewardExperience({
@@ -1657,6 +1713,10 @@ function getGraphicsState() {
         shadowMapSize: activeGraphicsProfile.shadowMapSize,
         simpleSky: activeGraphicsProfile.simpleSky,
         precipitationScale: activeGraphicsProfile.precipitationScale,
+        vegetationScale: activeGraphicsProfile.vegetationScale,
+        cropPopulationTarget: resolveCropPopulationBudget(
+            activeGraphicsProfile.vegetationScale,
+        ),
         animalMinimumLOD: activeGraphicsProfile.animalMinimumLOD,
         facilityMinimumLOD: activeGraphicsProfile.facilityMinimumLOD,
         billboardTextureSize: activeGraphicsProfile.billboardTextureSize,
@@ -1713,6 +1773,7 @@ function applyGraphicsQuality(choice, { persist = true } = {}) {
         activeGraphicsProfile.billboardTextureSize,
     );
     billboardSystem?.setPlaybackPolicy(getBillboardPlaybackPolicy());
+    applyOriginalCropQuality(activeGraphicsProfile);
     applyGraphicsQualityToEffects();
     applyStylization({ persist: false });
     lastGraphicsRenderTime = -Infinity;
@@ -1828,6 +1889,7 @@ function attachSceneEditor(sceneId, root) {
 function disposeCurrentEnvironment() {
     playerMotion.reset();
     rewardExperience?.detachMap();
+    disposeOriginalSceneCrops();
     farmLifeDirector?.dispose();
     farmLifeDirector = null;
     regionalFruitOrchard?.dispose();
@@ -3063,6 +3125,7 @@ function animate() {
         workflow: rewardWorkflowEvidence,
         elapsedTime,
     });
+    updateOriginalCropLods(renderCamera, delta);
     
     // --- Update VFX ---
     if (vfxFireflies && activeGraphicsProfile.fireflyScale > 0) {
@@ -3959,6 +4022,7 @@ function spawnOriginalSceneWater(parent) {
 }
 
 function spawnOriginalSceneCrops(parent) {
+    disposeOriginalSceneCrops();
     const findCropPlane = (name) => {
         const exact = parent.getObjectByName(name);
         if (exact?.isMesh) return exact;
@@ -4022,7 +4086,7 @@ function spawnOriginalSceneCrops(parent) {
     });
 
     // Helper to generate the crop InstancedMesh
-    function buildFarmOnPlane(type, color1, color2, baseCount, planeMesh, heightScale, excludeObj) {
+    function buildFarmOnPlane(type, color1, color2, planeMesh, heightScale, excludeObj) {
         if (!planeMesh) return;
 
         // --- 1. Canvas Texture Generation ---
@@ -4097,43 +4161,8 @@ function spawnOriginalSceneCrops(parent) {
         const cropTexture = new THREE.CanvasTexture(canvas);
         cropTexture.colorSpace = THREE.SRGBColorSpace;
 
-        // --- 2. Geometry and Material ---
-        const p1 = new THREE.PlaneGeometry(1.0, 1.0, 1, 4);
-        p1.translate(0, 0.5, 0); // pivot at base
-        const p2 = p1.clone().rotateY(Math.PI / 2);
-        const cropGeo = BufferGeometryUtils.mergeGeometries([p1, p2]);
-
-        const cropMat = new THREE.MeshStandardMaterial({
-            map: cropTexture,
-            alphaTest: 0.5,
-            side: THREE.DoubleSide,
-            roughness: 0.8
-        });
-
-        cropMat.onBeforeCompile = (shader) => {
-            shader.uniforms.uTime = grassUniforms.uTime;
-            shader.vertexShader = `
-                uniform float uTime;
-                ${shader.vertexShader}
-            `.replace(
-                `#include <begin_vertex>`,
-                `
-                #include <begin_vertex>
-                float sway = sin(uTime * 2.0 + instanceMatrix[3][0] * 0.5 + instanceMatrix[3][2] * 0.5) * 0.1;
-                transformed.x += sway * pow(position.y, 1.5) * 0.25;
-                transformed.z += sway * pow(position.y, 1.5) * 0.25;
-                `
-            );
-        };
-
-        const maxCount = Math.floor(baseCount * 15); // Support up to 5x density
-        const cropInstance = new THREE.InstancedMesh(cropGeo, cropMat, maxCount);
-        cropInstance.castShadow = true;
-        cropInstance.receiveShadow = true;
-
-        const dummy = new THREE.Object3D();
-
-        // Extract plane size and position
+        // Extract the authored field size and preserve world-space bounds for
+        // gameplay systems that already consume window.farmBounds.
         const planePos = new THREE.Vector3();
         planeMesh.getWorldPosition(planePos);
         const planeScale = new THREE.Vector3();
@@ -4143,102 +4172,62 @@ function spawnOriginalSceneCrops(parent) {
         const width = planeScale.x;
         const depth = planeScale.z === 1.0 ? planeScale.y : planeScale.z;
 
-        // Get exclusion zone if any
-        let exPos = null;
-        let exRad = 0;
+        // Crop instances live in the environment root's local coordinates.
+        // This remains correct if the loaded GLB root is transformed later.
+        const fieldCenter = parent.worldToLocal(planePos.clone());
+        let exclusion = null;
         if (excludeObj) {
-            exPos = new THREE.Vector3();
+            const exPos = new THREE.Vector3();
             excludeObj.getWorldPosition(exPos);
+            parent.worldToLocal(exPos);
             const exScale = new THREE.Vector3();
             excludeObj.getWorldScale(exScale);
-            exRad = Math.max(exScale.x, exScale.z) * 1.1; // 10% safety margin
+            exclusion = {
+                x: exPos.x,
+                z: exPos.z,
+                radius: Math.max(exScale.x, exScale.z) * 1.1,
+            };
         }
 
-        const count = baseCount;
-        const cols = Math.ceil(Math.sqrt(count * (width / depth)));
-        const rows = Math.ceil(count / cols);
+        const defaultDensity = {
+            rice: 15,
+            wheat: 12,
+            sugarcane: 1,
+        }[type] ?? 1;
+        const populations = cropPopulationForProfile(activeGraphicsProfile);
+        const cropField = new ChunkedCropField({
+            root: parent,
+            type,
+            texture: cropTexture,
+            center: fieldCenter,
+            width,
+            depth,
+            heightScale,
+            exclusion,
+            timeUniform: grassUniforms.uTime,
+            profileId: activeGraphicsProfile.id,
+            populationCap: populations[type] ?? Math.round(populations.total / 3),
+            defaultDensity,
+            chunkSize: 18,
+        });
+        originalSceneCropFields.set(type, cropField);
 
-        let validIdx = 0;
-        for (let r = 0; r < rows; r++) {
-            for (let c = 0; c < cols; c++) {
-                if (validIdx >= count) break;
-
-                // -0.5 to 0.5 based on grid
-                const normX = (c / Math.max(1, cols - 1)) - 0.5;
-                const normZ = (r / Math.max(1, rows - 1)) - 0.5;
-
-                const lx = normX * width;
-                const lz = normZ * depth;
-
-                const jx = (Math.random() - 0.5) * 0.4;
-                const jz = (Math.random() - 0.5) * 0.4;
-
-                const finalX = planePos.x + lx + jx;
-                const finalZ = planePos.z + lz + jz;
-
-                // Exclusion check for cylinder
-                if (exPos && Math.hypot(finalX - exPos.x, finalZ - exPos.z) < exRad) {
-                    continue; // Skip this spot
-                }
-
-                dummy.position.set(finalX, planePos.y, finalZ);
-                const randomScale = 0.7 + Math.random() * 0.5;
-                dummy.scale.set(randomScale, randomScale * heightScale, randomScale);
-                dummy.rotation.y = (Math.random() - 0.5) * Math.PI * 0.4;
-                dummy.updateMatrix();
-                cropInstance.setMatrixAt(validIdx, dummy.matrix);
-                validIdx++;
-            }
-        }
-
-        // Truncate unused instances (if exclusion skipped some)
-        cropInstance.count = validIdx;
-        cropInstance.instanceMatrix.needsUpdate = true;
-        parent.add(cropInstance);
-
-        const updateLayout = (wScale, dScale, offX, offZ, denScale = 1.0) => {
-            let vIdx = 0;
-            const activeWidth = width * wScale;
-            const activeDepth = depth * dScale;
-            const activeCount = Math.min(maxCount, Math.floor(baseCount * denScale));
-
-            const activeCols = Math.max(1, Math.ceil(Math.sqrt(activeCount * (activeWidth / activeDepth))));
-            const activeRows = Math.max(1, Math.ceil(activeCount / activeCols));
-
-            for (let r = 0; r < activeRows; r++) {
-                for (let c = 0; c < activeCols; c++) {
-                    if (vIdx >= activeCount) break;
-
-                    const normX = (c / Math.max(1, activeCols - 1)) - 0.5;
-                    const normZ = (r / Math.max(1, activeRows - 1)) - 0.5;
-
-                    const lx = normX * activeWidth;
-                    const lz = normZ * activeDepth;
-
-                    // Simple stable pseudo-random for jitter based on cell indices
-                    const pRnd = Math.sin(r * 12.9898 + c * 78.233) * 43758.5453;
-                    const jx = (pRnd - Math.floor(pRnd) - 0.5) * 0.4;
-                    const pRnd2 = Math.cos(r * 12.9898 + c * 78.233) * 43758.5453;
-                    const jz = (pRnd2 - Math.floor(pRnd2) - 0.5) * 0.4;
-
-                    const finalX = planePos.x + lx + jx + offX;
-                    const finalZ = planePos.z + lz + jz + offZ;
-
-                    if (exPos && Math.hypot(finalX - exPos.x, finalZ - exPos.z) < exRad) {
-                        continue;
-                    }
-
-                    dummy.position.set(finalX, planePos.y, finalZ);
-                    const randomScale = 0.7 + (pRnd - Math.floor(pRnd)) * 0.5;
-                    dummy.scale.set(randomScale, randomScale * heightScale, randomScale);
-                    dummy.rotation.y = (pRnd2 - Math.floor(pRnd2) - 0.5) * Math.PI * 0.4;
-                    dummy.updateMatrix();
-                    cropInstance.setMatrixAt(vIdx, dummy.matrix);
-                    vIdx++;
-                }
-            }
-            cropInstance.count = vIdx;
-            cropInstance.instanceMatrix.needsUpdate = true;
+        const updateLayout = (
+            widthScale,
+            depthScale,
+            offsetX,
+            offsetZ,
+            densityScale = defaultDensity,
+        ) => {
+            cropField.updateLayout(
+                widthScale,
+                depthScale,
+                offsetX,
+                offsetZ,
+                densityScale,
+            );
+            camera.getWorldPosition(cropLodCameraPosition);
+            cropField.updateLod(cropLodCameraPosition, { force: true });
         };
 
         const groundMap = planeMesh.material?.map;
@@ -4247,6 +4236,7 @@ function spawnOriginalSceneCrops(parent) {
             width,
             depth,
             updateLayout,
+            renderer: cropField,
             ground: {
                 kind: planeMesh.userData.cropGroundType ?? null,
                 material: planeMesh.material?.name ?? null,
@@ -4259,21 +4249,21 @@ function spawnOriginalSceneCrops(parent) {
     window.farmBounds = {};
 
     // Build Farm 3 rice crop on Plane011.
-    const farm3Bounds = buildFarmOnPlane('rice', '#7db543', '#c1ad45', 2500, farm3Plane, 1.0, null);
+    const farm3Bounds = buildFarmOnPlane('rice', '#7db543', '#c1ad45', farm3Plane, 1.0, null);
     if (farm3Bounds) {
         farm3Bounds.updateLayout(1.9, 1.9, 0, 0, 15);
         window.farmBounds['Farm 3 (Rice)'] = farm3Bounds;
     }
 
     // Build Wheat on Plane012 (Exclude Cylinder001)
-    const wheatBounds = buildFarmOnPlane('wheat', '#e8ca46', '#c9a320', 3000, wheatPlane, 1.0, cylinder);
+    const wheatBounds = buildFarmOnPlane('wheat', '#e8ca46', '#c9a320', wheatPlane, 1.0, cylinder);
     if (wheatBounds) {
         wheatBounds.updateLayout(1.8, 1.9, 0, 0, 12);
         window.farmBounds['Farm 4 (Wheat)'] = wheatBounds;
     }
 
     // Build Sugarcane on Plane013
-    const caneBounds = buildFarmOnPlane('sugarcane', '#2d5e23', '#47823b', 2000, canePlane, 2.5, null);
+    const caneBounds = buildFarmOnPlane('sugarcane', '#2d5e23', '#47823b', canePlane, 2.5, null);
     if (caneBounds) {
         caneBounds.updateLayout(1.75, 1.9, 0, 0, 1.0);
         window.farmBounds['Farm 4 (Sugarcane)'] = caneBounds;
