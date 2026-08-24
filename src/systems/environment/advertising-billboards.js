@@ -48,6 +48,19 @@ const DEFAULT_VIDEO_POLICY = Object.freeze({
     embedHeight: 360,
 });
 
+const FRONT_FACE_EPSILON = 0.04;
+const OVERLAY_OCCLUSION_INTERVAL = 0.08;
+const OCCLUDER_REFRESH_INTERVAL = 1;
+const OCCLUSION_RAY_MARGIN = 0.06;
+const FOREGROUND_OVERLAP_MARGIN = 0.01;
+const OCCLUSION_SAMPLES = Object.freeze([
+    Object.freeze([0, 0]),
+    Object.freeze([-0.36, -0.36]),
+    Object.freeze([0.36, -0.36]),
+    Object.freeze([-0.36, 0.36]),
+    Object.freeze([0.36, 0.36]),
+]);
+
 let youtubeApiPromise = null;
 
 function loadYouTubeIframeAPI() {
@@ -297,6 +310,57 @@ function markRuntimeObject(object) {
     object.userData.ignoreCollision = true;
 }
 
+function isDescendantOf(object, ancestor) {
+    for (let current = object; current; current = current.parent) {
+        if (current === ancestor) return true;
+    }
+    return false;
+}
+
+function isWorldVisible(object) {
+    for (let current = object; current; current = current.parent) {
+        if (!current.visible) return false;
+    }
+    return true;
+}
+
+function materialCanOcclude(material) {
+    const materials = Array.isArray(material) ? material : [material];
+    return materials.some((candidate) => Boolean(
+        candidate &&
+        candidate.visible !== false &&
+        candidate.colorWrite !== false &&
+        (!candidate.transparent || (candidate.opacity ?? 1) > 0.12)
+    ));
+}
+
+function canRaycastForOverlayOcclusion(object) {
+    return Boolean(
+        object?.isMesh &&
+        !object.isInstancedMesh &&
+        materialCanOcclude(object.material)
+    );
+}
+
+function resetProjectedBounds(bounds) {
+    bounds.minX = Infinity;
+    bounds.maxX = -Infinity;
+    bounds.minY = Infinity;
+    bounds.maxY = -Infinity;
+    bounds.count = 0;
+}
+
+function projectedBoundsOverlap(a, b, margin = 0) {
+    return Boolean(
+        a.count > 0 &&
+        b.count > 0 &&
+        a.maxX >= b.minX + margin &&
+        a.minX <= b.maxX - margin &&
+        a.maxY >= b.minY + margin &&
+        a.minY <= b.maxY - margin
+    );
+}
+
 function fitPhysicalPanel(width, height, {
     targetArea = 36,
     maxWidth = 12,
@@ -505,12 +569,14 @@ class DynamicAdvertisingBillboard {
         anisotropy,
         videoPolicy,
         ensureOverlay,
+        onGeometryChange,
         onChange,
     }) {
         this.definition = definition;
         this.maxTextureSize = maxTextureSize;
         this.anisotropy = anisotropy;
         this.onChange = onChange;
+        this.onGeometryChange = onGeometryChange;
         this.ensureOverlay = ensureOverlay;
         this.videoPolicy = resolveVideoPolicy(videoPolicy);
         this.mediaGeneration = 0;
@@ -535,7 +601,22 @@ class DynamicAdvertisingBillboard {
         this.worldNormal = new THREE.Vector3();
         this.toPanel = new THREE.Vector3();
         this.cameraDirection = new THREE.Vector3();
-        this.worldQuaternion = new THREE.Quaternion();
+        this.occlusionOrigin = new THREE.Vector3();
+        this.occlusionTarget = new THREE.Vector3();
+        this.occlusionDirection = new THREE.Vector3();
+        this.foregroundBounds = new THREE.Box3();
+        this.foregroundSphere = new THREE.Sphere();
+        this.projectionPoint = new THREE.Vector3();
+        this.cameraSpacePoint = new THREE.Vector3();
+        this.panelProjectedBounds = {};
+        this.actorProjectedBounds = {};
+        this.overlayFrontFacing = false;
+        this.overlayInFrustum = false;
+        this.overlayActorOccluded = false;
+        this.overlayEnvironmentOccluded = false;
+        this.overlayOccluded = false;
+        this.overlayVisible = false;
+        this.hasPanelLayout = false;
         this.state = {
             id: definition.id,
             label: definition.label,
@@ -616,6 +697,190 @@ class DynamicAdvertisingBillboard {
             object.castShadow = true;
             object.receiveShadow = true;
         });
+        this.collisionMeshes = [this.backing, ...this.posts, ...this.feet];
+        for (const object of this.collisionMeshes) {
+            object.userData.ignoreCollision = false;
+            object.userData.collisionRole = 'billboard-structure';
+        }
+    }
+
+    syncYouTubeObjectVisibility() {
+        this.overlayVisible = Boolean(
+            this.youtubeObject &&
+            this.desiredVideoPlayback &&
+            this.state.visible &&
+            this.overlayFrontFacing &&
+            this.overlayInFrustum &&
+            !this.overlayOccluded
+        );
+        if (this.youtubeObject) this.youtubeObject.visible = this.overlayVisible;
+        return this.overlayVisible;
+    }
+
+    isOverlayOccluded(camera, raycaster, occlusionMeshes) {
+        if (!occlusionMeshes.length) return false;
+        camera.getWorldPosition(this.occlusionOrigin);
+        this.screen.updateWorldMatrix(true, false);
+
+        for (const [sampleX, sampleY] of OCCLUSION_SAMPLES) {
+            this.occlusionTarget.set(sampleX, sampleY, 0);
+            this.screen.localToWorld(this.occlusionTarget);
+            this.occlusionDirection.subVectors(
+                this.occlusionTarget,
+                this.occlusionOrigin,
+            );
+            const panelDistance = this.occlusionDirection.length();
+            if (panelDistance <= OCCLUSION_RAY_MARGIN) continue;
+
+            raycaster.near = 0.02;
+            raycaster.far = panelDistance - OCCLUSION_RAY_MARGIN;
+            raycaster.set(
+                this.occlusionOrigin,
+                this.occlusionDirection.multiplyScalar(1 / panelDistance),
+            );
+            const hits = raycaster.intersectObjects(occlusionMeshes, false);
+            if (hits.some((hit) => (
+                isWorldVisible(hit.object) &&
+                !isDescendantOf(hit.object, this.group)
+            ))) return true;
+        }
+        return false;
+    }
+
+    includeProjectedPoint(bounds, point, camera) {
+        this.cameraSpacePoint.copy(point).applyMatrix4(camera.matrixWorldInverse);
+        if (this.cameraSpacePoint.z >= -camera.near) return false;
+
+        point.project(camera);
+        if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
+        bounds.minX = Math.min(bounds.minX, point.x);
+        bounds.maxX = Math.max(bounds.maxX, point.x);
+        bounds.minY = Math.min(bounds.minY, point.y);
+        bounds.maxY = Math.max(bounds.maxY, point.y);
+        bounds.count += 1;
+        return true;
+    }
+
+    isForegroundActorOverlapping(camera, foregroundActors) {
+        if (!foregroundActors.length) return false;
+
+        resetProjectedBounds(this.panelProjectedBounds);
+        for (let corner = 0; corner < 4; corner += 1) {
+            this.projectionPoint.set(
+                corner & 1 ? 0.5 : -0.5,
+                corner & 2 ? 0.5 : -0.5,
+                0,
+            );
+            this.screen.localToWorld(this.projectionPoint);
+            this.includeProjectedPoint(
+                this.panelProjectedBounds,
+                this.projectionPoint,
+                camera,
+            );
+        }
+        if (!this.panelProjectedBounds.count) return false;
+
+        camera.getWorldPosition(this.occlusionOrigin);
+        this.screen.getWorldPosition(this.occlusionTarget);
+        const panelDistance = this.occlusionOrigin.distanceTo(
+            this.occlusionTarget,
+        );
+
+        for (const actor of foregroundActors) {
+            if (
+                !actor ||
+                !isWorldVisible(actor) ||
+                isDescendantOf(actor, this.group)
+            ) continue;
+
+            this.foregroundBounds.setFromObject(actor);
+            if (this.foregroundBounds.isEmpty()) continue;
+            this.foregroundBounds.getBoundingSphere(this.foregroundSphere);
+            const actorNearDistance = this.occlusionOrigin.distanceTo(
+                this.foregroundSphere.center,
+            ) - this.foregroundSphere.radius;
+            if (actorNearDistance >= panelDistance - OCCLUSION_RAY_MARGIN) {
+                continue;
+            }
+
+            resetProjectedBounds(this.actorProjectedBounds);
+            const { min, max } = this.foregroundBounds;
+            for (let corner = 0; corner < 8; corner += 1) {
+                this.projectionPoint.set(
+                    corner & 1 ? max.x : min.x,
+                    corner & 2 ? max.y : min.y,
+                    corner & 4 ? max.z : min.z,
+                );
+                this.includeProjectedPoint(
+                    this.actorProjectedBounds,
+                    this.projectionPoint,
+                    camera,
+                );
+            }
+            if (projectedBoundsOverlap(
+                this.panelProjectedBounds,
+                this.actorProjectedBounds,
+                FOREGROUND_OVERLAP_MARGIN,
+            )) return true;
+        }
+        return false;
+    }
+
+    updateOverlayVisibility(
+        camera,
+        frustum,
+        raycaster,
+        occlusionMeshes,
+        foregroundActors,
+        { checkOcclusion = true } = {},
+    ) {
+        if (!this.youtubeObject || this.state.kind !== 'youtube') {
+            this.overlayFrontFacing = false;
+            this.overlayInFrustum = false;
+            this.overlayActorOccluded = false;
+            this.overlayEnvironmentOccluded = false;
+            this.overlayOccluded = false;
+            return this.syncYouTubeObjectVisibility();
+        }
+
+        this.screen.updateWorldMatrix(true, false);
+        this.screen.getWorldPosition(this.worldPosition);
+        camera.getWorldPosition(this.toPanel);
+        this.toPanel.subVectors(this.toPanel, this.worldPosition).normalize();
+        this.worldNormal.set(0, 0, 1).transformDirection(
+            this.screen.matrixWorld,
+        );
+        this.overlayFrontFacing = this.worldNormal.dot(this.toPanel) >
+            FRONT_FACE_EPSILON;
+        this.overlayInFrustum = frustum.intersectsObject(this.screen);
+
+        if (
+            this.desiredVideoPlayback &&
+            this.overlayFrontFacing &&
+            this.overlayInFrustum
+        ) {
+            // Actor bounds are inexpensive and checked every rendered frame so
+            // a jump cannot spend several frames behind the CSS video layer.
+            this.overlayActorOccluded = this.isForegroundActorOverlapping(
+                camera,
+                foregroundActors,
+            );
+            if (checkOcclusion) {
+                this.overlayEnvironmentOccluded = this.isOverlayOccluded(
+                    camera,
+                    raycaster,
+                    occlusionMeshes,
+                );
+            }
+            this.overlayOccluded = this.overlayActorOccluded ||
+                this.overlayEnvironmentOccluded;
+        } else {
+            this.overlayActorOccluded = false;
+            this.overlayEnvironmentOccluded = false;
+            this.overlayOccluded = false;
+        }
+
+        return this.syncYouTubeObjectVisibility();
     }
 
     notify() {
@@ -637,6 +902,12 @@ class DynamicAdvertisingBillboard {
         this.youtubeElement = null;
         this.youtubeObject = null;
         this.youtubeLoadFailed = false;
+        this.overlayFrontFacing = false;
+        this.overlayInFrustum = false;
+        this.overlayActorOccluded = false;
+        this.overlayEnvironmentOccluded = false;
+        this.overlayOccluded = false;
+        this.overlayVisible = false;
         if (!preserveConfig) {
             this.youtubeVideoId = null;
             this.youtubeSource = null;
@@ -699,6 +970,8 @@ class DynamicAdvertisingBillboard {
     }
 
     resizeToMedia(width, height) {
+        const previousWidth = this.state.panelWidth;
+        const previousHeight = this.state.panelHeight;
         const panel = fitPhysicalPanel(width, height);
         const border = THREE.MathUtils.clamp(
             Math.min(panel.width, panel.height) * 0.045,
@@ -748,6 +1021,10 @@ class DynamicAdvertisingBillboard {
             panelWidth: panel.width,
             panelHeight: panel.height,
         });
+        const layoutChanged = Math.abs(previousWidth - panel.width) > 1e-4 ||
+            Math.abs(previousHeight - panel.height) > 1e-4;
+        if (this.hasPanelLayout && layoutChanged) this.onGeometryChange?.();
+        this.hasPanelLayout = true;
         this.syncYouTubeSurfaceSize();
     }
 
@@ -774,9 +1051,15 @@ class DynamicAdvertisingBillboard {
     }
 
     setVisible(visible) {
-        this.state.visible = Boolean(visible);
+        const next = Boolean(visible);
+        const changed = this.state.visible !== next;
+        this.state.visible = next;
         this.group.visible = this.state.visible;
+        for (const object of this.collisionMeshes) {
+            object.userData.ignoreCollision = !next;
+        }
         if (!this.state.visible) this.setPlaybackActive(false);
+        if (changed && this.hasPanelLayout) this.onGeometryChange?.();
         this.notify();
         return this.getState();
     }
@@ -830,19 +1113,23 @@ class DynamicAdvertisingBillboard {
         ) return null;
 
         this.screen.updateWorldMatrix(true, false);
-        if (!proximityActivated && !frustum.intersectsObject(this.screen)) return null;
+        // CSS3D video has no WebGL depth or material-side test. Always require
+        // the real screen plane to be in view and facing the camera, even when
+        // proximity audio would otherwise activate playback from behind.
+        if (!frustum.intersectsObject(this.screen)) return null;
 
         this.toPanel.multiplyScalar(1 / distance);
         camera.getWorldDirection(this.cameraDirection);
         const lookDot = this.cameraDirection.dot(this.toPanel);
         if (!proximityActivated && lookDot < this.videoPolicy.lookThreshold) return null;
 
-        this.screen.getWorldQuaternion(this.worldQuaternion);
-        this.worldNormal.set(0, 0, 1).applyQuaternion(this.worldQuaternion);
+        this.worldNormal.set(0, 0, 1).transformDirection(
+            this.screen.matrixWorld,
+        );
         const facingDot = this.worldNormal.dot(
             this.cameraDirection.copy(this.toPanel).multiplyScalar(-1),
         );
-        if (!proximityActivated && facingDot <= 0.04) return null;
+        if (facingDot <= FRONT_FACE_EPSILON) return null;
 
         return {
             billboard: this,
@@ -934,7 +1221,7 @@ class DynamicAdvertisingBillboard {
             if (shouldPlay) {
                 this.youtubeInactiveSince = null;
                 if (changed) this.youtubeLoadFailed = false;
-                if (this.youtubeObject) this.youtubeObject.visible = true;
+                this.syncYouTubeObjectVisibility();
                 if (this.youtubePlayerReady && this.youtubePlayer) {
                     if (changed) this.youtubePlayer.mute?.();
                     if (
@@ -956,7 +1243,7 @@ class DynamicAdvertisingBillboard {
                     });
                 }
             } else {
-                if (this.youtubeObject) this.youtubeObject.visible = false;
+                this.syncYouTubeObjectVisibility();
                 if (this.youtubePlayerReady) this.youtubePlayer?.pauseVideo?.();
                 if (this.youtubeInactiveSince == null) {
                     this.youtubeInactiveSince = timeSeconds;
@@ -1041,16 +1328,20 @@ class DynamicAdvertisingBillboard {
             'background:#000',
             'pointer-events:none',
             'backface-visibility:hidden',
+            '-webkit-backface-visibility:hidden',
+            'transform-style:preserve-3d',
         ].join(';');
         const mount = document.createElement('div');
         mount.style.width = '100%';
         mount.style.height = '100%';
+        mount.style.backfaceVisibility = 'hidden';
+        mount.style.webkitBackfaceVisibility = 'hidden';
         wrapper.appendChild(mount);
 
         this.youtubeElement = wrapper;
         this.youtubeObject = new CSS3DObject(wrapper);
         this.youtubeObject.name = `${this.group.name}_YOUTUBE`;
-        this.youtubeObject.visible = this.desiredVideoPlayback;
+        this.youtubeObject.visible = false;
         markRuntimeObject(this.youtubeObject);
         this.panelGroup.add(this.youtubeObject);
         this.syncYouTubeSurfaceSize();
@@ -1102,6 +1393,8 @@ class DynamicAdvertisingBillboard {
                                 iframe.title = `${this.definition.label} billboard video`;
                                 iframe.tabIndex = -1;
                                 iframe.style.pointerEvents = 'none';
+                                iframe.style.backfaceVisibility = 'hidden';
+                                iframe.style.webkitBackfaceVisibility = 'hidden';
                                 iframe.setAttribute(
                                     'allow',
                                     'autoplay; encrypted-media; picture-in-picture',
@@ -1116,7 +1409,7 @@ class DynamicAdvertisingBillboard {
                                 this.setPlaybackState(false, 'starting');
                             } else {
                                 event.target.pauseVideo?.();
-                                if (this.youtubeObject) this.youtubeObject.visible = false;
+                                this.syncYouTubeObjectVisibility();
                             }
                             if (!settled) {
                                 settled = true;
@@ -1324,7 +1617,15 @@ class DynamicAdvertisingBillboard {
     }
 
     getState() {
-        return { ...this.state };
+        return {
+            ...this.state,
+            overlayVisible: this.overlayVisible,
+            overlayFrontFacing: this.overlayFrontFacing,
+            overlayInFrustum: this.overlayInFrustum,
+            overlayActorOccluded: this.overlayActorOccluded,
+            overlayEnvironmentOccluded: this.overlayEnvironmentOccluded,
+            overlayOccluded: this.overlayOccluded,
+        };
     }
 
     dispose() {
@@ -1341,19 +1642,34 @@ export class AdvertisingBillboardSystem {
     constructor({
         root,
         renderer,
+        getOcclusionRoots = null,
+        getForegroundActors = null,
         initialState = {},
         maxAnisotropy = 1,
         textureSizeCap = 2048,
         videoPolicy = {},
+        onGeometryChange = null,
         onChange = null,
     }) {
         this.root = root;
         this.renderer = renderer;
+        this.getOcclusionRoots = typeof getOcclusionRoots === 'function'
+            ? getOcclusionRoots
+            : () => [root];
+        this.getForegroundActors = typeof getForegroundActors === 'function'
+            ? getForegroundActors
+            : () => [];
         this.onChange = onChange;
+        this.onGeometryChange = onGeometryChange;
+        this.initializing = true;
         this.videoPolicy = resolveVideoPolicy(videoPolicy);
         this.billboards = new Map();
         this.cssRenderer = null;
         this.lastPlaybackCheck = -Infinity;
+        this.lastOcclusionCheck = -Infinity;
+        this.lastOccluderRefresh = -Infinity;
+        this.occlusionMeshes = [];
+        this.occlusionRaycaster = new THREE.Raycaster();
         this.audioUnlocked = false;
         this.projectionView = new THREE.Matrix4();
         this.frustum = new THREE.Frustum();
@@ -1408,6 +1724,9 @@ export class AdvertisingBillboardSystem {
                 anisotropy: this.maxAnisotropy,
                 videoPolicy: this.videoPolicy,
                 ensureOverlay: () => this.ensureOverlayRenderer(),
+                onGeometryChange: () => {
+                    if (!this.initializing) this.onGeometryChange?.();
+                },
                 onChange: (id, state) => this.onChange?.(id, state),
             });
             parent.add(billboard.group);
@@ -1430,6 +1749,7 @@ export class AdvertisingBillboardSystem {
             }
             billboard.setVisible(state.enabled ?? true);
         }
+        this.initializing = false;
     }
 
     ensureOverlayRenderer() {
@@ -1453,6 +1773,39 @@ export class AdvertisingBillboardSystem {
         this.cssRenderer?.setSize(width, height);
     }
 
+    updateFrustum(camera) {
+        camera.updateMatrixWorld();
+        this.projectionView.multiplyMatrices(
+            camera.projectionMatrix,
+            camera.matrixWorldInverse,
+        );
+        this.frustum.setFromProjectionMatrix(this.projectionView);
+    }
+
+    refreshOcclusionMeshes(timeSeconds) {
+        if (
+            timeSeconds - this.lastOccluderRefresh < OCCLUDER_REFRESH_INTERVAL
+        ) return this.occlusionMeshes;
+        this.lastOccluderRefresh = timeSeconds;
+
+        const roots = this.getOcclusionRoots?.() ?? [];
+        const resolvedRoots = Array.isArray(roots) ? roots : [roots];
+        const seen = new Set();
+        const meshes = [];
+        for (const root of resolvedRoots) {
+            root?.traverse?.((object) => {
+                if (
+                    seen.has(object) ||
+                    !canRaycastForOverlayOcclusion(object)
+                ) return;
+                seen.add(object);
+                meshes.push(object);
+            });
+        }
+        this.occlusionMeshes = meshes;
+        return meshes;
+    }
+
     setPlaybackPolicy(settings = {}) {
         this.videoPolicy = resolveVideoPolicy(settings);
         for (const billboard of this.billboards.values()) {
@@ -1473,12 +1826,7 @@ export class AdvertisingBillboardSystem {
         ) return;
         this.lastPlaybackCheck = timeSeconds;
 
-        camera.updateMatrixWorld();
-        this.projectionView.multiplyMatrices(
-            camera.projectionMatrix,
-            camera.matrixWorldInverse,
-        );
-        this.frustum.setFromProjectionMatrix(this.projectionView);
+        this.updateFrustum(camera);
 
         const candidates = [];
         for (const billboard of this.billboards.values()) {
@@ -1504,13 +1852,47 @@ export class AdvertisingBillboardSystem {
     }
 
     renderOverlay(camera, listenerPosition = null, timeSeconds) {
-        this.update(camera, listenerPosition, timeSeconds);
+        const now = Number.isFinite(timeSeconds)
+            ? timeSeconds
+            : performance.now() / 1000;
+        this.update(camera, listenerPosition, now);
         if (!this.cssRenderer) return;
-        const activeYouTube = [...this.billboards.values()].some(
-            (billboard) => billboard.youtubeObject?.visible,
+        this.updateFrustum(camera);
+
+        const hasActiveYouTube = [...this.billboards.values()].some(
+            (billboard) => Boolean(
+                billboard.youtubeObject && billboard.desiredVideoPlayback
+            ),
         );
-        this.cssRenderer.domElement.style.display = activeYouTube ? 'block' : 'none';
-        if (activeYouTube) this.cssRenderer.render(this.root, camera);
+        const checkOcclusion = hasActiveYouTube &&
+            now - this.lastOcclusionCheck >= OVERLAY_OCCLUSION_INTERVAL;
+        const occlusionMeshes = checkOcclusion
+            ? this.refreshOcclusionMeshes(now)
+            : this.occlusionMeshes;
+        const foregroundActors = hasActiveYouTube
+            ? this.getForegroundActors?.() ?? []
+            : [];
+        const resolvedForegroundActors = Array.isArray(foregroundActors)
+            ? foregroundActors
+            : [foregroundActors];
+        if (checkOcclusion) this.lastOcclusionCheck = now;
+
+        for (const billboard of this.billboards.values()) {
+            billboard.updateOverlayVisibility(
+                camera,
+                this.frustum,
+                this.occlusionRaycaster,
+                occlusionMeshes,
+                resolvedForegroundActors,
+                { checkOcclusion },
+            );
+        }
+
+        const overlayVisible = [...this.billboards.values()].some(
+            (billboard) => billboard.overlayVisible,
+        );
+        this.cssRenderer.domElement.style.display = overlayVisible ? 'block' : 'none';
+        if (overlayVisible) this.cssRenderer.render(this.root, camera);
     }
 
     requireBillboard(id) {

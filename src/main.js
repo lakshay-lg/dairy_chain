@@ -2338,6 +2338,15 @@ function loadScene(filename) {
                 billboardSystem = new AdvertisingBillboardSystem({
                     root: facilityRoot,
                     renderer,
+                    getOcclusionRoots: () => [
+                        currentBgScene,
+                    ].filter(Boolean),
+                    getForegroundActors: () => [
+                        playerMesh,
+                        workerMesh,
+                        mountainRiverCharacterMesh,
+                        buddyRoot,
+                    ].filter((actor) => actor?.visible),
                     initialState: billboardDebugSettings,
                     maxAnisotropy: Math.min(
                         renderer.capabilities.getMaxAnisotropy(),
@@ -2345,6 +2354,7 @@ function loadScene(filename) {
                     ),
                     textureSizeCap: activeGraphicsProfile.billboardTextureSize,
                     videoPolicy: getBillboardPlaybackPolicy(),
+                    onGeometryChange: () => rebuildActiveWorldCollider(),
                     onChange: syncBillboardDebugState,
                 });
             }

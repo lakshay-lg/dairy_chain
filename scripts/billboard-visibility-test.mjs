@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const source = await readFile(
+    new URL(
+        '../src/systems/environment/advertising-billboards.js',
+        import.meta.url,
+    ),
+    'utf8',
+);
+const mainSource = await readFile(
+    new URL('../src/main.js', import.meta.url),
+    'utf8',
+);
+
+assert.match(source, /side: THREE\.FrontSide/);
+assert.match(source, /if \(facingDot <= FRONT_FACE_EPSILON\) return null/);
+assert.doesNotMatch(
+    source,
+    /!proximityActivated && facingDot <=/,
+    'proximity must never bypass the front-face check',
+);
+assert.match(source, /updateOverlayVisibility\(/);
+assert.match(source, /isOverlayOccluded\(/);
+assert.match(source, /isForegroundActorOverlapping\(/);
+assert.match(source, /projectedBoundsOverlap\(/);
+assert.match(source, /actorNearDistance >= panelDistance/);
+assert.match(source, /overlayActorOccluded = this\.isForegroundActorOverlapping/);
+assert.match(source, /overlayEnvironmentOccluded = this\.isOverlayOccluded/);
+assert.match(source, /raycaster\.intersectObjects\(occlusionMeshes, false\)/);
+assert.match(source, /OCCLUSION_SAMPLES/);
+assert.match(source, /-webkit-backface-visibility:hidden/);
+assert.match(source, /overlayOccluded: this\.overlayOccluded/);
+assert.match(source, /collisionRole = 'billboard-structure'/);
+assert.match(source, /object\.userData\.ignoreCollision = false/);
+assert.match(source, /if \(this\.hasPanelLayout && layoutChanged\) this\.onGeometryChange\?\.\(\)/);
+assert.match(mainSource, /getOcclusionRoots: \(\) => \[/);
+assert.match(mainSource, /getForegroundActors: \(\) => \[/);
+assert.match(mainSource, /onGeometryChange: \(\) => rebuildActiveWorldCollider\(\)/);
+assert.match(
+    mainSource,
+    /getOcclusionRoots:[\s\S]{0,120}currentBgScene/,
+);
+for (const actor of [
+    'playerMesh',
+    'workerMesh',
+    'mountainRiverCharacterMesh',
+    'buddyRoot',
+]) {
+    assert.match(mainSource, new RegExp(`getForegroundActors:[\\s\\S]{0,240}${actor}`));
+}
+
+console.log('Billboard tests passed: front-only media, actor/environment occlusion, and physical collision contracts verified.');

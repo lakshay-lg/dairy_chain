@@ -193,9 +193,16 @@ and maximum-active-video policy still creates/plays media only when relevant.
 transforms rather than rebuilding geometry. Media width/height determine an
 aspect-preserving physical panel with a target area of `36 m²` and maximum
 footprint of `12×7 m`; frame members, backing, post count/spacing, and footings
-are recomputed after every source change. Billboard meshes are runtime-owned,
-non-selectable, and deliberately excluded from collision so changing campaign
-dimensions never forces a world-collider rebuild or blocks a facility entrance.
+are recomputed after every source change. Billboard meshes are runtime-owned
+and non-selectable. Their screen remains a visual-only surface, while the
+backing, posts, and feet participate in player and camera collision. Changing
+media aspect ratio or billboard visibility rebuilds the active world collider
+so the physical structure always matches the displayed panel.
+
+YouTube's CSS layer is front-face and frustum gated. Environment geometry uses
+sampled camera-to-panel raycasts for occlusion, while the active player and
+companion use projected screen bounds every rendered frame. This keeps the
+video behind buildings and prevents it from drawing over a jumping character.
 
 Generated canvas advertisements provide the current landscape, square,
 portrait, and ultra-wide test sources. Source metadata remains unchanged while
