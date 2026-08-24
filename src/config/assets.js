@@ -25,13 +25,13 @@ export const ASSETS = Object.freeze({
         }),
         environments: Object.freeze({
             originalMainMap: `${ASSET_ROOT}/models/environments/original-main-map.glb`,
+            optimizedMainMap: `${ASSET_ROOT}/models/environments/optimized-main-map.glb`,
             gccMainMap: `${ASSET_ROOT}/models/environments/ghee-main-map.glb`,
         }),
         facilities: Object.freeze({
             coldStorageExterior: Object.freeze({
                 core: `${ASSET_ROOT}/models/facilities/cold_storage_core.glb`,
                 lod0: `${ASSET_ROOT}/models/facilities/cold_storage_exterior_lod0.glb`,
-                lod1: `${ASSET_ROOT}/models/facilities/cold_storage_exterior_lod1.glb`,
                 lod2: `${ASSET_ROOT}/models/facilities/cold_storage_exterior_lod2.glb`,
             }),
             coldStorageInterior: Object.freeze({
@@ -143,7 +143,6 @@ export const ASSETS = Object.freeze({
             mccExteriorIndustrial: Object.freeze({
                 core: `${ASSET_ROOT}/models/facilities/mcc_exterior_industrial_core.glb`,
                 lod0: `${ASSET_ROOT}/models/facilities/mcc_exterior_industrial_lod0.glb`,
-                lod1: `${ASSET_ROOT}/models/facilities/mcc_exterior_industrial_lod1.glb`,
                 lod2: `${ASSET_ROOT}/models/facilities/mcc_exterior_industrial_lod2.glb`,
             }),
             // Facility interiors use one complete visual. LOD selection is
@@ -309,7 +308,6 @@ export const ASSETS = Object.freeze({
                 core: `${ASSET_ROOT}/models/facilities/mpp_exterior_core.glb`,
                 vehicles: `${ASSET_ROOT}/models/facilities/mpp_exterior_vehicles.glb`,
                 lod0: `${ASSET_ROOT}/models/facilities/mpp_exterior_lod0.glb`,
-                lod1: `${ASSET_ROOT}/models/facilities/mpp_exterior_lod1.glb`,
                 lod2: `${ASSET_ROOT}/models/facilities/mpp_exterior_lod2.glb`,
             }),
             // The MPP interior follows the same single-visual lifecycle.
@@ -400,7 +398,6 @@ export const ASSETS = Object.freeze({
         animals: Object.freeze({
             cow: Object.freeze({
                 lod0: `${ASSET_ROOT}/models/animals/refined/dairy-cow-lod0.glb`,
-                lod1: `${ASSET_ROOT}/models/animals/refined/dairy-cow-lod1.glb`,
                 lod2: `${ASSET_ROOT}/models/animals/refined/dairy-cow-lod2.glb`,
             }),
             // Refined farm hen, same authoring convention as the dairy cow:
@@ -414,7 +411,6 @@ export const ASSETS = Object.freeze({
             // that the old asset could never satisfy.
             hen: Object.freeze({
                 lod0: `${ASSET_ROOT}/models/animals/refined/farm-hen-lod0.glb`,
-                lod1: `${ASSET_ROOT}/models/animals/refined/farm-hen-lod1.glb`,
                 lod2: `${ASSET_ROOT}/models/animals/refined/farm-hen-lod2.glb`,
             }),
             milkRunChicken: `${ASSET_ROOT}/models/animals/milk-run-chicken.glb`,
@@ -453,13 +449,27 @@ export const ASSETS = Object.freeze({
 
 export const SCENES = Object.freeze({
     ORIGINAL_MAIN_MAP: ASSETS.models.environments.originalMainMap,
+    OPTIMIZED_MAIN_MAP: ASSETS.models.environments.optimizedMainMap,
     GCC_MAIN_MAP: ASSETS.models.environments.gccMainMap,
 });
 
 export const SCENE_OPTIONS = Object.freeze({
     'Original Main Map': SCENES.ORIGINAL_MAIN_MAP,
+    'Optimized Main Map': SCENES.OPTIMIZED_MAIN_MAP,
     'GCC / Ghee Main Map': SCENES.GCC_MAIN_MAP,
 });
+
+// Both exports share the same authored farm coordinates and gameplay
+// contracts. They remain separate scene IDs so debug edits and performance
+// comparisons never overwrite one another.
+export const FARM_MAIN_SCENES = Object.freeze([
+    SCENES.ORIGINAL_MAIN_MAP,
+    SCENES.OPTIMIZED_MAIN_MAP,
+]);
+
+export function isFarmMainScene(sceneId) {
+    return FARM_MAIN_SCENES.includes(sceneId);
+}
 
 export const SCENE_SPAWNS = Object.freeze({
     // Outside the GPP entrance, on the GCC map's authored ground plane.

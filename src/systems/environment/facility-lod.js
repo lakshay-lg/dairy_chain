@@ -6,9 +6,13 @@ import {
 } from './facility-boundary-expansion.js';
 
 const COLLIDER_PREFIXES = ['COLLIDER_', 'COL_MPP_'];
-const DEFAULT_LOD_DISTANCES = Object.freeze({ 0: 0, 1: 60, 2: 150 });
+const FACILITY_LOD_LEVELS = Object.freeze([0, 2]);
 const IDENTITY_QUATERNION = new THREE.Quaternion();
 const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
+
+export function normalizeFacilityMinimumLOD(level) {
+    return Number(level) >= 2 ? 2 : 0;
+}
 
 function isCollider(object) {
     return COLLIDER_PREFIXES.some((prefix) => object.name.startsWith(prefix)) ||
@@ -148,7 +152,7 @@ class FacilitySite {
         this.loader = loader;
         this.camera = camera;
         this.maxAnisotropy = maxAnisotropy;
-        this.minimumLOD = minimumLOD;
+        this.minimumLOD = normalizeFacilityMinimumLOD(minimumLOD);
         this.onCollidersChanged = onCollidersChanged;
         this.generation = 0;
         this.started = false;
@@ -260,6 +264,7 @@ class FacilitySite {
     }
 
     async ensureLevel(level) {
+        if (!FACILITY_LOD_LEVELS.includes(level)) return null;
         if (this.levels.has(level)) return this.levels.get(level);
         if (this.levelPromises.has(level)) return this.levelPromises.get(level);
         const url = this.config.lods[level];
@@ -298,15 +303,16 @@ class FacilitySite {
         this.lod.levels.length = 0;
 
         const lod0 = this.levels.get(0);
-        const lod1 = this.levels.get(1);
         const lod2 = this.levels.get(2);
         if (lod0) {
-            this.lod.addLevel(lod0, DEFAULT_LOD_DISTANCES[0], 0.1);
-            if (lod1) this.lod.addLevel(lod1, DEFAULT_LOD_DISTANCES[1], 0.1);
-            if (lod2) this.lod.addLevel(lod2, DEFAULT_LOD_DISTANCES[2], 0.1);
-        } else if (lod1) {
-            this.lod.addLevel(lod1, 0, 0.1);
-            if (lod2) this.lod.addLevel(lod2, DEFAULT_LOD_DISTANCES[2], 0.1);
+            this.lod.addLevel(lod0, 0, 0.1);
+            if (lod2) {
+                const farDistance = Math.max(
+                    1,
+                    this.config.lod0DisplayDistance ?? this.config.lod0LoadDistance ?? 80,
+                );
+                this.lod.addLevel(lod2, farDistance, 0.1);
+            }
         } else if (lod2) {
             this.lod.addLevel(lod2, 0, 0.1);
         }
@@ -319,17 +325,15 @@ class FacilitySite {
 
         const selectedLevel = [...this.levels]
             .find(([, root]) => root.visible)?.[0];
-        if (selectedLevel == null || selectedLevel >= this.minimumLOD) return;
-
-        const fallbackLevel = [this.minimumLOD, this.minimumLOD + 1, 2]
-            .find((level) => this.levels.has(level));
-        if (fallbackLevel == null) return;
+        if (selectedLevel == null || this.minimumLOD !== 2 || selectedLevel !== 0) return;
+        const fallback = this.levels.get(2);
+        if (!fallback) return;
         for (const root of this.levels.values()) root.visible = false;
-        this.levels.get(fallbackLevel).visible = true;
+        fallback.visible = true;
     }
 
     setMinimumLOD(level) {
-        this.minimumLOD = THREE.MathUtils.clamp(Math.round(Number(level) || 0), 0, 2);
+        this.minimumLOD = normalizeFacilityMinimumLOD(level);
         this.updateLOD();
     }
 
@@ -339,9 +343,6 @@ class FacilitySite {
             return;
         }
 
-        if (this.minimumLOD <= 1 && distance <= this.config.lod1LoadDistance) {
-            void this.ensureLevel(1);
-        }
         if (this.minimumLOD === 0 && distance <= this.config.lod0LoadDistance) {
             void this.ensureLevel(0);
         }
@@ -412,6 +413,8 @@ class FacilitySite {
 
     getDebugState(playerPosition) {
         this.group.getWorldPosition(FacilitySite._worldPosition);
+        const visibleLevel = [...this.levels]
+            .find(([, root]) => root.visible)?.[0] ?? null;
         return {
             id: this.config.id,
             distance: playerPosition.distanceTo(FacilitySite._worldPosition),
@@ -419,6 +422,7 @@ class FacilitySite {
             core: Boolean(this.core),
             vehicles: Boolean(this.vehicles),
             levels: [...this.levels.keys()].sort(),
+            visibleLevel,
             warehouse: this.warehouse?.userData.warehouseDebug ?? null,
             boundaryExpansion: this.boundaryExpansion?.userData.boundaryExpansionDebug ?? null,
         };
@@ -442,7 +446,7 @@ export class MainMapFacilitySystem {
         this.camera = camera;
         this.player = player;
         this.loader = loader;
-        this.minimumLOD = minimumLOD;
+        this.minimumLOD = normalizeFacilityMinimumLOD(minimumLOD);
         this.streamAccumulator = 0;
         this.disposed = false;
         this.sites = [];
@@ -489,7 +493,7 @@ export class MainMapFacilitySystem {
     }
 
     setMinimumLOD(level) {
-        this.minimumLOD = THREE.MathUtils.clamp(Math.round(Number(level) || 0), 0, 2);
+        this.minimumLOD = normalizeFacilityMinimumLOD(level);
         for (const site of this.sites) site.setMinimumLOD(this.minimumLOD);
     }
 
@@ -513,6 +517,5 @@ MainMapFacilitySystem._worldPosition = new THREE.Vector3();
 export function selectFacilityMinimumLOD() {
     const memory = navigator.deviceMemory;
     if (Number.isFinite(memory) && memory <= 2) return 2;
-    if (Number.isFinite(memory) && memory <= 4) return 1;
     return 0;
 }

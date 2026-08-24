@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import puppeteer from 'puppeteer';
 import { createStaticServer } from './dev-server.mjs';
-import { ASSETS, DEFAULT_SCENE, SCENES, SCENE_OPTIONS } from '../src/config/assets.js';
+import {
+    ASSETS,
+    DEFAULT_SCENE,
+    FARM_MAIN_SCENES,
+    SCENES,
+    SCENE_OPTIONS,
+    isFarmMainScene,
+} from '../src/config/assets.js';
 
 assert.equal(
     ASSETS.models.props.mccTestingWorkstationV2,
@@ -21,19 +28,49 @@ for (const [id, expectedVisual] of Object.entries({
 })) {
     const interior = ASSETS.models.facilities[id];
     assert.equal(interior.visual, expectedVisual, `${id} must use its one complete visual asset`);
-    assert(!('lod0' in interior) && !('lod1' in interior) && !('lod2' in interior), `${id} must not expose interior LOD variants`);
+    assert(Object.keys(interior).every((key) => !/^lod\d$/i.test(key)), `${id} must not expose interior LOD variants`);
 }
 assert.deepEqual(
     Object.keys(SCENES),
-    ['ORIGINAL_MAIN_MAP', 'GCC_MAIN_MAP'],
-    'the runtime scenes must include the original and GCC maps',
+    ['ORIGINAL_MAIN_MAP', 'OPTIMIZED_MAIN_MAP', 'GCC_MAIN_MAP'],
+    'the runtime scenes must include both farm variants and the GCC map',
 );
 assert.deepEqual(
     Object.keys(SCENE_OPTIONS),
-    ['Original Main Map', 'GCC / Ghee Main Map'],
-    'the scene dropdown must expose the original and GCC maps',
+    ['Original Main Map', 'Optimized Main Map', 'GCC / Ghee Main Map'],
+    'the scene dropdown must expose both farm variants and the GCC map',
 );
+assert.equal(
+    ASSETS.models.environments.optimizedMainMap,
+    './public/assets/models/environments/optimized-main-map.glb',
+    'the optimized farm export must use its independent environment asset',
+);
+assert.deepEqual(
+    FARM_MAIN_SCENES,
+    [SCENES.ORIGINAL_MAIN_MAP, SCENES.OPTIMIZED_MAIN_MAP],
+    'both farm exports must share the farm gameplay contract',
+);
+assert(isFarmMainScene(SCENES.ORIGINAL_MAIN_MAP), 'the original map must be classified as a farm scene');
+assert(isFarmMainScene(SCENES.OPTIMIZED_MAIN_MAP), 'the optimized map must be classified as a farm scene');
+assert(!isFarmMainScene(SCENES.GCC_MAIN_MAP), 'the GCC map must retain its separate gameplay contract');
 assert.equal(DEFAULT_SCENE, SCENES.ORIGINAL_MAIN_MAP, 'Original Main Map must be the default scene');
+
+const optimizedMapPath = 'public/assets/models/environments/optimized-main-map.glb';
+const optimizedMapBuffer = fs.readFileSync(optimizedMapPath);
+const optimizedMapJsonLength = optimizedMapBuffer.readUInt32LE(12);
+const optimizedMapGltf = JSON.parse(
+    optimizedMapBuffer.subarray(20, 20 + optimizedMapJsonLength).toString('utf8'),
+);
+const optimizedMapNodes = new Set((optimizedMapGltf.nodes ?? []).map((node) => node.name));
+for (const name of [
+    'MountainRiver_Runtime',
+    'COLD_STATIC_SITE_01_COLD_MAT_ConcreteYard',
+    'MCC_STATIC_SITE_05_MCC_MAT_WashableYard',
+    'MPP_STATIC_SITE_05_MPP_MAT_YardConcrete',
+]) {
+    assert(optimizedMapNodes.has(name), `optimized main map is missing gameplay marker ${name}`);
+}
+assert((optimizedMapGltf.meshes ?? []).length > 0, 'optimized main map must contain renderable meshes');
 
 const assetPath = 'public/assets/models/characters/mcc_npcs.glb';
 const buffer = fs.readFileSync(assetPath);

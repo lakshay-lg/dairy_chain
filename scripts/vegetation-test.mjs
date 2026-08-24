@@ -40,9 +40,9 @@ try {
                 present: Boolean(p),
                 idMatches: p?.id === id,
                 formValid: FORMS.includes(p?.form),
-                budgetOk: Array.isArray(p?.budget) && p.budget.length === 3
+                budgetOk: Array.isArray(p?.budget) && p.budget.length === 2
                     && p.budget.every((n) => Number.isFinite(n) && n > 0)
-                    && p.budget[0] > p.budget[1] && p.budget[1] > p.budget[2],
+                    && p.budget[0] > p.budget[1],
                 boundsOk: Number.isFinite(p?.boundsMax?.radius) && p.boundsMax.radius > 0
                     && Number.isFinite(p?.boundsMax?.height) && p.boundsMax.height > 0,
                 hasParts: Boolean(p?.bark) || Boolean(p?.foliage),
@@ -78,7 +78,7 @@ try {
 
     const bark = await page.evaluate(async () => {
         const { SPECIES_PRESETS, SPECIES_IDS } = await import('/src/systems/vegetation/species-presets.js');
-        const { buildSpecies, countTriangles } = await import('/src/systems/vegetation/vegetation-generator.js');
+        const { buildSpecies, countTriangles, VEGETATION_LOD_LEVELS } = await import('/src/systems/vegetation/vegetation-generator.js');
 
         const hash = (geo) => {
             if (!geo) return 'null';
@@ -101,7 +101,7 @@ try {
             const a = buildSpecies(preset, 1234);
             const b = buildSpecies(preset, 1234);
             const c = buildSpecies(preset, 9999);
-            const lods = [a.lod0, a.lod1, a.lod2];
+            const lods = VEGETATION_LOD_LEVELS.map((level) => a[`lod${level}`]);
 
             const missing = [];
             let minBaseY = 1e9;
@@ -125,7 +125,7 @@ try {
                     const geo = lods[i][part];
                     if (!geo) continue;
                     for (const name of REQUIRED) {
-                        if (!geo.getAttribute(name)) missing.push(`lod${i}.${part}.${name}`);
+                        if (!geo.getAttribute(name)) missing.push(`lod${VEGETATION_LOD_LEVELS[i]}.${part}.${name}`);
                     }
                     geo.computeBoundingBox();
                     const bb = geo.boundingBox;
@@ -171,7 +171,7 @@ try {
                 tris,
                 budget: preset.budget,
                 withinBudget: tris.every((t, i) => t <= preset.budget[i]),
-                monotonic: tris[0] > tris[1] && tris[1] > tris[2],
+                monotonic: tris[0] > tris[1],
                 // The plant sits ON the origin plane. Two distinct failures are
                 // worth catching, and a flat +/-0.05 band catches neither
                 // cleanly: a plant floating above the ground, and a plant
@@ -231,7 +231,7 @@ try {
                     let worst = Infinity;
                     for (const seed of [1234, 9999, 4242, 777, 31337]) {
                         const built = buildSpecies(preset, seed);
-                        for (const lod of [built.lod0, built.lod1, built.lod2]) {
+                        for (const lod of [built.lod0, built.lod2]) {
                             if (!lod.bark) continue;
                             lod.bark.computeBoundingBox();
                             const bb = lod.bark.boundingBox;
@@ -357,7 +357,7 @@ try {
 
         const tierShape = [0, 1, 2].every((t) => {
             const s = TIER_SETTINGS[t];
-            return s && s.variants >= 1 && s.d01 > 0 && s.d12 > s.d01 && s.cull > s.d12;
+            return s && s.variants >= 1 && s.lod0Distance > 0 && s.cull > s.lod0Distance;
         });
 
         f.dispose();
@@ -386,7 +386,7 @@ try {
     if (field.instancesInJson !== 2) failures.push(`field: expected 2 serialized instances, got ${field.instancesInJson}`);
     if (!field.removed) failures.push('field: removeInstance returned false for a live id');
     if (field.afterRemove !== 1) failures.push(`field: instanceCount after one removal should be 1, got ${field.afterRemove}`);
-    if (!field.tierShape) failures.push('field: TIER_SETTINGS distances must satisfy 0 < d01 < d12 < cull for every tier');
+    if (!field.tierShape) failures.push('field: TIER_SETTINGS distances must satisfy 0 < lod0Distance < cull for every tier');
     if (!field.tierValid) failures.push('field: selectVegetationTier returned an out-of-range tier');
 
     const lod = await page.evaluate(async () => {
@@ -408,8 +408,8 @@ try {
         let backAt = null;
         let current = f.lodFor(0, 0);
         const sweep = [];
-        for (let d = 0; d < s.d01 * 1.4; d += 0.25) sweep.push([d, true]);
-        for (let d = s.d01 * 1.4; d >= 0; d -= 0.25) sweep.push([d, false]);
+        for (let d = 0; d < s.lod0Distance * 1.4; d += 0.25) sweep.push([d, true]);
+        for (let d = s.lod0Distance * 1.4; d >= 0; d -= 0.25) sweep.push([d, false]);
         for (const [d, rising] of sweep) {
             const next = f.lodFor(d, current);
             if (next !== current) {
@@ -473,11 +473,12 @@ try {
         };
     });
 
-    if (lod.flips !== 2) failures.push(`field: sweeping across the LOD0/1 boundary and back produced ${lod.flips} transitions, expected exactly 2 — the tier is fluttering`);
+    if (lod.flips !== 2) failures.push(`field: sweeping across the LOD0/2 boundary and back produced ${lod.flips} transitions, expected exactly 2 — the tier is fluttering`);
     // The separation, not the count, is what proves hysteresis exists. Correct
-    // hysteresis puts the crossings d01 - d01/1.15 = 5.22 units apart, measured
-    // 5.5 at this sweep's 0.25 resolution. Remove hysteresis, or pass lodFor a
-    // constant instead of the stored tier, and the gap collapses to one sweep
+    // hysteresis puts the crossings lod0Distance - lod0Distance/1.15 about
+    // 9 units apart at the high tier's 70-unit boundary. Remove hysteresis or
+    // pass lodFor a constant instead of the stored tier, and the gap collapses
+    // to one sweep
     // step (0.25) while the flip COUNT stays at 2. A 4.0 bar separates them
     // unambiguously.
     if (lod.outAt === null || lod.backAt === null) {
@@ -499,8 +500,8 @@ try {
 
         const s = TIER_SETTINGS[0];
         const f = new VegetationField(new THREE.Group(), { tier: 0 });
-        // Spread across every tier and past the cull radius, so all four
-        // outcomes (LOD0/1/2/culled) are represented.
+        // Spread across both tiers and past the cull radius, so all three
+        // outcomes (LOD0/LOD2/culled) are represented.
         const spacing = Math.ceil((s.cull * 1.6) / 40);
         for (let i = 0; i < 40; i += 1) {
             f.addInstance({

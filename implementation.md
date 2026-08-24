@@ -363,10 +363,10 @@ The time palette uses eased keyframes for night, pre-dawn, dawn, morning, noon, 
 
 ## 8. Animals
 
-- Cow LOD templates: `public/assets/models/animals/refined/dairy-cow-lod0.glb`, `dairy-cow-lod1.glb`, and `dairy-cow-lod2.glb`
-- Hen template: `public/assets/models/animals/hen-rigged-animated.glb`
+- Cow LOD templates: `public/assets/models/animals/refined/dairy-cow-lod0.glb` and `dairy-cow-lod2.glb`
+- Hen LOD templates: `public/assets/models/animals/refined/farm-hen-lod0.glb` and `farm-hen-lod2.glb`
 - Templates load once; instances use SkeletonUtils clones and independent mixers while sharing source geometry, materials, textures, and clips.
-- Each cow owns one `THREE.LOD`: LOD0 is used below 20 m, LOD1 from 20–45 m, and LOD2 beyond 45 m. Touch devices reporting at most 4 GB start at LOD1; devices reporting at most 2 GB use LOD2. Hidden cow mixers are synchronized at roughly 15 FPS and cow animation pauses beyond 120 m.
+- Each animal owns one two-level `THREE.LOD`: cows use LOD0 below 45 m and LOD2 beyond 45 m; hens switch at 32 m. Medium and High profiles permit close LOD0, while Low, Compatibility, and touch devices reporting at most 2 GB stay on LOD2. Hidden mixers are synchronized at roughly 15 FPS; cow animation pauses beyond 120 m and hen animation beyond 60 m.
 - Refined cows use their authored metre scale (`1.0`) and local `-X` forward direction; the former `1.8` runtime scale multiplier is no longer applied.
 - Animals alternate among idle, walk, and—when supported—eat or look states.
 - Cows spawned for Farm 3 try to keep at least six world units apart and wander around their origin.
@@ -534,12 +534,14 @@ Recommended extraction order before or alongside larger features:
 
 ## Main-map streamed dairy facilities (July 2026)
 
-The Original Main Map now owns a map-scoped `MainMapFacilitySystem` in
+The Original Main Map and its separately selectable Optimized Main Map export
+share a map-scoped `MainMapFacilitySystem` in
 `src/systems/environment/facility-lod.js`. It progressively loads the cold
 storage, industrial MCC, and MPP exterior assets from
-`public/assets/models/facilities/`. The active map filename remains
-`public/assets/models/environments/original-main-map.glb` (hyphens, not the
-older underscore spelling).
+`public/assets/models/facilities/`. Their independent scene IDs are
+`public/assets/models/environments/original-main-map.glb` and
+`public/assets/models/environments/optimized-main-map.glb`; scene-editor data
+therefore stays isolated even though both maps use the same gameplay contract.
 
 Placement comes from the authored yard marker meshes already embedded in the
 main GLB. The runtime removes each marker mesh's original local floor offset
@@ -552,19 +554,20 @@ height from being applied twice.
 | Industrial MCC | `MCC_STATIC_SITE_05_MCC_MAT_WashableYard` | `(8.6263, -0.11, -119.4414)` |
 | MPP | `MPP_STATIC_SITE_05_MPP_MAT_YardConcrete` | `(-129.0302, -0.11, 19.0089)` |
 
-The two embedded MCC reduced-yard copies named
-`MCC_LOD1_09_MCC_MAT_WashableYard` and
-`MCC_LOD2_09_MCC_MAT_WashableYard` are suppressed at runtime. The primary
-marker remains collision-active but its cloned material becomes non-rendering
-after LOD2 arrives, so the streamed yard does not z-fight while the marker still
-provides a walkable floor.
+The two legacy MCC reduced-yard copies embedded in the base map are suppressed
+at runtime. They remain placement compatibility markers rather than streamed
+facility levels. The primary marker remains collision-active but its cloned
+material becomes non-rendering after LOD2 arrives, so the streamed yard does
+not z-fight while the marker still provides a walkable floor.
 
-Each site loads its small core and LOD2 first. LOD1 is requested as the player
-enters the medium-distance region, and LOD0 is requested only near the site.
-`THREE.LOD` switches at 60 m and 150 m with hysteresis. Sites unload after
-remaining beyond their unload radius for 15 seconds. Devices reporting at most
-4 GB through `navigator.deviceMemory` cap at LOD1; devices at or below 2 GB cap
-at LOD2. The MPP vehicle bundle is independent and loads only within 120 m.
+Each site loads its small core and LOD2 first. LOD0 is requested only within
+the site's close radius: 80 m for cold storage, 75 m for MCC, and 85 m for MPP.
+The same radius is the two-level `THREE.LOD` display boundary, so moving away
+returns directly to LOD2. Sites unload after remaining beyond their unload
+radius for 15 seconds. Medium and High profiles permit close LOD0, including
+iPhones where `navigator.deviceMemory` is unavailable. Low, Compatibility, and
+devices reporting at most 2 GB remain on LOD2. The MPP vehicle bundle is
+independent and loads only within 120 m.
 
 Core collision proxies remain `Object3D.visible` so `buildWorldCollider()` can
 extract their triangles, while their materials are non-rendering. Visual LOD
@@ -589,24 +592,12 @@ unchanged. The interior is never parented to the exterior facility root or its
 | key | file |
 |---|---|
 | `core` | `public/assets/models/facilities/mcc_interior_core.glb` |
-| `lod0` | `public/assets/models/facilities/mcc_interior_lod0.glb` |
-| `lod1` | `public/assets/models/facilities/mcc_interior_lod1.glb` |
-| `lod2` | `public/assets/models/facilities/mcc_interior_lod2.glb` |
+| `visual` | `public/assets/models/facilities/mcc_interior.glb` |
 
-`lod0/1/2` are **complete alternative interiors**, not distance levels. Exactly
-one is chosen at load time. There is no distance switching between them: the
-player is always within a few metres of every piece of MCC equipment, so a
-distance LOD would pop constantly and buy nothing.
-
-### Device tier
-
-`selectInteriorTier()` in `facility-interior.js`, mirroring the thresholds of
-`selectFacilityMinimumLOD()`: `deviceMemory <= 2` → `lod2`, `<= 4` → `lod1`,
-otherwise `lod0`. `navigator.deviceMemory` is absent on iOS Safari and Firefox;
-that path falls through to `lod0`, matching existing exterior behaviour. Kept as
-a separate function because an interior tier is a one-shot quality choice while
-a minimum LOD is a floor for distance streaming — collapsing them would couple
-two unrelated decisions.
+Every facility interior uses one complete visual asset. Interior loading is
+trigger-driven and has no graphics-tier or distance-based model selection; the
+LOD0/LOD2 policy applies only to exterior facilities, animals, and generated
+vegetation.
 
 ### Triggers and anchors
 
@@ -707,19 +698,9 @@ matched the asset workspace, so they were not duplicated or replaced.
 ### MPP runtime selection
 
 `src/config/assets.js` → `ASSETS.models.facilities.mppInterior` defines the
-core, the two complete visual alternatives, and the authored node contract.
-There is intentionally no MPP LOD1. Exactly one pair is loaded per entry:
-
-| quality request | runtime selection | triangles | runtime nodes |
-|---|---|---:|---:|
-| `lod0` | core + `mpp_interior_lod0.glb` | 504 + 142,592 | 252 |
-| `lod1` | core + `mpp_interior_lod2.glb` | 504 + 27,084 | 122 |
-| `lod2` | core + `mpp_interior_lod2.glb` | 504 + 27,084 | 122 |
-
-This is a one-time quality choice, never a distance-switched `THREE.LOD`.
-`FacilityInterior.resolveTier()` applies the asset contract's `{ 1: 2 }`
-fallback rather than silently loading the much heavier LOD0 when LOD1 is
-absent.
+core, one complete `mpp_interior.glb` visual, and the authored node contract.
+That same pair is loaded on every entry. It is never attached to a
+distance-switched `THREE.LOD`.
 
 ### MPP contract and scale
 
@@ -778,8 +759,8 @@ geometry, materials, and textures, detaches the interior group, reloads the
 Original Main Map, restores the captured world position, rebuilds collision,
 and recovers the capsule to the surface.
 
-`npm run test:interior` verifies both MPP visual choices, the missing-LOD1
-fallback, exact transform/spawn, footprint, embedded materials, absence of
+`npm run test:interior` verifies the MPP visual, exact transform/spawn,
+footprint, embedded materials, absence of
 authoring lights/cameras, 41 core colliders, interactions/focus/pivots/screens,
 multi-gate routing, player placement, return capture, and GPU-resource cleanup.
 

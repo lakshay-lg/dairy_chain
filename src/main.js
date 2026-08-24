@@ -9,7 +9,14 @@ import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader.js';
 import Stats from 'three/examples/jsm/libs/stats.module.js';
 import GUI from 'lil-gui';
-import { ASSETS, DEFAULT_SCENE, SCENE_OPTIONS, SCENES, SCENE_SPAWNS } from './config/assets.js';
+import {
+    ASSETS,
+    DEFAULT_SCENE,
+    SCENE_OPTIONS,
+    SCENES,
+    SCENE_SPAWNS,
+    isFarmMainScene,
+} from './config/assets.js';
 import { buildWorldCollider, capsuleHasClearance, CapsuleController } from './core/collision.js';
 import { BuddyController, BUDDY_MODES } from './core/buddy-controller.js';
 import { FollowCamera } from './core/follow-camera.js';
@@ -1220,15 +1227,15 @@ let baseCowLODs = null;
 const pendingChickens = [];
 const activeAnimals = [];
 
-const COW_LOD_DISTANCES = Object.freeze([0, 20, 45]);
+const ANIMAL_LOD_LEVELS = Object.freeze([0, 2]);
+const COW_LOD_DISTANCES = Object.freeze({ 0: 0, 2: 45 });
 const COW_MAX_ANIMATION_DISTANCE = 120;
 const COW_DEVICE_MEMORY = Number(navigator.deviceMemory) || 8;
 const COW_DEVICE_MIN_LOD = IS_TOUCH && COW_DEVICE_MEMORY <= 2
     ? 2
-    : (IS_TOUCH && COW_DEVICE_MEMORY <= 4 ? 1 : 0);
-const currentAnimalMinimumLOD = () => Math.max(
-    COW_DEVICE_MIN_LOD,
-    activeGraphicsProfile.animalMinimumLOD,
+    : 0;
+const currentAnimalMinimumLOD = () => (
+    Math.max(COW_DEVICE_MIN_LOD, activeGraphicsProfile.animalMinimumLOD) >= 2 ? 2 : 0
 );
 
 // A hen is 0.74 m long against the cow's 2.84 m, so it reaches any given
@@ -1236,7 +1243,7 @@ const currentAnimalMinimumLOD = () => Math.max(
 // Not scaled all the way down by that ratio though: aggressive tiers on a small
 // animated silhouette read as a pop, which is the same mistake the vegetation
 // LOD distances made before they were re-derived.
-const HEN_LOD_DISTANCES = Object.freeze([0, 15, 32]);
+const HEN_LOD_DISTANCES = Object.freeze({ 0: 0, 2: 32 });
 const HEN_MAX_ANIMATION_DISTANCE = 60;
 
 const dracoLoader = new DRACOLoader();
@@ -1309,11 +1316,9 @@ const MAIN_MAP_FACILITIES = Object.freeze([
         core: facilityAssets.coldStorageExterior.core,
         lods: Object.freeze({
             0: facilityAssets.coldStorageExterior.lod0,
-            1: facilityAssets.coldStorageExterior.lod1,
             2: facilityAssets.coldStorageExterior.lod2,
         }),
         loadRadius: 240,
-        lod1LoadDistance: 180,
         lod0LoadDistance: 80,
         unloadRadius: 360,
         unloadDelay: 15,
@@ -1321,6 +1326,8 @@ const MAIN_MAP_FACILITIES = Object.freeze([
     Object.freeze({
         id: 'MCC',
         markerName: 'MCC_STATIC_SITE_05_MCC_MAT_WashableYard',
+        // Suppress both reduced-yard copies still embedded in the base map.
+        // They are legacy placement geometry, not streamed facility tiers.
         markerAliases: Object.freeze([
             'MCC_LOD1_09_MCC_MAT_WashableYard',
             'MCC_LOD2_09_MCC_MAT_WashableYard',
@@ -1353,11 +1360,9 @@ const MAIN_MAP_FACILITIES = Object.freeze([
         }),
         lods: Object.freeze({
             0: facilityAssets.mccExteriorIndustrial.lod0,
-            1: facilityAssets.mccExteriorIndustrial.lod1,
             2: facilityAssets.mccExteriorIndustrial.lod2,
         }),
         loadRadius: 220,
-        lod1LoadDistance: 170,
         lod0LoadDistance: 75,
         unloadRadius: 340,
         unloadDelay: 15,
@@ -1394,11 +1399,9 @@ const MAIN_MAP_FACILITIES = Object.freeze([
         }),
         lods: Object.freeze({
             0: facilityAssets.mppExterior.lod0,
-            1: facilityAssets.mppExterior.lod1,
             2: facilityAssets.mppExterior.lod2,
         }),
         loadRadius: 240,
-        lod1LoadDistance: 180,
         lod0LoadDistance: 85,
         vehicleLoadDistance: 120,
         unloadRadius: 380,
@@ -1410,22 +1413,21 @@ const pendingCows = [];
 
 // Load one shared template for each authored cow LOD. SkeletonUtils clones the
 // rigs per animal while geometry, materials and textures remain shared.
-const cowLODUrls = [
-    ASSETS.models.animals.cow.lod0,
-    ASSETS.models.animals.cow.lod1,
-    ASSETS.models.animals.cow.lod2,
-];
+const cowLODAssets = ANIMAL_LOD_LEVELS.map((level) => ({
+    level,
+    url: ASSETS.models.animals.cow[`lod${level}`],
+}));
 
-Promise.all(cowLODUrls.map((url, lodIndex) => loader.loadAsync(url).then((gltf) => {
+Promise.all(cowLODAssets.map(({ level, url }) => loader.loadAsync(url).then((gltf) => {
     gltf.scene.traverse((child) => {
         if (child.isMesh) {
-            child.castShadow = lodIndex === 0;
-            child.receiveShadow = lodIndex < 2;
+            child.castShadow = level === 0;
+            child.receiveShadow = level === 0;
             child.userData.ignoreCollision = true;
         }
     });
 
-    return { scene: gltf.scene, animations: gltf.animations };
+    return { level, scene: gltf.scene, animations: gltf.animations };
 }))).then((templates) => {
     baseCowLODs = templates;
 
@@ -1447,22 +1449,21 @@ let baseHenLODs = null;
 // One shared template per authored hen LOD, mirroring the dairy-cow loader
 // above. SkeletonUtils clones the rig per bird while geometry, materials and
 // textures stay shared.
-const henLODUrls = [
-    ASSETS.models.animals.hen.lod0,
-    ASSETS.models.animals.hen.lod1,
-    ASSETS.models.animals.hen.lod2,
-];
+const henLODAssets = ANIMAL_LOD_LEVELS.map((level) => ({
+    level,
+    url: ASSETS.models.animals.hen[`lod${level}`],
+}));
 
-Promise.all(henLODUrls.map((url, lodIndex) => loader.loadAsync(url).then((gltf) => {
+Promise.all(henLODAssets.map(({ level, url }) => loader.loadAsync(url).then((gltf) => {
     gltf.scene.traverse((child) => {
         if (child.isMesh) {
-            child.castShadow = lodIndex === 0;
-            child.receiveShadow = lodIndex < 2;
+            child.castShadow = level === 0;
+            child.receiveShadow = level === 0;
             child.userData.ignoreCollision = true;
         }
     });
 
-    return { scene: gltf.scene, animations: gltf.animations };
+    return { level, scene: gltf.scene, animations: gltf.animations };
 }))).then((templates) => {
     baseHenLODs = templates;
 
@@ -2000,7 +2001,7 @@ function loadScene(filename) {
 
             scene.add(currentBgScene);
             clearFacilityExteriorInteractions();
-            if (filename === SCENES.ORIGINAL_MAIN_MAP) {
+            if (isFarmMainScene(filename)) {
                 farmLifeDirector = new FarmLifeDirector({
                     root: currentBgScene,
                     createFarmer: (colors, role) => new RiggedCharacter({
@@ -2141,7 +2142,7 @@ function loadScene(filename) {
                 vfxRainbow = new Rainbow(currentBgScene);
                 applyGraphicsQualityToEffects();
 
-                if (filename === SCENES.ORIGINAL_MAIN_MAP) {
+                if (isFarmMainScene(filename)) {
                     const texLoader = new THREE.TextureLoader();
                     const diffMap = texLoader.load(ASSETS.textures.terrain.diffuse);
                     const roughMap = texLoader.load(ASSETS.textures.terrain.roughness);
@@ -2281,7 +2282,7 @@ function loadScene(filename) {
                 }
             }
 
-            if (filename === SCENES.ORIGINAL_MAIN_MAP) {
+            if (isFarmMainScene(filename)) {
                 const facilityRoot = currentBgScene;
                 facilitySystem = new MainMapFacilitySystem({
                     root: facilityRoot,
@@ -2364,7 +2365,7 @@ function loadScene(filename) {
             // Rebuild the world collider for the newly loaded GLTF scene. Water visuals and triggers are excluded.
             worldCollider = buildWorldCollider(currentBgScene);
             controller.reset();
-            if (filename === SCENES.ORIGINAL_MAIN_MAP) {
+            if (isFarmMainScene(filename)) {
                 const rewardRoot = currentBgScene;
                 const rewardGroundMeshes = [];
                 rewardRoot.traverse((object) => {
@@ -2374,7 +2375,10 @@ function loadScene(filename) {
                 });
                 rewardExperience?.attachOriginalMap({
                     root: rewardRoot,
-                    mapId: filename,
+                    // Hidden-reward placement is shared across the two
+                    // geometry variants so switching maps cannot award a
+                    // second pair for the same user/day.
+                    mapId: SCENES.ORIGINAL_MAIN_MAP,
                     sampleGround: (x, z, fallbackY) => hiddenRewardGroundY(
                         rewardRoot,
                         rewardGroundMeshes,
@@ -2682,10 +2686,12 @@ function spawnCow(parent, position, rotationY = null, rotationX = 0, rotationZ =
     const mixers = [];
     const actionSets = [];
 
-    baseCowLODs.forEach((template, lodIndex) => {
+    baseCowLODs.forEach((template) => {
+        const lodLevel = template.level;
         const level = SkeletonUtils.clone(template.scene);
-        level.name = `DairyCow_LOD${lodIndex}`;
-        cowLOD.addLevel(level, COW_LOD_DISTANCES[lodIndex]);
+        level.name = `DairyCow_LOD${lodLevel}`;
+        level.userData.lodLevel = lodLevel;
+        cowLOD.addLevel(level, COW_LOD_DISTANCES[lodLevel]);
 
         const mixer = new THREE.AnimationMixer(level);
         const idleClip = template.animations.find((clip) => clip.name === 'Idle') || template.animations[0];
@@ -2708,8 +2714,8 @@ function spawnCow(parent, position, rotationY = null, rotationX = 0, rotationZ =
     });
 
     const initialLOD = currentAnimalMinimumLOD();
-    cowLOD.levels.forEach((entry, lodIndex) => {
-        entry.object.visible = lodIndex === initialLOD;
+    cowLOD.levels.forEach((entry) => {
+        entry.object.visible = entry.object.userData.lodLevel === initialLOD;
     });
 
     const primaryActions = actionSets[0];
@@ -2736,6 +2742,7 @@ function spawnCow(parent, position, rotationY = null, rotationX = 0, rotationZ =
     const animalEntry = {
         mesh: cowRoot,
         lod: cowLOD,
+        lodLevels: ANIMAL_LOD_LEVELS,
         mixers,
         mixerAccumulators: mixers.map(() => 0),
     };
@@ -2833,10 +2840,12 @@ function spawnChicken(parent, position, rotationY = 0, rotationX = 0, rotationZ 
     const mixers = [];
     const actionSets = [];
 
-    baseHenLODs.forEach((template, lodIndex) => {
+    baseHenLODs.forEach((template) => {
+        const lodLevel = template.level;
         const level = SkeletonUtils.clone(template.scene);
-        level.name = `FarmHen_LOD${lodIndex}`;
-        henLOD.addLevel(level, HEN_LOD_DISTANCES[lodIndex]);
+        level.name = `FarmHen_LOD${lodLevel}`;
+        level.userData.lodLevel = lodLevel;
+        henLOD.addLevel(level, HEN_LOD_DISTANCES[lodLevel]);
 
         const mixer = new THREE.AnimationMixer(level);
         const pick = (name) => template.animations.find((clip) => clip.name === name);
@@ -2855,8 +2864,8 @@ function spawnChicken(parent, position, rotationY = 0, rotationX = 0, rotationZ 
     });
 
     const initialLOD = currentAnimalMinimumLOD();
-    henLOD.levels.forEach((entry, lodIndex) => {
-        entry.object.visible = lodIndex === initialLOD;
+    henLOD.levels.forEach((entry) => {
+        entry.object.visible = entry.object.userData.lodLevel === initialLOD;
     });
 
     const primaryActions = actionSets[0];
@@ -2887,6 +2896,7 @@ function spawnChicken(parent, position, rotationY = 0, rotationX = 0, rotationZ 
         mesh: henRoot,
         lod: henLOD,
         lodDistances: HEN_LOD_DISTANCES,
+        lodLevels: ANIMAL_LOD_LEVELS,
         maxAnimationDistance: HEN_MAX_ANIMATION_DISTANCE,
         mixers,
         mixerAccumulators: mixers.map(() => 0),
@@ -2937,13 +2947,13 @@ function updateAnimalMixers(animal, delta, viewCamera = camera) {
     // cow, so they cannot share one distance table. Defaults to the cow's for
     // entries registered before this was parameterised.
     const lodDistances = animal.lodDistances || COW_LOD_DISTANCES;
-    let targetLOD = distance < lodDistances[1] ? 0 : (distance < lodDistances[2] ? 1 : 2);
+    let targetLOD = distance < lodDistances[2] ? 0 : 2;
     targetLOD = Math.max(targetLOD, currentAnimalMinimumLOD());
 
     const data = animal.mesh.userData;
     if (targetLOD !== data.currentLOD) {
-        animal.lod.levels.forEach((entry, lodIndex) => {
-            entry.object.visible = lodIndex === targetLOD;
+        animal.lod.levels.forEach((entry) => {
+            entry.object.visible = entry.object.userData.lodLevel === targetLOD;
         });
         data.currentLOD = targetLOD;
     }
@@ -2954,8 +2964,9 @@ function updateAnimalMixers(animal, delta, viewCamera = camera) {
     );
     if (distance > animationDistance) return;
 
+    const lodLevels = animal.lodLevels ?? ANIMAL_LOD_LEVELS;
     animal.mixers.forEach((mixer, lodIndex) => {
-        if (lodIndex === targetLOD) {
+        if (lodLevels[lodIndex] === targetLOD) {
             mixer.update(delta);
             return;
         }
@@ -3131,7 +3142,7 @@ function animate() {
     }
     rewardExperience?.update(delta, {
         playerPosition: playerMesh.position,
-        farmBounds: envSettings.sceneFile === SCENES.ORIGINAL_MAIN_MAP ? window.farmBounds : null,
+        farmBounds: isFarmMainScene(envSettings.sceneFile) ? window.farmBounds : null,
         workflow: rewardWorkflowEvidence,
         elapsedTime,
     });

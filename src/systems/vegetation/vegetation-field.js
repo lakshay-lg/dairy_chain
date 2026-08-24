@@ -25,15 +25,12 @@ export const REBUCKET_DISTANCE = 3;
 // a continuous wall rather than a string of separate posts.
 export const SPAN_PRISMS = 3;
 
-// Distances were originally chosen before the generator existed, assuming
-// trees ~7.6 units tall. Built trees actually measure 10.6-14.6 units, so at
-// the old d01=40 a tree still filled roughly a quarter of screen height and
-// the LOD0->LOD1 swap happened in plain view. These values preserve the same
-// ratios between tiers, scaled up so the swap happens further from camera.
+// Near/far distances were derived from the generated plant bounds so the
+// full-detail to distant-proxy swap happens after the silhouette is small.
 export const TIER_SETTINGS = Object.freeze({
-    0: Object.freeze({ variants: 3, wind: true, d01: 70, d12: 140, cull: 260, foliageShadows: true }),
-    1: Object.freeze({ variants: 2, wind: true, d01: 52, d12: 105, cull: 195, foliageShadows: false }),
-    2: Object.freeze({ variants: 2, wind: false, d01: 35, d12: 75, cull: 145, foliageShadows: false }),
+    0: Object.freeze({ variants: 3, wind: true, lod0Distance: 70, cull: 260, foliageShadows: true }),
+    1: Object.freeze({ variants: 2, wind: true, lod0Distance: 52, cull: 195, foliageShadows: false }),
+    2: Object.freeze({ variants: 2, wind: false, lod0Distance: 35, cull: 145, foliageShadows: false }),
 });
 
 // Mirrors selectFacilityMinimumLOD() in systems/environment/facility-lod.js.
@@ -102,9 +99,9 @@ export class VegetationField {
         this.speciesCache = new Map(); // `${speciesId}:${variant}` -> buildSpecies result
         this.buckets = new Map();      // bucketKey -> InstancedMesh
         this.dirty = true;
-        // 'auto' | 'lod0' — see setLodMode(). LOD is opt-in so plant detail
-        // stays consistent unless the user explicitly enables distance tiers.
-        this.lodMode = 'lod0';
+        // 'auto' | 'lod0' — see setLodMode(). Normal gameplay uses the two
+        // distance tiers; the full-detail mode remains a debug A/B override.
+        this.lodMode = 'auto';
         this.lastCamera = new THREE.Vector3(0, 0, 0);
         this.forceRebucket = true;
         this._dummy = new THREE.Object3D();
@@ -227,7 +224,7 @@ export class VegetationField {
         }
         this.buckets.clear();
         for (const built of this.speciesCache.values()) {
-            for (const lod of ['lod0', 'lod1', 'lod2']) {
+            for (const lod of ['lod0', 'lod2']) {
                 built[lod].bark?.dispose();
                 built[lod].foliage?.dispose();
             }
@@ -245,7 +242,7 @@ export class VegetationField {
         return `${Math.floor(x / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)}`;
     }
 
-    // 'auto' = the three distance-driven tiers. 'lod0' = everything still
+    // 'auto' = the two distance-driven tiers. 'lod0' = everything still
     // inside the cull radius renders at full detail. Debug only; not persisted,
     // because it describes how the world is being measured, not what it is.
     setLodMode(mode) {
@@ -262,7 +259,7 @@ export class VegetationField {
     getDebugState() {
         let buckets = 0;
         let drawnInstances = 0;
-        const perLod = [0, 0, 0];
+        const perLod = { 0: 0, 2: 0 };
         for (const mesh of this.buckets.values()) {
             if (mesh.count === 0) continue;
             buckets += 1;
@@ -278,7 +275,6 @@ export class VegetationField {
             // twice — this is a relative gauge, not a headcount.
             drawnInstances,
             atLod0: perLod[0],
-            atLod1: perLod[1],
             atLod2: perLod[2],
         };
     }
@@ -287,7 +283,7 @@ export class VegetationField {
     // instance only demotes to a cheaper tier once it is LOD_HYSTERESIS beyond
     // the boundary, so one sitting on a threshold cannot flutter.
     lodFor(distance, currentLod) {
-        const { d01, d12, cull } = this.settings;
+        const { lod0Distance, cull } = this.settings;
         const slack = 1 + LOD_HYSTERESIS;
         // An already-culled instance (-1) must re-enter at the plain cull
         // distance, while a visible one holds out to cull * slack. That single
@@ -301,11 +297,10 @@ export class VegetationField {
         // too would render the whole map and measure something other than LOD.
         // The suite's culled-count assertion is what catches this being moved.
         if (this.lodMode === 'lod0') return 0;
-        const bound01 = currentLod > 0 ? d01 / slack : d01;
-        const bound12 = currentLod > 1 ? d12 / slack : d12;
-        if (distance <= bound01) return 0;
-        if (distance <= bound12) return 1;
-        return 2;
+        const boundary = currentLod === 2
+            ? lod0Distance / slack
+            : lod0Distance;
+        return distance <= boundary ? 0 : 2;
     }
 
     // Chunked, LOD-aware bucketing: one InstancedMesh per (chunk, species,

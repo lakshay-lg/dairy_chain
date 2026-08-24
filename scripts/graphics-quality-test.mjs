@@ -36,6 +36,16 @@ assert.equal(explicitHigh.detected, 'compatibility');
 assert.equal(GRAPHICS_PRESETS.compatibility.shadows, false);
 assert.equal(GRAPHICS_PRESETS.compatibility.simpleSky, true);
 assert.equal(GRAPHICS_PRESETS.compatibility.targetFps, 30);
+assert.deepEqual(
+    [...new Set(Object.values(GRAPHICS_PRESETS).map((preset) => preset.animalMinimumLOD))].sort(),
+    [0, 2],
+);
+assert.deepEqual(
+    [...new Set(Object.values(GRAPHICS_PRESETS).map((preset) => preset.facilityMinimumLOD))].sort(),
+    [0, 2],
+);
+assert.equal(GRAPHICS_PRESETS.medium.animalMinimumLOD, 0);
+assert.equal(GRAPHICS_PRESETS.medium.facilityMinimumLOD, 0);
 assert.equal(GRAPHICS_PRESETS.high.shadows, true);
 assert.equal(GRAPHICS_PRESETS.high.shadowMapSize, 2048);
 assert.equal(GRAPHICS_PRESETS.high.vegetationScale, 1);

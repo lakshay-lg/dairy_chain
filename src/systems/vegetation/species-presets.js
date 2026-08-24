@@ -5,7 +5,7 @@
 // One algorithm cannot honestly cover both an oak and a cattail, so there are
 // six; they share every helper and differ only in how anchors are laid out.
 //
-// `budget` is [lod0, lod1, lod2] triangle CAPS, asserted by the test suite. They
+// `budget` is [lod0, lod2] triangle CAPS, asserted by the test suite. They
 // are ceilings, not targets — coming in under is fine and desirable.
 //
 // `sway` is the wind coefficient for this species, 0 = rigid. It scales the
@@ -23,7 +23,7 @@ export const SPECIES_PRESETS = Object.freeze({
         canopy: { clusters: 8, radius: [1.0, 1.65], spread: 1.9, rise: [0.5, 1.0], detail: 1 },
         bark: { top: 0x6b5238, bottom: 0x4a3928 },
         foliage: { top: 0x74a842, bottom: 0x33562a },
-        budget: [1800, 550, 90], collider: { radiusScale: 1.15 },
+        budget: [1800, 90], collider: { radiusScale: 1.15 },
         boundsMax: { radius: 4.5, height: 12.8 }, sway: 0.09,
     },
     conifer: {
@@ -33,7 +33,7 @@ export const SPECIES_PRESETS = Object.freeze({
         canopy: { clusters: 6, radius: [0.85, 1.6], spread: 0.55, rise: [0.25, 0.98], detail: 0, cone: true },
         bark: { top: 0x5a4530, bottom: 0x3d2f20 },
         foliage: { top: 0x2f5d3a, bottom: 0x1e3f27 },
-        budget: [900, 300, 60], collider: { radiusScale: 1.1 },
+        budget: [900, 60], collider: { radiusScale: 1.1 },
         boundsMax: { radius: 3.4, height: 10.9 }, sway: 0.045,
     },
     birch: {
@@ -43,7 +43,7 @@ export const SPECIES_PRESETS = Object.freeze({
         canopy: { clusters: 8, radius: [0.8, 1.35], spread: 1.5, rise: [0.55, 1.0], detail: 1 },
         bark: { top: 0xd8d2c4, bottom: 0xa9a293 },
         foliage: { top: 0x8cbf52, bottom: 0x4a7a30 },
-        budget: [1400, 450, 80], collider: { radiusScale: 1.2 },
+        budget: [1400, 80], collider: { radiusScale: 1.2 },
         boundsMax: { radius: 3.9, height: 14.6 }, sway: 0.12,
     },
     shrub: {
@@ -53,7 +53,7 @@ export const SPECIES_PRESETS = Object.freeze({
         canopy: { clusters: 5, radius: [0.42, 0.7], spread: 0.55, rise: [0.1, 0.7], detail: 1 },
         bark: { top: 0x54452f, bottom: 0x3d3222 },
         foliage: { top: 0x5f9440, bottom: 0x355926 },
-        budget: [500, 300, 40], collider: null,
+        budget: [500, 40], collider: null,
         boundsMax: { radius: 1.2, height: 1.3 }, sway: 0.16,
     },
     floweringBush: {
@@ -66,7 +66,7 @@ export const SPECIES_PRESETS = Object.freeze({
         canopy: { clusters: 5, radius: [0.36, 0.62], spread: 0.5, rise: [0.1, 0.75], detail: 1 },
         bark: { top: 0x54452f, bottom: 0x3d3222 },
         foliage: { top: 0xd07fae, bottom: 0x3a6029 },
-        budget: [600, 300, 45], collider: null,
+        budget: [600, 45], collider: null,
         boundsMax: { radius: 1.1, height: 1.2 }, sway: 0.16,
     },
     fern: {
@@ -75,7 +75,7 @@ export const SPECIES_PRESETS = Object.freeze({
         canopy: { clusters: 9, radius: [0.34, 0.58], spread: 0.12, rise: [0.0, 0.3], detail: 0, arch: 0.75, width: 0.11 },
         bark: null,
         foliage: { top: 0x6fae4a, bottom: 0x3c6b28 },
-        budget: [350, 120, 30], collider: null,
+        budget: [350, 30], collider: null,
         boundsMax: { radius: 0.5, height: 0.2 }, sway: 0.22,
     },
     willow: {
@@ -85,7 +85,7 @@ export const SPECIES_PRESETS = Object.freeze({
         canopy: { clusters: 6, radius: [1.1, 1.7], spread: 2.1, rise: [0.6, 1.0], detail: 1, droop: { count: 22, segments: 4, length: [1.4, 2.6], sides: 3, width: 0.06 } },
         bark: { top: 0x6a5a42, bottom: 0x46392a },
         foliage: { top: 0x9cbf63, bottom: 0x5c7f3c },
-        budget: [2200, 700, 110], collider: { radiusScale: 1.15 },
+        budget: [2200, 110], collider: { radiusScale: 1.15 },
         boundsMax: { radius: 5.9, height: 10.1 }, sway: 0.15,
     },
     cattails: {
@@ -94,7 +94,7 @@ export const SPECIES_PRESETS = Object.freeze({
         canopy: { clusters: 7, radius: [0.9, 1.5], spread: 0.16, rise: [0.0, 0.2], detail: 0, arch: 0.25, width: 0.055, vertical: true },
         bark: null,
         foliage: { top: 0x93a95c, bottom: 0x5d6b34 },
-        budget: [250, 90, 24], collider: null,
+        budget: [250, 24], collider: null,
         boundsMax: { radius: 0.4, height: 1.4 }, sway: 0.24,
     },
     deadTree: {
@@ -104,7 +104,7 @@ export const SPECIES_PRESETS = Object.freeze({
         canopy: null,
         bark: { top: 0x6f6355, bottom: 0x4a4238 },
         foliage: null,
-        budget: [700, 240, 50], collider: { radiusScale: 1.15 },
+        budget: [700, 50], collider: { radiusScale: 1.15 },
         boundsMax: { radius: 3.4, height: 8.6 }, sway: 0,
     },
     stump: {
@@ -113,7 +113,7 @@ export const SPECIES_PRESETS = Object.freeze({
         branches: null, canopy: null,
         bark: { top: 0x6f6355, bottom: 0x463f34 },
         foliage: null,
-        budget: [200, 70, 30], collider: null,
+        budget: [200, 30], collider: null,
         boundsMax: { radius: 0.7, height: 0.8 }, sway: 0,
     },
     fallenLog: {
@@ -122,7 +122,7 @@ export const SPECIES_PRESETS = Object.freeze({
         branches: null, canopy: null,
         bark: { top: 0x655a4a, bottom: 0x413a30 },
         foliage: null,
-        budget: [260, 90, 24], collider: null,
+        budget: [260, 24], collider: null,
         boundsMax: { radius: 2.1, height: 0.8 }, sway: 0,
     },
     hedgeSegment: {
@@ -132,7 +132,7 @@ export const SPECIES_PRESETS = Object.freeze({
         canopy: { clusters: 5, radius: [0.5, 0.66], spread: 1.5, rise: [0.35, 0.8], detail: 1, along: 2.2 },
         bark: { top: 0x4a3c2a, bottom: 0x352b1e },
         foliage: { top: 0x4f8036, bottom: 0x2c4a20 },
-        budget: [440, 300, 36],
+        budget: [440, 36],
         // A hedge is a wall, not a trunk: its blocking extent is the canopy's
         // run (`canopy.along`), not the token 0.06 stem `buildSkeleton` needs
         // as a foliage anchor. `span` tells vegetation-field.js's

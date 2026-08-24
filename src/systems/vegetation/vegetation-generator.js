@@ -12,7 +12,7 @@
 
 import * as THREE from 'three';
 
-export const LOD_COUNT = 3;
+export const VEGETATION_LOD_LEVELS = Object.freeze([0, 2]);
 
 // mulberry32. Deterministic and seedable, which is the whole requirement:
 // re-running a build with a stored seed must reproduce the authored world.
@@ -237,16 +237,10 @@ function buildSkeleton(sink, preset, rng, scale) {
 // LOD0. Cheaper to write than a simplifier, and cluster/branch layout is
 // re-solved for the smaller budget instead of being approximated — which is
 // what keeps the silhouette readable at LOD2.
-const LOD_SCALES = [
-    { detail: 1.0, branch: 1.0, cluster: 1.0, radius: 1.0, height: 1.0, blobDetail: 0 },
-    // blobDetail 0 (was -1): dropping cluster count AND per-blob detail in the
-    // same step made LOD0->LOD1 read as a pop (measured broadleaf 857->144
-    // triangles, a 6x collapse). LOD1 now sheds only cluster count and keeps
-    // full-detail blobs; LOD2 still drops detail, since it is far enough away
-    // that coarseness there does not read as a swap.
-    { detail: 0.5, branch: 0.5, cluster: 0.55, radius: 1.05, height: 1.0, blobDetail: 0 },
-    { detail: 0.34, branch: 0.0, cluster: 0.28, radius: 1.15, height: 1.0, blobDetail: -1 },
-];
+const LOD_SCALES = Object.freeze({
+    0: Object.freeze({ detail: 1.0, branch: 1.0, cluster: 1.0, radius: 1.0, height: 1.0, blobDetail: 0 }),
+    2: Object.freeze({ detail: 0.34, branch: 0.0, cluster: 0.28, radius: 1.15, height: 1.0, blobDetail: -1 }),
+});
 
 function buildStump(barkSink, preset, rng, scale) {
     return buildSkeleton(barkSink, preset, rng, scale);
@@ -291,9 +285,9 @@ export function buildSpecies(preset, seed) {
     let maxHeight = 0;
     let trunkRadius = preset.trunk ? preset.trunk.baseRadius : 0;
 
-    for (let lod = 0; lod < LOD_COUNT; lod += 1) {
-        // Re-seeded identically per LOD so the three tiers describe the same
-        // individual plant rather than three unrelated ones.
+    for (const lod of VEGETATION_LOD_LEVELS) {
+        // Re-seeded identically per LOD so both tiers describe the same
+        // individual plant rather than unrelated ones.
         const rng = makeRng(seed);
         const scale = LOD_SCALES[lod];
         const barkSink = new MeshSink();
@@ -312,7 +306,7 @@ export function buildSpecies(preset, seed) {
 
     // Bounds come from measured geometry, not from the preset, so boundsMax
     // stays an assertion rather than a self-fulfilling declaration.
-    for (const lod of ['lod0', 'lod1', 'lod2']) {
+    for (const lod of ['lod0', 'lod2']) {
         for (const part of ['bark', 'foliage']) {
             const geo = result[lod][part];
             if (!geo) continue;
@@ -466,8 +460,8 @@ function buildFoliage(sink, preset, rng, scale, skeleton) {
             Math.max(anchor.sway, preset.sway > 0 ? 0.35 : 0), spec.cone ? 0.62 : 0.86);
     }
 
-    // Willow's drooping fronds. They are what makes a willow a willow, so they
-    // are worth their triangles; LOD1 halves them and LOD2 drops them entirely.
+    // Willow's drooping fronds define the close silhouette; the distant proxy
+    // drops them entirely.
     const droop = spec.droop;
     if (droop && scale.branch > 0) {
         const count = Math.max(0, Math.round(droop.count * scale.branch));

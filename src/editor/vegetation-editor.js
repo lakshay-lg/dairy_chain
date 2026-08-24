@@ -18,14 +18,14 @@ export const VEGETATION_DEFAULTS = Object.freeze({
     maxSlope: 32,
     snapToGround: true,
     avoidPaths: true,
-    lodMode: 'lod0',
+    lodMode: 'auto',
 });
 
-// Debug LOD override. 'auto' runs the three distance-driven tiers; 'lod0'
+// Debug LOD override. 'auto' runs the two distance-driven tiers; 'lod0'
 // forces everything inside the cull radius to full detail, so the cost of the
 // LOD system can be measured by toggling between them.
 export const LOD_MODE_OPTIONS = Object.freeze({
-    'Auto (3 tiers)': 'auto',
+    'Auto (LOD0 + LOD2)': 'auto',
     'LOD0 only (no LOD)': 'lod0',
 });
 
@@ -171,7 +171,7 @@ export class VegetationEditor {
     // Also forces every instance to LOD0 for the duration of the export.
     // Left alone, the exported buckets would be whatever the last rebucket()
     // produced for the editor's camera: instances beyond `cull` are absent
-    // from the scene graph entirely, and mid-range ones sit at LOD1/LOD2 —
+    // from the scene graph entirely, and distant ones sit at LOD2 —
     // so exporting from a typical editing viewpoint would silently drop
     // distant plants and downgrade the rest.
     beginExport() {
@@ -190,7 +190,8 @@ export class VegetationEditor {
         const originalSettings = field.settings;
         field.settings = {
             ...originalSettings,
-            d01: FULL_DETAIL_DISTANCE, d12: FULL_DETAIL_DISTANCE, cull: FULL_DETAIL_DISTANCE,
+            lod0Distance: FULL_DETAIL_DISTANCE,
+            cull: FULL_DETAIL_DISTANCE,
         };
         field.forceRebucket = true;
         field.rebucket();

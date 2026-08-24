@@ -13,6 +13,7 @@
     "test:collision": "node scripts/collision-test.mjs",
     "test:buddy": "node scripts/buddy-test.mjs",
     "test:graphics": "node scripts/graphics-quality-test.mjs",
+    "test:lod": "node scripts/lod-policy-test.mjs",
     "test:billboards": "node scripts/billboard-visibility-test.mjs",
     "test:crops": "node scripts/crop-performance-test.mjs",
     "test:mobile": "node scripts/mobile-smoke.mjs",

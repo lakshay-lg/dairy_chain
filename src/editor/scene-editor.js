@@ -597,7 +597,7 @@ export class SceneEditor {
             return;
         }
         this.settings.vegetationPlaced = state.instances;
-        this.settings.vegetationDrawn = `${state.buckets} buckets · LOD ${state.atLod0}/${state.atLod1}/${state.atLod2}`;
+        this.settings.vegetationDrawn = `${state.buckets} buckets · LOD0 ${state.atLod0} / LOD2 ${state.atLod2}`;
     }
 
     syncSettingsFromRiverData() {
