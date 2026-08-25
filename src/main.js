@@ -34,6 +34,12 @@ import {
     resolveStylization,
 } from './core/graphics-quality.js';
 import { PlayerMotion } from './core/player-motion.js';
+import {
+    GAMEPLAY_ACTIVITY_RADIUS,
+    isTransitWorkflowState,
+    isWithinActivityRadius,
+    selectInteriorWorkflow,
+} from './core/gameplay-activation.js';
 import { EditorViewport } from './editor/editor-viewport.js';
 import { SceneEditor } from './editor/scene-editor.js';
 import { WeatherSystem, CONDITIONS } from './systems/environment/weather.js';
@@ -259,7 +265,11 @@ if (savedState && savedState.pos) {
 }
 scene.add(playerMesh);
 
-const worker = new RiggedCharacter({ name: 'MilkRunWorker', profile: 'worker' });
+const worker = new RiggedCharacter({
+    name: 'MilkRunWorker',
+    profile: 'worker',
+    castShadow: false,
+});
 const workerMesh = worker.group;
 workerMesh.position.copy(playerMesh.position);
 scene.add(workerMesh);
@@ -321,6 +331,62 @@ let isGrounded = true;
 let worldCollider = null;
 const controller = new CapsuleController({ radius: 0.4, height: 1.8, centerOffset: 1.0 });
 const keys = { w: false, a: false, s: false, d: false, space: false, shift: false };
+
+// Animated meshes cannot share the deliberately low-rate environment shadow
+// map without leaving a stale silhouette behind them. This small contact patch
+// follows the logical player every frame, costs one unlit draw, and remains at
+// the last confirmed ground height while the player jumps.
+const PLAYER_CONTACT_SHADOW_OPACITY = 0.24;
+const playerContactShadowMaterial = new THREE.MeshBasicMaterial({
+    color: 0x101419,
+    transparent: true,
+    opacity: PLAYER_CONTACT_SHADOW_OPACITY,
+    depthTest: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+});
+const playerContactShadow = new THREE.Mesh(
+    new THREE.CircleGeometry(0.62, 20),
+    playerContactShadowMaterial,
+);
+playerContactShadow.name = 'Player_ContactShadow';
+playerContactShadow.rotation.x = -Math.PI / 2;
+playerContactShadow.scale.set(0.72, 1.08, 1);
+playerContactShadow.castShadow = false;
+playerContactShadow.receiveShadow = false;
+playerContactShadow.userData.ignoreCollision = true;
+playerContactShadow.userData.ignoreEditorSelection = true;
+scene.add(playerContactShadow);
+
+let playerContactGroundY = playerCollider.position.y - controller.centerOffset;
+
+function updatePlayerContactShadow(waterSubmerge = 0) {
+    const feetY = playerCollider.position.y - controller.centerOffset;
+    if (
+        isGrounded ||
+        !Number.isFinite(playerContactGroundY) ||
+        Math.abs(feetY - playerContactGroundY) > 6
+    ) {
+        playerContactGroundY = feetY;
+    }
+
+    const groundDistance = Math.abs(feetY - playerContactGroundY);
+    const airborneFade = 1 - THREE.MathUtils.smoothstep(groundDistance, 0.08, 1.8);
+    const waterFade = 1 - THREE.MathUtils.smoothstep(Math.max(0, waterSubmerge), 0.15, 0.75);
+    const opacity = PLAYER_CONTACT_SHADOW_OPACITY * airborneFade * waterFade;
+
+    playerContactShadow.position.set(
+        playerCollider.position.x,
+        playerContactGroundY + 0.018,
+        playerCollider.position.z,
+    );
+    playerContactShadowMaterial.opacity = opacity;
+    playerContactShadow.visible = opacity > 0.004;
+}
 
 const avatarCustomizer = new AvatarCustomizer({
     avatar: playerAvatar,
@@ -1504,6 +1570,37 @@ const MAIN_MAP_FACILITIES = Object.freeze([
     }),
 ]);
 
+// Facility placement markers exist in every supported main-map variant and are
+// stable for the lifetime of that environment. Cache their world positions once
+// so director activation never performs recursive scene-name searches per frame.
+const exteriorGameplayCenters = new Map();
+
+function cacheExteriorGameplayCenters(root) {
+    exteriorGameplayCenters.clear();
+    if (!root) return;
+    root.updateMatrixWorld(true);
+    for (const facility of MAIN_MAP_FACILITIES) {
+        const marker = root.getObjectByName(facility.markerName);
+        if (!marker) continue;
+        exteriorGameplayCenters.set(
+            facility.id,
+            marker.getWorldPosition(new THREE.Vector3()),
+        );
+    }
+}
+
+function isPlayerNearExteriorSite(siteId, playerPosition) {
+    const center = exteriorGameplayCenters.get(siteId);
+    // Missing authoring data must not deadlock a workflow, so the conservative
+    // fallback keeps that subsystem eligible.
+    if (!center) return true;
+    return isWithinActivityRadius(
+        playerPosition,
+        center,
+        GAMEPLAY_ACTIVITY_RADIUS[siteId],
+    );
+}
+
 const pendingCows = [];
 
 // Load one shared template for each authored cow LOD. SkeletonUtils clones the
@@ -1584,6 +1681,9 @@ let dcExteriorWorkflowDirector = null;
 let dcInteriorWorkflowDirector = null;
 let farmLifeDirector = null;
 let regionalFruitOrchard = null;
+let facilityUpdateAccumulator = 0;
+let rewardUpdateAccumulator = 0;
+let farmLifeActiveThisFrame = false;
 const originalSceneCropFields = new Map();
 const cropLodCameraPosition = new THREE.Vector3();
 let cropLodUpdateTimer = 0;
@@ -1599,6 +1699,109 @@ let exteriorSceneFile = DEFAULT_SCENE;
 const capturesExternalOverlayInput = () => Boolean(
     avatarCustomizer.isOpen || sceneEditor?.capturesInput()
 );
+
+function updateActiveGameplayDirectors(delta, playerPosition) {
+    const transitionState = interiorTransition?.state ?? 'exterior';
+    const interiorWorkflow = selectInteriorWorkflow(
+        transitionState,
+        interiorTransition?.activeId,
+    );
+
+    // Exactly one interior workflow is eligible. Transition states intentionally
+    // update none: input and movement are locked while environments swap.
+    if (interiorWorkflow === 'mccProcess') {
+        mccProcessDirector?.update(delta, playerPosition);
+        return;
+    }
+    if (interiorWorkflow === 'mppInterior') {
+        mppInteriorWorkflowDirector?.update(delta, playerPosition);
+        return;
+    }
+    if (interiorWorkflow === 'dcInterior') {
+        dcInteriorWorkflowDirector?.update(delta, playerPosition);
+        return;
+    }
+    if (transitionState !== 'exterior') return;
+
+    const nearMcc = isPlayerNearExteriorSite('MCC', playerPosition);
+    const nearMpp = isPlayerNearExteriorSite('MPP', playerPosition);
+    const nearDc = isPlayerNearExteriorSite('COLD_STORAGE', playerPosition);
+
+    // Parked/waiting vehicles are site-scoped. Once a route begins it keeps
+    // advancing even if the player falls behind, preserving delivery semantics.
+    if (
+        nearMcc ||
+        nearMpp ||
+        isTransitWorkflowState('mccDispatch', mccDispatchDirector?.state)
+    ) mccDispatchDirector?.update(delta, playerPosition);
+
+    if (nearMpp) mppExteriorWorkflowDirector?.update(delta, playerPosition);
+
+    if (
+        nearMpp ||
+        isTransitWorkflowState('mppDispatch', mppDispatchDirector?.state)
+    ) mppDispatchDirector?.update(delta, playerPosition);
+
+    // A DC delivery travels all the way to the city. Keep only that active route
+    // alive away from the facility; idle unloaders remain paused off-site.
+    const deliveryInTransit = Boolean(
+        dcExteriorWorkflowDirector?.deliveryDeparted &&
+        !dcExteriorWorkflowDirector?.deliveryReachedCity,
+    );
+    if (nearDc || deliveryInTransit) {
+        dcExteriorWorkflowDirector?.update(delta, playerPosition);
+    }
+}
+
+function resolveActivePlayerDynamicCollisions(current, previous) {
+    const transitionState = interiorTransition?.state ?? 'exterior';
+    const interiorWorkflow = selectInteriorWorkflow(
+        transitionState,
+        interiorTransition?.activeId,
+    );
+
+    // Interior collision is mutually exclusive by construction. This replaces
+    // seven optional resolver calls with one direct branch.
+    if (interiorWorkflow === 'mccProcess') {
+        return mccProcessDirector?.resolvePlayerCollision(current, previous) ?? false;
+    }
+    if (interiorWorkflow === 'mppInterior') {
+        return mppInteriorWorkflowDirector?.resolvePlayerCollision(current, previous) ?? false;
+    }
+    if (interiorWorkflow === 'dcInterior') {
+        return dcInteriorWorkflowDirector?.resolvePlayerCollision(current, previous) ?? false;
+    }
+    if (transitionState !== 'exterior') return false;
+
+    // Moving vehicles get a constant-time centre-distance broad phase before
+    // their three-circle body resolver is allowed to allocate obstacle records.
+    if (
+        mccDispatchDirector?.isPlayerNearVehicle(current) &&
+        mccDispatchDirector.resolvePlayerCollision(current, previous)
+    ) return true;
+    if (
+        mppDispatchDirector?.isPlayerNearVehicle(current) &&
+        mppDispatchDirector.resolvePlayerCollision(current, previous)
+    ) return true;
+
+    if (
+        isPlayerNearExteriorSite('MPP', current) &&
+        mppExteriorWorkflowDirector?.resolvePlayerCollision(current, previous)
+    ) return true;
+
+    const nearDcSite = isPlayerNearExteriorSite('COLD_STORAGE', current);
+    if (
+        (nearDcSite || dcExteriorWorkflowDirector?.hasDynamicObstacleNear(current)) &&
+        dcExteriorWorkflowDirector?.resolvePlayerCollision(current, previous)
+    ) return true;
+
+    if (
+        farmLifeDirector?.isPlayerNearActivity(current, 10) &&
+        farmLifeDirector.resolvePlayerCollision(current, previous)
+    ) return true;
+
+    return false;
+}
 
 function cropPopulationForProfile(profile = activeGraphicsProfile) {
     return allocateCropPopulation(
@@ -1692,6 +1895,34 @@ window.getDCExteriorWorkflowState = () => dcExteriorWorkflowDirector?.getDebugSt
 window.getDCInteriorWorkflowState = () => dcInteriorWorkflowDirector?.getDebugState() ?? null;
 window.getFarmLifeState = () => farmLifeDirector?.getDebugState() ?? null;
 window.getRegionalFruitOrchardState = () => regionalFruitOrchard?.getDebugState() ?? null;
+window.getGameplayActivationState = () => {
+    const transitionState = interiorTransition?.state ?? 'exterior';
+    const near = {
+        mcc: transitionState === 'exterior' && isPlayerNearExteriorSite('MCC', playerMesh.position),
+        mpp: transitionState === 'exterior' && isPlayerNearExteriorSite('MPP', playerMesh.position),
+        dc: transitionState === 'exterior' && isPlayerNearExteriorSite('COLD_STORAGE', playerMesh.position),
+        farm: farmLifeActiveThisFrame,
+    };
+    return {
+        transitionState,
+        activeInteriorId: interiorTransition?.activeId ?? null,
+        selectedInteriorWorkflow: selectInteriorWorkflow(
+            transitionState,
+            interiorTransition?.activeId,
+        ),
+        near,
+        transit: {
+            mccDispatch: isTransitWorkflowState('mccDispatch', mccDispatchDirector?.state),
+            mppDispatch: isTransitWorkflowState('mppDispatch', mppDispatchDirector?.state),
+            dcDelivery: Boolean(
+                dcExteriorWorkflowDirector?.deliveryDeparted &&
+                !dcExteriorWorkflowDirector?.deliveryReachedCity,
+            ),
+        },
+        facilityUpdateHz: 10,
+        rewardUpdateHz: 10,
+    };
+};
 window.talkToGrassFarmer = () => farmLifeDirector?.talkToCaretaker() ?? false;
 window.setMCCProcessTimeScale = (value) => mccProcessDirector?.setTimeScale(value) ?? null;
 window.setMCCDispatchTimeScale = (value) => mccDispatchDirector?.setTimeScale(value) ?? null;
@@ -1994,6 +2225,10 @@ function attachSceneEditor(sceneId, root) {
 // the loader caches source scenes and they are reused across loads.
 function disposeCurrentEnvironment() {
     colliderDebugOverlay.clear();
+    exteriorGameplayCenters.clear();
+    facilityUpdateAccumulator = 0;
+    rewardUpdateAccumulator = 0;
+    farmLifeActiveThisFrame = false;
     playerMotion.reset();
     rewardExperience?.detachMap();
     disposeOriginalSceneCrops();
@@ -2055,6 +2290,7 @@ function loadScene(filename) {
     loader.load(filename, (gltf) => {
             if (requestedLoad !== sceneLoadToken) return;
             currentBgScene = gltf.scene;
+            cacheExteriorGameplayCenters(currentBgScene);
 
             // Fix texture filtering on the floor (and other meshes) so they don't blur at grazing angles
             const maxAnisotropy = Math.min(
@@ -3232,16 +3468,16 @@ function animate() {
     // transition is running.
     if (facilitySystem && interiorTransition?.state === 'exterior') {
         facilitySystem.setCamera(renderCamera);
-        facilitySystem.update(delta);
+        facilityUpdateAccumulator += delta;
+        if (facilityUpdateAccumulator >= 0.1) {
+            facilitySystem.update(Math.min(facilityUpdateAccumulator, 0.25));
+            facilityUpdateAccumulator = 0;
+        }
+    } else {
+        facilityUpdateAccumulator = 0;
     }
     interiorTransition?.update(playerMesh.position, delta);
-    mccProcessDirector?.update(delta, playerMesh.position);
-    mccDispatchDirector?.update(delta, playerMesh.position);
-    mppExteriorWorkflowDirector?.update(delta, playerMesh.position);
-    mppInteriorWorkflowDirector?.update(delta, playerMesh.position);
-    mppDispatchDirector?.update(delta, playerMesh.position);
-    dcExteriorWorkflowDirector?.update(delta, playerMesh.position);
-    dcInteriorWorkflowDirector?.update(delta, playerMesh.position);
+    updateActiveGameplayDirectors(delta, playerMesh.position);
     if (colliderDebugOverlay.enabled) {
         refreshColliderDebugSettings(
             colliderDebugOverlay.update(getActiveEnvironmentRoot(), delta),
@@ -3257,12 +3493,16 @@ function animate() {
         };
         refreshRewardDebugSettings();
     }
-    rewardExperience?.update(delta, {
-        playerPosition: playerMesh.position,
-        farmBounds: isFarmMainScene(envSettings.sceneFile) ? window.farmBounds : null,
-        workflow: rewardWorkflowEvidence,
-        elapsedTime,
-    });
+    rewardUpdateAccumulator += delta;
+    if (rewardUpdateAccumulator >= 0.1) {
+        rewardExperience?.update(Math.min(rewardUpdateAccumulator, 0.25), {
+            playerPosition: playerMesh.position,
+            farmBounds: isFarmMainScene(envSettings.sceneFile) ? window.farmBounds : null,
+            workflow: rewardWorkflowEvidence,
+            elapsedTime,
+        });
+        rewardUpdateAccumulator = 0;
+    }
     updateOriginalCropLods(renderCamera, delta);
     
     // --- Update VFX ---
@@ -3362,7 +3602,16 @@ function animate() {
     });
 
     for (const animal of activeAnimals) updateAnimalMixers(animal, delta, renderCamera);
-    farmLifeDirector?.update(delta, playerMesh.position, [{ position: buddyRoot.position, radius: 0.32 }]);
+    farmLifeActiveThisFrame = Boolean(
+        interiorTransition?.state === 'exterior' &&
+        farmLifeDirector?.isPlayerNearActivity(
+            playerMesh.position,
+            GAMEPLAY_ACTIVITY_RADIUS.FARM_PADDING,
+        ),
+    );
+    if (farmLifeActiveThisFrame) {
+        farmLifeDirector.update(delta, playerMesh.position, [{ position: buddyRoot.position, radius: 0.32 }]);
+    }
 
     // --- Player Movement ---
     // movementDelta was prepared above from the smoothed horizontal velocity.
@@ -3380,48 +3629,11 @@ function animate() {
         playerCollider.position.copy(playerMesh.position);
     }
 
-    const hitInteriorActor = mccProcessDirector?.resolvePlayerCollision(
+    const hitDynamicActor = resolveActivePlayerDynamicCollisions(
         playerCollider.position,
         playerPositionBeforeDynamicCollision,
-    ) ?? false;
-    const hitDispatchTanker = mccDispatchDirector?.resolvePlayerCollision(
-        playerCollider.position,
-        playerPositionBeforeDynamicCollision,
-    ) ?? false;
-    const hitMPPExteriorActor = mppExteriorWorkflowDirector?.resolvePlayerCollision(
-        playerCollider.position,
-        playerPositionBeforeDynamicCollision,
-    ) ?? false;
-    const hitMPPInteriorActor = mppInteriorWorkflowDirector?.resolvePlayerCollision(
-        playerCollider.position,
-        playerPositionBeforeDynamicCollision,
-    ) ?? false;
-    const hitMPPDispatchTruck = mppDispatchDirector?.resolvePlayerCollision(
-        playerCollider.position,
-        playerPositionBeforeDynamicCollision,
-    ) ?? false;
-    const hitDCExteriorActor = dcExteriorWorkflowDirector?.resolvePlayerCollision(
-        playerCollider.position,
-        playerPositionBeforeDynamicCollision,
-    ) ?? false;
-    const hitDCInteriorActor = dcInteriorWorkflowDirector?.resolvePlayerCollision(
-        playerCollider.position,
-        playerPositionBeforeDynamicCollision,
-    ) ?? false;
-    const hitFarmLifeActor = farmLifeDirector?.resolvePlayerCollision(
-        playerCollider.position,
-        playerPositionBeforeDynamicCollision,
-    ) ?? false;
-    if (
-        hitInteriorActor
-        || hitDispatchTanker
-        || hitMPPExteriorActor
-        || hitMPPInteriorActor
-        || hitMPPDispatchTruck
-        || hitDCExteriorActor
-        || hitDCInteriorActor
-        || hitFarmLifeActor
-    ) {
+    );
+    if (hitDynamicActor) {
         playerMotion.velocity.x = 0;
         playerMotion.velocity.z = 0;
     }
@@ -3435,11 +3647,14 @@ function animate() {
     const buddyFrame = buddyController.update(delta, {
         paused: editorCapturesInput || interiorTransition?.locked,
     });
-    if (farmLifeDirector?.resolveNpcCollision(
-        buddyRoot.position,
-        buddyPositionBeforeDynamicCollision,
-        0.32,
-    )) {
+    if (
+        farmLifeDirector?.isPlayerNearActivity(buddyRoot.position, 10) &&
+        farmLifeDirector.resolveNpcCollision(
+            buddyRoot.position,
+            buddyPositionBeforeDynamicCollision,
+            0.32,
+        )
+    ) {
         buddyController.motion.reset();
         buddyFrame.animation = 'Idle';
     }
@@ -3467,6 +3682,7 @@ function animate() {
         authoredWaterActive,
     });
     originalPlayerVisual.position.y = -playerWaterSubmerge;
+    updatePlayerContactShadow(playerWaterSubmerge);
 
     // Sync alternate character visuals to the original player root.
     workerMesh.position.copy(playerMesh.position);

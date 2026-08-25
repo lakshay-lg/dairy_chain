@@ -5,10 +5,11 @@ import { createStaticServer } from './dev-server.mjs';
 
 const mainSource = fs.readFileSync('src/main.js', 'utf8');
 assert(mainSource.includes("{ species: 'calf', clearance: 4.5 }"), 'the main pasture must spawn calves');
-assert(mainSource.includes('farmLifeDirector?.resolvePlayerCollision'), 'farm animals must block the player');
+assert(mainSource.includes('farmLifeDirector.resolvePlayerCollision'), 'farm animals must block the player');
+assert(mainSource.includes('farmLifeDirector?.isPlayerNearActivity'), 'farm collision must use a location broad phase');
 assert(mainSource.includes("role: 'caretaker'"), 'the grass-farm caretaker must be present');
 assert(mainSource.includes("role: 'farm'"), 'the main-farm worker must be present');
-assert(mainSource.includes("buildFarmOnPlane('rice', '#7db543', '#c1ad45', 2500"), 'the original rice field must remain intact');
+assert(mainSource.includes("buildFarmOnPlane('rice', '#7db543', '#c1ad45', farm3Plane"), 'the original rice field must remain intact');
 assert(!mainSource.includes("buildFarmOnPlane('pasture'"), 'the rice field must not be replaced by a pasture layer');
 
 const server = createStaticServer(process.cwd());

@@ -253,6 +253,15 @@ export class MCCDispatchDirector {
         }));
     }
 
+    isPlayerNearVehicle(position, padding = 8) {
+        if (!this.tanker?.parent || this.disposed || !position) return false;
+        this.tanker.getWorldPosition(_world);
+        const radius = Math.max(0, Number(padding) || 0);
+        const dx = position.x - _world.x;
+        const dz = position.z - _world.z;
+        return dx * dx + dz * dz <= radius * radius;
+    }
+
     resolvePlayerCollision(current, previous) {
         if (!this.tanker || this.disposed) return false;
         return resolveCircleMovementXZ(current, previous, this.tankerObstacles(), PLAYER_RADIUS);

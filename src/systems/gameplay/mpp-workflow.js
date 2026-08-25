@@ -1991,6 +1991,15 @@ export class MPPDispatchDirector {
         }));
     }
 
+    isPlayerNearVehicle(position, padding = 8) {
+        if (!this.truck?.parent || this.disposed || !position) return false;
+        this.truck.getWorldPosition(_world);
+        const radius = Math.max(0, Number(padding) || 0);
+        const dx = position.x - _world.x;
+        const dz = position.z - _world.z;
+        return dx * dx + dz * dz <= radius * radius;
+    }
+
     resolvePlayerCollision(current, previous) {
         if (!this.truck || this.disposed) return false;
         return resolveCircleMovementXZ(current, previous, this.truckObstacles(), PLAYER_RADIUS);

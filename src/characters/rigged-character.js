@@ -175,7 +175,7 @@ function addHeadFeatures(character) {
         hair.name = `${character.group.name}_Hair`;
         hair.position.fromArray(layout.hairPosition);
         hair.scale.fromArray(layout.hairScale);
-        hair.castShadow = true;
+        hair.castShadow = character.castShadow;
         group.add(hair);
     }
 
@@ -223,6 +223,8 @@ export class RiggedCharacter {
         depthScale = 1,
         initialAnimation = 'Idle',
         features = false,
+        castShadow = true,
+        receiveShadow = true,
     } = {}) {
         const selectedProfile = typeof profile === 'string' ? CHARACTER_PROFILES[profile] : profile;
         this.variant = normalizeVariant(selectedProfile?.variant ?? variant);
@@ -247,6 +249,8 @@ export class RiggedCharacter {
         this.disposed = false;
         this.requestedAnimation = initialAnimation;
         this.features = features;
+        this.castShadow = castShadow;
+        this.receiveShadow = receiveShadow;
         this.currentAnimation = null;
         this.loadError = null;
         this.loadPromise = this.load();
@@ -262,8 +266,8 @@ export class RiggedCharacter {
                 object.userData.ignoreCollision = true;
                 object.userData.ignoreEditorSelection = true;
                 if (!object.isMesh) return;
-                object.castShadow = true;
-                object.receiveShadow = true;
+                object.castShadow = this.castShadow;
+                object.receiveShadow = this.receiveShadow;
                 object.frustumCulled = true;
                 const material = createPaletteMaterial(this.palette);
                 object.material = material;

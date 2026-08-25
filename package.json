@@ -15,6 +15,7 @@
     "test:facility-colliders": "node scripts/facility-collider-contract-test.mjs",
     "test:buddy": "node scripts/buddy-test.mjs",
     "test:graphics": "node scripts/graphics-quality-test.mjs",
+    "test:activation": "node scripts/gameplay-activation-test.mjs",
     "test:lod": "node scripts/lod-policy-test.mjs",
     "test:billboards": "node scripts/billboard-visibility-test.mjs",
     "test:crops": "node scripts/crop-performance-test.mjs",

@@ -109,6 +109,18 @@ The frame loop currently performs these responsibilities in one function:
 
 This ordering matters. New per-frame systems should be inserted deliberately and should expose an `update(delta, elapsedTime)` style API instead of adding another independent animation loop.
 
+`src/core/gameplay-activation.js` keeps gameplay work location-aware. Only the
+director belonging to the active MCC, MPP, or DC interior can update. Exterior
+site workflows run inside cached facility radii, while tankers, flatbeds, and
+the DC courier remain active for the duration of a route so a quest cannot
+freeze when it leaves its source facility. Farm-life AI runs only near its
+authored habitats. Dynamic player collision uses the same environment mode,
+vehicle centre-distance broad phases, and early exit after the first hit instead
+of invoking every resolver. Facility streaming/LOD and reward proximity checks
+run at 10 Hz; rendering, movement, door interaction, and active workflows keep
+their normal cadence. `getGameplayActivationState()` exposes the live gates for
+debugging.
+
 ## 5. Main modules and responsibilities
 
 ### `src/config/assets.js`

@@ -37,10 +37,12 @@ try {
         const animationNames = [...avatar.rig.actions.keys()].sort();
         const geometryIds = [];
         const meshIds = [];
+        let shadowCasterCount = 0;
         avatar.group.traverse((object) => {
             if (!object.isMesh) return;
             geometryIds.push(object.geometry.uuid);
             meshIds.push(object.uuid);
+            if (object.castShadow) shadowCasterCount += 1;
         });
 
         let maxVisibleMeshes = 0;
@@ -117,6 +119,7 @@ try {
 
         return {
             before,
+            shadowCasterCount,
             maxVisibleMeshes,
             maxVisibleTriangles,
             sameGeometry: JSON.stringify(geometryIds) === JSON.stringify(geometryIdsAfter),
@@ -143,6 +146,7 @@ try {
     assert.equal(result.before.textureCount, 0, 'avatar should not allocate textures');
     assert.equal(result.before.rigReady, true, 'the shared player rig did not finish loading');
     assert.equal(result.before.skinnedMeshCount, 1, 'avatar should use exactly one skinned body mesh');
+    assert.equal(result.shadowCasterCount, 0, 'player mesh must stay out of the throttled world shadow pass');
     assert.equal(result.before.animationCount, 15, 'the PLANAR rig is missing a locomotion or specialist clip');
     assert.deepEqual(result.animationNames, [
         'CarryIdle', 'CarryWalk', 'Idle', 'Inspect', 'Jump',

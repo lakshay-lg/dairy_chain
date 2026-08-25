@@ -678,6 +678,20 @@ class DCBaseDirector {
             .filter((obstacle) => obstacle.enabled !== false);
     }
 
+    hasDynamicObstacleNear(position, padding = 8) {
+        if (!this.ready || this.disposed || !position) return false;
+        const margin = Math.max(0, Number(padding) || 0);
+        for (const actor of this.actors.values()) {
+            if (!actor.active || !actor.root.visible) continue;
+            actor.root.getWorldPosition(_world);
+            const radius = actor.radius + margin;
+            const dx = position.x - _world.x;
+            const dz = position.z - _world.z;
+            if (dx * dx + dz * dz <= radius * radius) return true;
+        }
+        return false;
+    }
+
     resolvePlayerCollision(current, previous) {
         if (!this.ready || this.disposed) return false;
         return resolveCircleMovementXZ(current, previous, this.getDynamicObstacles(), PLAYER_RADIUS);
@@ -1356,6 +1370,16 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
             obstacles.push({ id: 'dc-flatbed-truck', x: _world.x, z: _world.z, radius: 3.2 });
         }
         return obstacles;
+    }
+
+    hasDynamicObstacleNear(position, padding = 8) {
+        if (super.hasDynamicObstacleNear(position, padding)) return true;
+        if (!this.installed || !this.props.truck?.visible || !position) return false;
+        this.props.truck.getWorldPosition(_world);
+        const radius = 3.2 + Math.max(0, Number(padding) || 0);
+        const dx = position.x - _world.x;
+        const dz = position.z - _world.z;
+        return dx * dx + dz * dz <= radius * radius;
     }
 
     getDebugState() {

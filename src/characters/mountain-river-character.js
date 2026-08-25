@@ -9,6 +9,7 @@ export function createMountainRiverCharacter() {
         name: 'MountainRiverGirl',
         profile: 'explorer',
         palette: { skin: 0xd7aa8d },
+        castShadow: false,
     });
     let previousTime = null;
 

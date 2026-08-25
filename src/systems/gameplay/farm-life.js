@@ -779,6 +779,25 @@ export class FarmLifeDirector {
         this.updateInteractionHud(delta);
     }
 
+    isPlayerNearActivity(position, padding = 0) {
+        if (this.disposed || !position) return false;
+        if (this.conversation.active) return true;
+        const margin = Math.max(0, Number(padding) || 0);
+        for (const habitat of this.habitats.values()) {
+            if (habitat.type === 'circle') {
+                const radius = Math.max(0, habitat.radius) + margin;
+                const dx = position.x - habitat.x;
+                const dz = position.z - habitat.z;
+                if (dx * dx + dz * dz <= radius * radius) return true;
+                continue;
+            }
+            const dx = Math.max(0, Math.abs(position.x - habitat.x) - habitat.halfWidth);
+            const dz = Math.max(0, Math.abs(position.z - habitat.z) - habitat.halfDepth);
+            if (dx * dx + dz * dz <= margin * margin) return true;
+        }
+        return false;
+    }
+
     resolvePlayerCollision(current, previous, radius = 0.42) {
         const obstacles = [];
         for (const animal of this.animals) {

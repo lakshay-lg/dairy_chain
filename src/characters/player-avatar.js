@@ -108,6 +108,10 @@ export class PlayerAvatar {
             palette: paletteForAppearance(this.appearance),
             visualOffsetY: -1,
             initialAnimation: 'Idle',
+            // The world shadow map is intentionally refreshed below display
+            // rate. A skinned player in that pass leaves a delayed silhouette
+            // while walking, so gameplay supplies a cheap contact shadow.
+            castShadow: false,
             // The PLANAR trial intentionally uses the authored base mesh only.
             features: false,
         });
