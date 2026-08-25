@@ -14,16 +14,22 @@ const facilities = [
     {
         id: 'mccInterior',
         core: 'public/assets/models/facilities/mcc_exterior_industrial_core.glb',
+        lod0: 'public/assets/models/facilities/mcc_exterior_industrial_lod0.glb',
+        doorName: 'MCC_ENTRY_GATE',
         assets: ASSETS.models.facilities.mccInterior,
     },
     {
         id: 'mppInterior',
         core: 'public/assets/models/facilities/mpp_exterior_core.glb',
+        lod0: 'public/assets/models/facilities/mpp_exterior_lod0.glb',
+        doorName: 'MPP_ENTRANCE_GATE',
         assets: ASSETS.models.facilities.mppInterior,
     },
     {
         id: 'coldStorageInterior',
         core: 'public/assets/models/facilities/cold_storage_core.glb',
+        lod0: 'public/assets/models/facilities/cold_storage_exterior_lod0.glb',
+        doorName: 'COLD_STORAGE_ENTRANCE_GATE',
         assets: ASSETS.models.facilities.coldStorageInterior,
     },
 ];
@@ -50,6 +56,19 @@ for (const facility of facilities) {
     const names = new Set((readGlbJson(facility.core).nodes ?? []).map((node) => node.name));
     const contract = facility.assets.contract;
     assert.equal(contract.exteriorDoorPosition.length, 3, `${facility.id} needs a door-side interaction position`);
+    assert(names.has(contract.exteriorEntryTrigger), `${facility.id} entry trigger is missing: ${contract.exteriorEntryTrigger}`);
+    assert(names.has(contract.exteriorReturnAnchor), `${facility.id} return anchor is missing: ${contract.exteriorReturnAnchor}`);
+
+    const door = (readGlbJson(facility.lod0).nodes ?? [])
+        .find((node) => node.name === facility.doorName);
+    assert(door?.translation, `${facility.id} visual entrance is missing: ${facility.doorName}`);
+    assert(
+        Math.hypot(
+            contract.exteriorDoorPosition[0] - door.translation[0],
+            contract.exteriorDoorPosition[2] - door.translation[2],
+        ) < 0.25,
+        `${facility.id} interaction point must align with ${facility.doorName}`,
+    );
     for (const name of contract.hiddenExteriorNames) {
         assert(names.has(name), `${facility.id} vehicle-gate object is missing: ${name}`);
     }

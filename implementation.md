@@ -156,6 +156,14 @@ with the current environment.
 
 Defines Compatibility, Low-end, Mid-range, and High-end rendering budgets plus Auto detection. `main.js` applies the active budget to pixel ratio, render cadence, shadow quality, camera far plane, decorative VFX, vegetation count, animal animation/LOD floors, facility/interior LOD floors, and texture anisotropy. `WeatherSystem.setQuality()` independently scales the skydome, clouds, and precipitation draw ranges.
 
+Directional shadows use a snapped player-centred orthographic camera instead
+of covering the entire map: Mid-range covers 64 × 64 m at 12 shadow refreshes
+per second and High-end covers 96 × 96 m at 20 refreshes per second. Shadow-map
+auto-update is disabled, while the normal colour pass keeps the preset's full
+render cadence. Grass, field crops, kitchen-garden crops, sunflowers, and
+pumpkins do not cast into this pass; each keeps its existing receive-shadow
+policy.
+
 `src/core/adaptive-stylization.js` injects either the original final-luminance
 band quantizer or the alternate Abeto-inspired shadow cut into supported lit
 materials without replacing their maps, skinning, or custom vertex hooks. The
@@ -393,6 +401,7 @@ Farm planes are primarily found by GLB node names `Plane011` (rice), `Plane012` 
 ## 10. Debug and authoring controls
 
 - `Shift+G`: toggle debug mode and lil-gui.
+- **Environment → Outline All Colliders** draws every mesh consumed by the active world-collider build as a depth-independent magenta wireframe, including ordinary visible scenery and authored invisible proxies. The overlay follows exterior/interior swaps and facility streaming, remains outside the environment root, and therefore cannot enter collision or GLB exports. It is intentionally debug-only because outlining the full map adds one wireframe draw for every collidable mesh.
 - In **World, Road & River Editor**, choose **Edit Items**; the road modes; or **Build Rivers**, **Move River Nodes**, **Delete River Nodes**, and **Select River Branch**. **Play** returns input and camera follow to the character.
 - **Edit Items**: single-click a visible scene mesh, then use the TransformControls gizmo. `T`, `R`, and `S` select translate, rotate, and scale.
 - **Placeable Arch Bridge**: **Add at View Center** raycasts from the middle of the editor view to the scene ground, creates the former faceted overhead bridge there, switches to **Edit Items**, and selects it. Use `T` for position, `R` for rotation, and `S` for independent span (X), height (Y), and width (Z). **Delete Selected Bridge** removes the selected bridge.
@@ -729,6 +738,16 @@ proxy objects remain visible to raycasting while their single proxy material is
 non-rendering. This lets player navigation and the indoor follow-camera blocker
 use the same collision volumes. Locked labs, IoT, and Automation rooms remain
 excluded through the authored core colliders.
+
+Disabled and opened-passage proxies are now detached from the runtime scene
+rather than merely flagged non-collidable, then retained only for deterministic
+resource disposal. The standalone exterior LOD0 and MCC/MPP/DC interior visual
+GLBs contain no `COLLIDER_`/`COL_MPP_` nodes. The combined GPP export is the
+exception: 47 proxies stranded at its former origin are pruned, its aligned
+floor is retained, and 13 current coarse visual batches provide collision.
+MCC similarly replaces the obsolete temperature-station proxy with the moved
+station's two render primitives. `npm run test:facility-colliders` guards these
+asset contracts against later re-exports.
 
 The MPP is the one deliberate exception for named equipment batches. Its old
 `COLLIDER_MPP_RECEPTION_DESK` was a solid rectangle around an L-shaped counter,

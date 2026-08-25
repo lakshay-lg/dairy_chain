@@ -64,7 +64,7 @@ export class Pumpkins {
         this.stemMesh = new THREE.InstancedMesh(stemGeo, this.stemMat, count);
 
         for (const m of [this.bodyMesh, this.stemMesh]) {
-            m.castShadow = true;
+            m.castShadow = false;
             m.receiveShadow = true;
             m.instanceMatrix.setUsage(THREE.StaticDrawUsage);
             this.group.add(m);

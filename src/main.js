@@ -46,6 +46,7 @@ import {
     BILLBOARD_VIDEO_OPTIONS,
 } from './systems/environment/advertising-billboards.js';
 import { prepareMountainRiverScene } from './systems/environment/mountain-river-scene.js';
+import { ColliderDebugOverlay } from './systems/environment/collider-debug-overlay.js';
 import { MainMapFacilitySystem, selectFacilityMinimumLOD } from './systems/environment/facility-lod.js';
 import { FacilityInteriorTransition } from './systems/environment/facility-interior.js';
 import { WaterInteraction } from './systems/environment/water-interaction.js';
@@ -550,6 +551,11 @@ const timeSettings = {
     timeMultiplier: 120.0 // readable twelve-minute day/night cycle when realtime sync is off
 };
 const envSettings = { sceneFile: DEFAULT_SCENE };
+const colliderDebugOverlay = new ColliderDebugOverlay({ scene });
+const colliderDebugSettings = {
+    enabled: false,
+    outlined: 0,
+};
 const sunflowerSettings = { spacing: 1.4, jitter: 0.248, windStrength: 0.06, windSpeed: 1.4, offsetY: 0.0, posX: 220, posZ: -134.5 };
 const pumpkinSettings = { spacing: 1.4, jitter: 0.4, offsetY: 0.81, posX: 219, posZ: -115 };
 const windmillSettings = { scale: 0.125, offsetY: 0.0, posX: 214.5, posZ: -139.5 };
@@ -602,6 +608,19 @@ const billboardAudioDebugSettings = {
     farDistance: 18,
     volumeLevel: 72,
 };
+
+function refreshColliderDebugSettings(state = colliderDebugOverlay.getState()) {
+    colliderDebugSettings.outlined = state.count;
+    return state;
+}
+
+function applyColliderDebugSetting() {
+    colliderDebugOverlay.setEnabled(isDebugMode && colliderDebugSettings.enabled);
+    colliderDebugOverlay.invalidate();
+    return refreshColliderDebugSettings(
+        colliderDebugOverlay.update(getActiveEnvironmentRoot(), 0),
+    );
+}
 
 function getBillboardPlaybackPolicy() {
     return {
@@ -722,6 +741,7 @@ function toggleDebugMode() {
     rewardExperience?.setDebug(isDebugMode);
     touchControls?.setDebugActive(isDebugMode);
     sceneEditor?.setDebugEnabled(isDebugMode);
+    applyColliderDebugSetting();
 
     if (isDebugMode) {
         if (!stats) {
@@ -814,6 +834,19 @@ function toggleDebugMode() {
             envFolder.add(envSettings, 'sceneFile', SCENE_OPTIONS).name('Scene').onChange((val) => {
                 loadScene(val);
             });
+            envFolder.add(colliderDebugSettings, 'enabled')
+                .name('Outline All Colliders')
+                .onChange(applyColliderDebugSetting);
+            const colliderCountController = envFolder
+                .add(colliderDebugSettings, 'outlined')
+                .name('Outlined Colliders')
+                .listen();
+            if (colliderCountController.disable) colliderCountController.disable();
+            envFolder.add({
+                printColliderNames: () => console.table(
+                    colliderDebugOverlay.getState().names.map((name) => ({ collider: name })),
+                ),
+            }, 'printColliderNames').name('Print Collider Names');
 
             const exportData = {
                 exportCurrentScene: function () {
@@ -1209,17 +1242,79 @@ dirLight.position.set(10, 10, 10);
 dirLight.castShadow = true;
 dirLight.shadow.mapSize.width = 2048;
 dirLight.shadow.mapSize.height = 2048;
-dirLight.shadow.camera.near = 0.5;
-dirLight.shadow.camera.far = 1000;
-dirLight.shadow.camera.left = -300;
-dirLight.shadow.camera.right = 300;
-dirLight.shadow.camera.top = 300;
-dirLight.shadow.camera.bottom = -300;
+dirLight.shadow.camera.near = 1;
+dirLight.shadow.camera.far = 280;
+dirLight.shadow.camera.left = -48;
+dirLight.shadow.camera.right = 48;
+dirLight.shadow.camera.top = 48;
+dirLight.shadow.camera.bottom = -48;
+dirLight.shadow.bias = -0.00015;
+dirLight.shadow.normalBias = 0.035;
 scene.add(dirLight);
+// DirectionalLight targets are not added to the scene automatically. Its target
+// moves with the shadow focus so the light direction remains stable everywhere
+// on the large map instead of tilting as the player travels away from origin.
+scene.add(dirLight.target);
 
 // Need to enable shadow map on renderer
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// The shadow texture is refreshed by updateDirectionalShadow() on a tiered
+// cadence. The main colour pass can still render at the display refresh rate.
+renderer.shadowMap.autoUpdate = false;
+
+const directionalLightOffset = new THREE.Vector3(10, 10, 10);
+const directionalShadowFocus = new THREE.Vector3();
+let directionalShadowElapsed = Infinity;
+let directionalShadowRefreshForced = true;
+
+function configureDirectionalShadow(profile = activeGraphicsProfile) {
+    renderer.shadowMap.autoUpdate = false;
+    directionalShadowRefreshForced = true;
+    directionalShadowElapsed = Infinity;
+    if (!profile.shadows) {
+        renderer.shadowMap.needsUpdate = false;
+        return;
+    }
+
+    const radius = profile.shadowRadius;
+    const shadowCamera = dirLight.shadow.camera;
+    shadowCamera.near = 1;
+    shadowCamera.far = profile.shadowCameraFar;
+    shadowCamera.left = -radius;
+    shadowCamera.right = radius;
+    shadowCamera.top = radius;
+    shadowCamera.bottom = -radius;
+    shadowCamera.updateProjectionMatrix();
+    renderer.shadowMap.needsUpdate = true;
+}
+
+function updateDirectionalShadow(delta, focus) {
+    if (!activeGraphicsProfile.shadows || !renderer.shadowMap.enabled) return;
+
+    directionalShadowElapsed += Math.min(Math.max(delta, 0), 0.25);
+    if (
+        !directionalShadowRefreshForced &&
+        directionalShadowElapsed < activeGraphicsProfile.shadowUpdateInterval
+    ) return;
+
+    const snap = Math.max(0.25, activeGraphicsProfile.shadowFocusSnap);
+    directionalShadowFocus.set(
+        Math.round(focus.x / snap) * snap,
+        // Coarser vertical snapping prevents a jump animation from shifting the
+        // whole shadow projection while still following hills and interiors.
+        Math.round((focus.y - 1) / 4) * 4,
+        Math.round(focus.z / snap) * snap,
+    );
+    dirLight.target.position.copy(directionalShadowFocus);
+    dirLight.position.copy(directionalShadowFocus).add(directionalLightOffset);
+    dirLight.target.updateMatrixWorld();
+    dirLight.updateMatrixWorld();
+
+    renderer.shadowMap.needsUpdate = true;
+    directionalShadowElapsed = 0;
+    directionalShadowRefreshForced = false;
+}
 
 const weatherSystem = new WeatherSystem(scene, dirLight, ambientLight);
 
@@ -1581,6 +1676,11 @@ window.openRewards = () => rewardExperience?.ui.setOpen(true) ?? false;
 window.collectHiddenReward = () => rewardExperience?.interactHidden() ?? Promise.resolve(false);
 window.getFacilityLODState = () => facilitySystem?.getDebugState() ?? null;
 window.getFacilityInteriorState = () => interiorTransition?.getDebugState() ?? null;
+window.getColliderDebugState = () => colliderDebugOverlay.getState();
+window.setColliderDebugEnabled = (enabled) => {
+    colliderDebugSettings.enabled = Boolean(enabled);
+    return applyColliderDebugSetting();
+};
 window.getBillboardState = (id = null) => billboardSystem?.getState(id) ?? null;
 window.getMapSignpostState = () => mapSignpostSystem?.getState() ?? null;
 window.getMCCProcessState = () => mccProcessDirector?.getDebugState() ?? null;
@@ -1712,6 +1812,10 @@ function getGraphicsState() {
         targetFps: activeGraphicsProfile.targetFps || 'display',
         shadows: renderer.shadowMap.enabled,
         shadowMapSize: activeGraphicsProfile.shadowMapSize,
+        shadowRadius: activeGraphicsProfile.shadowRadius,
+        shadowUpdateFps: activeGraphicsProfile.shadowUpdateInterval > 0
+            ? Math.round(1 / activeGraphicsProfile.shadowUpdateInterval)
+            : 0,
         simpleSky: activeGraphicsProfile.simpleSky,
         precipitationScale: activeGraphicsProfile.precipitationScale,
         vegetationScale: activeGraphicsProfile.vegetationScale,
@@ -1764,6 +1868,7 @@ function applyGraphicsQuality(choice, { persist = true } = {}) {
             dirLight.shadow.mapSize.set(shadowSize, shadowSize);
         }
     }
+    configureDirectionalShadow(activeGraphicsProfile);
 
     weatherSystem.setQuality(activeGraphicsProfile);
     facilitySystem?.setMinimumLOD(Math.max(
@@ -1888,6 +1993,7 @@ function attachSceneEditor(sceneId, root) {
 // two can never drift apart. GLB geometry is intentionally NOT disposed here —
 // the loader caches source scenes and they are reused across loads.
 function disposeCurrentEnvironment() {
+    colliderDebugOverlay.clear();
     playerMotion.reset();
     rewardExperience?.detachMap();
     disposeOriginalSceneCrops();
@@ -3092,14 +3198,20 @@ function animate() {
 
     // Orbit the sun: 6:00 (Dawn) = East (x>0, y=0), 12:00 (Noon) = Zenith (x=0, y>0), 18:00 (Dusk) = West (x<0, y=0)
     const sunAngle = ((timeSettings.timeOfDay - 6) / 12) * Math.PI; 
-    const sunDistance = 200;
+    // The distance does not affect a directional light's intensity. Keeping the
+    // source close enough for a shallow shadow camera improves depth precision.
+    const sunDistance = 120;
     // Keeping z slightly offset so shadows cast diagonally across the farm
     const solarElevation = Math.sin(sunAngle);
     // At night the same directional light becomes soft moonlight. Keeping it
     // above the ground lets it illuminate top-facing terrain instead of shining
     // upward from beneath the world.
     const lightElevation = solarElevation >= 0 ? solarElevation : Math.abs(solarElevation) * 0.45;
-    dirLight.position.set(Math.cos(sunAngle) * sunDistance, Math.max(lightElevation, 0.06) * sunDistance, 100);
+    directionalLightOffset.set(
+        Math.cos(sunAngle) * sunDistance,
+        Math.max(lightElevation, 0.06) * sunDistance,
+        60,
+    );
 
     weatherSystem.update(elapsedTime, delta, playerMesh.position, timeSettings.timeOfDay);
 
@@ -3130,6 +3242,11 @@ function animate() {
     mppDispatchDirector?.update(delta, playerMesh.position);
     dcExteriorWorkflowDirector?.update(delta, playerMesh.position);
     dcInteriorWorkflowDirector?.update(delta, playerMesh.position);
+    if (colliderDebugOverlay.enabled) {
+        refreshColliderDebugSettings(
+            colliderDebugOverlay.update(getActiveEnvironmentRoot(), delta),
+        );
+    }
     if (elapsedTime - lastRewardEvidenceTime >= 0.25) {
         lastRewardEvidenceTime = elapsedTime;
         rewardWorkflowEvidence = {
@@ -3376,6 +3493,8 @@ function animate() {
         controls.update();
     }
 
+    updateDirectionalShadow(delta, playerMesh.position);
+
     if (touchControls) touchControls.setItemMode(isDebugMode && !!sceneEditor?.isItemMode());
 
     const renderInterval = activeGraphicsProfile.targetFps > 0
@@ -3538,7 +3657,9 @@ function spawnOptimizedGrass(parent, grassTexture, totalTufts = 2000) {
 
     // 3. Create the Instanced Mesh container (Geometry, Material, Max Count)
     const grassInstance = new THREE.InstancedMesh(grassGeometry, grassMaterial, totalTufts);
-    grassInstance.castShadow = true;
+    // Thousands of alpha-cutout blades are disproportionately expensive in the
+    // shadow pass and add little readable detail at this scale.
+    grassInstance.castShadow = false;
     grassInstance.receiveShadow = true;
 
     // Dummy object used to calculate positions mathematically
@@ -4529,7 +4650,7 @@ function spawnCropFarmTest(parent) {
         };
 
         const cropInstance = new THREE.InstancedMesh(cropGeo, cropMat, count);
-        cropInstance.castShadow = true;
+        cropInstance.castShadow = false;
         cropInstance.receiveShadow = true;
 
         const dummy = new THREE.Object3D();

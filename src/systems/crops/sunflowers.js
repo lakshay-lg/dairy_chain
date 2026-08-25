@@ -165,7 +165,9 @@ export class Sunflowers {
         this.petalMesh = new THREE.InstancedMesh(petalsGeo, this.petalMat, count);
 
         for (const m of [this.stemMesh, this.headMesh, this.petalMesh]) {
-            m.castShadow = true;
+            // Small alpha-like foliage is intentionally excluded from the
+            // directional shadow pass; the plants still receive ground shadow.
+            m.castShadow = false;
             m.receiveShadow = true;
             m.instanceMatrix.setUsage(THREE.StaticDrawUsage); // matrices set once at scatter time, not per frame
             this.group.add(m);

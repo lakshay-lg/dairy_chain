@@ -35,6 +35,7 @@ const DEFAULT_CONTRACT = Object.freeze({
     hiddenVisualNames: Object.freeze([]),
     hiddenVisualSuffixes: Object.freeze([]),
     disabledColliderNames: Object.freeze([]),
+    colliderAllowlist: null,
     visualColliderNames: Object.freeze([]),
 });
 
@@ -47,6 +48,25 @@ function forEachMaterial(object, callback) {
     if (!object.material) return;
     const materials = Array.isArray(object.material) ? object.material : [object.material];
     for (const material of materials) callback(material);
+}
+
+function hasNamedAncestor(object, names, root) {
+    let current = object;
+    while (current) {
+        if (names.has(current.name)) return true;
+        if (current === root) break;
+        current = current.parent;
+    }
+    return false;
+}
+
+function runtimeNameSet(names = []) {
+    const result = new Set();
+    for (const name of names) {
+        result.add(name);
+        result.add(THREE.PropertyBinding.sanitizeNodeName(name));
+    }
+    return result;
 }
 
 // Same disposal contract as facility-lod.js: geometries, materials and every
@@ -109,8 +129,8 @@ function prepareInteriorVisual(
     hiddenSuffixes = [],
     colliderNames = [],
 ) {
-    const exactHiddenNames = new Set(hiddenNames);
-    const exactColliderNames = new Set(colliderNames);
+    const exactHiddenNames = runtimeNameSet(hiddenNames);
+    const exactColliderNames = runtimeNameSet(colliderNames);
     const hiddenVisualNames = [];
     const visualColliders = [];
     root.name = `${root.name || 'Facility_Interior'}_VISUAL`;
@@ -123,7 +143,10 @@ function prepareInteriorVisual(
             hiddenVisualNames.push(object.name);
         }
         if (!object.isMesh) return;
-        const collider = exactColliderNames.has(object.name);
+        // A multi-material glTF node is represented by a Group with generated
+        // Mesh children. Treat naming the authored parent as opting all of its
+        // render primitives into collision.
+        const collider = hasNamedAncestor(object, exactColliderNames, root);
         object.userData.ignoreCollision = !collider;
         if (collider) visualColliders.push(object);
         object.castShadow = true;
@@ -191,6 +214,7 @@ function createRuntimeLighting(config) {
 function applyOpenPassages(core, visual, passages = []) {
     const states = [];
     const replacementColliders = [];
+    const removedColliders = [];
     for (const passage of passages) {
         const disabledColliderNames = [];
         const hiddenVisualNames = [];
@@ -199,6 +223,8 @@ function applyOpenPassages(core, visual, passages = []) {
             const collider = core.getObjectByName(name);
             if (!collider) continue;
             collider.userData.ignoreCollision = true;
+            collider.removeFromParent();
+            removedColliders.push(collider);
             disabledColliderNames.push(name);
         }
         for (const name of passage.visualNames ?? []) {
@@ -256,7 +282,7 @@ function applyOpenPassages(core, visual, passages = []) {
             replacementColliderNames,
         });
     }
-    return { states, replacementColliders };
+    return { states, replacementColliders, removedColliders };
 }
 
 /**
@@ -339,6 +365,7 @@ export class FacilityInterior {
         this.hiddenVisualNames = [];
         this.visualColliderNames = [];
         this.disabledColliderNames = [];
+        this.prunedColliders = [];
         this.spawn = null;
         this.exitTrigger = null;
         this.loadedFiles = [];
@@ -374,15 +401,24 @@ export class FacilityInterior {
         }
 
         core.name = combinedPath ? `${this.id}_COMBINED` : `${this.id}_CORE`;
+        const visualColliderNames = this.contract.visualColliderNames ?? [];
+        const visualColliderNameSet = runtimeNameSet(visualColliderNames);
+        const combinedVisualColliders = [];
         if (combinedPath) {
             core.traverse((object) => {
                 object.userData.ignoreEditorSelection = true;
                 if (!object.isMesh) return;
                 const collider = isCollider(object);
-                object.userData.ignoreCollision = !collider;
+                const visualCollider = !collider && hasNamedAncestor(
+                    object,
+                    visualColliderNameSet,
+                    core,
+                );
+                object.userData.ignoreCollision = !(collider || visualCollider);
                 object.castShadow = !collider;
                 object.receiveShadow = !collider;
                 if (collider) this.colliders.push(object);
+                if (visualCollider) combinedVisualColliders.push(object);
                 forEachMaterial(object, (material) => {
                     if (collider) material.visible = false;
                     for (const value of Object.values(material)) {
@@ -396,21 +432,34 @@ export class FacilityInterior {
             this.colliders = prepareInteriorCore(core, this.maxAnisotropy);
         }
         const disabledColliderNames = new Set(this.contract.disabledColliderNames ?? []);
+        const colliderAllowlist = Array.isArray(this.contract.colliderAllowlist)
+            ? new Set(this.contract.colliderAllowlist)
+            : null;
         for (const collider of this.colliders) {
-            if (disabledColliderNames.has(collider.name)) {
+            if (
+                disabledColliderNames.has(collider.name)
+                || (colliderAllowlist && !colliderAllowlist.has(collider.name))
+            ) {
                 collider.userData.ignoreCollision = true;
+                collider.removeFromParent();
+                this.prunedColliders.push(collider);
             }
         }
         this.disabledColliderNames = this.colliders
-            .filter((collider) => disabledColliderNames.has(collider.name))
+            .filter((collider) => (
+                disabledColliderNames.has(collider.name)
+                || (colliderAllowlist && !colliderAllowlist.has(collider.name))
+            ))
             .map((collider) => collider.name);
         this.colliders = this.colliders
-            .filter((collider) => !disabledColliderNames.has(collider.name));
+            .filter((collider) => (
+                !disabledColliderNames.has(collider.name)
+                && (!colliderAllowlist || colliderAllowlist.has(collider.name))
+            ));
 
         const visualRoot = combinedPath ? core : visual;
-        const visualColliderNames = this.contract.visualColliderNames ?? [];
         const visualResult = combinedPath
-            ? { hiddenVisualNames: [], visualColliders: [] }
+            ? { hiddenVisualNames: [], visualColliders: combinedVisualColliders }
             : prepareInteriorVisual(
                 visual,
                 this.maxAnisotropy,
@@ -438,6 +487,7 @@ export class FacilityInterior {
             this.contract.openPassages,
         );
         this.openPassages = passageResult.states;
+        this.prunedColliders.push(...passageResult.removedColliders);
         const disabledColliders = new Set(
             this.openPassages.flatMap((passage) => passage.disabledColliderNames),
         );
@@ -526,6 +576,10 @@ export class FacilityInterior {
             hiddenVisualNames: [...this.hiddenVisualNames],
             visualColliderNames: [...this.visualColliderNames],
             disabledColliderNames: [...this.disabledColliderNames],
+            prunedColliderNames: [
+                ...this.disabledColliderNames,
+                ...this.openPassages.flatMap((passage) => passage.disabledColliderNames),
+            ],
             openPassages: this.openPassages.map((passage) => ({
                 id: passage.id,
                 disabledColliderNames: [...passage.disabledColliderNames],
@@ -545,6 +599,7 @@ export class FacilityInterior {
         this.visualEnhancement = null;
         disposeObject(this.core);
         if (this.visual !== this.core) disposeObject(this.visual);
+        for (const collider of this.prunedColliders) disposeObject(collider);
         this.core = null;
         this.visual = null;
         this.colliders.length = 0;
@@ -558,6 +613,7 @@ export class FacilityInterior {
         this.hiddenVisualNames = [];
         this.visualColliderNames = [];
         this.disabledColliderNames = [];
+        this.prunedColliders = [];
         this.spawn = null;
         this.exitTrigger = null;
         this.loadedFiles = [];

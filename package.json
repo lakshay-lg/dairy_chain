@@ -11,6 +11,8 @@
     "test:road": "node scripts/road-bridge-test.mjs",
     "test:river": "node scripts/river-test.mjs && node scripts/river-geometry-test.mjs",
     "test:collision": "node scripts/collision-test.mjs",
+    "test:collider-debug": "node scripts/collider-debug-test.mjs",
+    "test:facility-colliders": "node scripts/facility-collider-contract-test.mjs",
     "test:buddy": "node scripts/buddy-test.mjs",
     "test:graphics": "node scripts/graphics-quality-test.mjs",
     "test:lod": "node scripts/lod-policy-test.mjs",

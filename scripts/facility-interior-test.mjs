@@ -84,9 +84,12 @@ try {
             visualTriangles += vertexCount / 3;
             if (!o.userData.ignoreCollision) visualCollidable += 1;
         });
-        const collidersInCore = interior.colliders.every((c) => {
+        const collidersOwnedByInterior = interior.colliders.every((c) => {
             let node = c;
-            while (node) { if (node === interior.core) return true; node = node.parent; }
+            while (node) {
+                if (node === interior.core || node === interior.visual) return true;
+                node = node.parent;
+            }
             return false;
         });
 
@@ -359,7 +362,7 @@ try {
             visualMeshes,
             visualTriangles,
             visualCollidable,
-            collidersInCore,
+            collidersOwnedByInterior,
             state,
             hasSpawn: spawn !== null,
             geometryDisposed: disposed,
@@ -387,12 +390,12 @@ try {
     check(result.state.ready === true, 'interior should report ready after load');
     check(result.colliderEvents === 1, `onCollidersChanged should fire exactly once, fired ${result.colliderEvents}`);
     check(result.state.colliderCount > 0, 'interior must register COLLIDER_* nodes');
-    check(result.collidersInCore === true, 'every collider must come from the interior core');
+    check(result.collidersOwnedByInterior === true, 'every collider must belong to the active interior assets');
     check(result.visualMeshes > 0, 'the full visual should contain meshes');
-    check(result.visualTriangles === 37_840, `MCC full visual should contain 37,840 triangles, got ${result.visualTriangles}`);
-    check(result.visualCollidable === 0, `visual meshes must never be collidable, ${result.visualCollidable} were`);
+    check(result.visualTriangles === 62_974, `MCC full visual should contain 62,974 triangles, got ${result.visualTriangles}`);
+    check(result.visualCollidable === 2, `MCC must use both current temperature-station primitives, got ${result.visualCollidable}`);
     check(result.hasSpawn === true, 'MCC_INTERIOR_SPAWN_MAIN must resolve to a world position');
-    check(result.state.colliderCount === 34, `MCC must register 34 active colliders, got ${result.state.colliderCount}`);
+    check(result.state.colliderCount === 35, `MCC must register 35 active colliders, got ${result.state.colliderCount}`);
     check(result.state.interactionCount === 17, `MCC must register 17 INTERACT_MCC_* anchors, got ${result.state.interactionCount}`);
     check(result.state.screenCount === 9, `MCC visual must expose 9 display/screen meshes, got ${result.state.screenCount}`);
     check(result.state.pivotCount === 11, `MCC must register 11 animation pivots, got ${result.state.pivotCount}`);
@@ -403,14 +406,11 @@ try {
     );
     const requiredMccHiddenVisuals = [
         'MCC_COMPLETE_ROOF',
-        'MCC_LOD0_ARCH_CEILING_FRONT',
-        'MCC_LOD0_ARCH_CEILING_REAR',
-        'MCC_LOD0_ARCH_HEIGHT_TRANSITION',
-        'MCC_LOD0_ARCH_LIGHT_FIXTURES',
         'MCC_LOD0_ARCH_UPPER_FLOOR',
-        'MCC_LOD0_ARCH_WINDOW_FRAMES',
         'MCC_LOD0_IOT_ROOM_CEILING',
         'MCC_LOD0_UPPER_MAINTENANCE_RAIL',
+        'MCC_LOD0_L_COUNTER_EQUIPMENT_STATIC',
+        'MCC_LOD0_L_COUNTER_SAMPLE_PROPS',
         'MCC_LOD0_L_COUNTER_FRONT_BODY_MESH_2',
     ];
     check(
@@ -453,8 +453,8 @@ try {
         ['repeat-2', result.mccRepeat2],
     ]) {
         check(mcc.loaded === true, `MCC ${label} must load`);
-        check(mcc.visualTriangles === 37_840, `MCC ${label} must load the full visual, got ${mcc.visualTriangles} triangles`);
-        check(mcc.debug.colliderCount === 34, `MCC ${label} must register 34 active colliders, got ${mcc.debug.colliderCount}`);
+        check(mcc.visualTriangles === 62_974, `MCC ${label} must load the full visual, got ${mcc.visualTriangles} triangles`);
+        check(mcc.debug.colliderCount === 35, `MCC ${label} must register 35 active colliders, got ${mcc.debug.colliderCount}`);
         check(mcc.debug.interactionCount === 17, `MCC ${label} must register 17 interaction anchors, got ${mcc.debug.interactionCount}`);
         check(mcc.debug.pivotCount === 11, `MCC ${label} must register 11 pivots, got ${mcc.debug.pivotCount}`);
         check(mcc.debug.runtimeLightCount === 2, `MCC ${label} must install two runtime lights, got ${mcc.debug.runtimeLightCount}`);
@@ -464,16 +464,14 @@ try {
         );
         const requiredHiddenVisuals = [
             'MCC_COMPLETE_ROOF',
-            'MCC_LOD0_ARCH_CEILING_FRONT',
-            'MCC_LOD0_ARCH_CEILING_REAR',
-            'MCC_LOD0_ARCH_HEIGHT_TRANSITION',
             'MCC_LOD0_ARCH_UPPER_FLOOR',
+            'MCC_LOD0_IOT_ROOM_CEILING',
         ];
         check(
             requiredHiddenVisuals.every((name) => mcc.debug.hiddenVisualNames.includes(name)),
             `MCC ${label} must expose a clean open-roof set: ${JSON.stringify(mcc.debug.hiddenVisualNames)}`,
         );
-        check(mcc.visualCollidable === 0, `MCC ${label} visual geometry must be non-collidable`);
+        check(mcc.visualCollidable === 2, `MCC ${label} must use both moved temperature-station primitives, got ${mcc.visualCollidable}`);
         check(mcc.disposed === true, `MCC ${label} must release and detach cleanly`);
     }
 
@@ -493,7 +491,7 @@ try {
         );
 
         check(cold.loaded === true, `Cold Storage/DC ${label} must load`);
-        check(cold.visualTriangles === 247_080, `Cold Storage/DC ${label} must load the full visual, got ${cold.visualTriangles} triangles`);
+        check(cold.visualTriangles === 269_516, `Cold Storage/DC ${label} must load the full visual, got ${cold.visualTriangles} triangles`);
         check(cold.debug.colliderCount === 24, `Cold Storage/DC ${label} must register 24 colliders, got ${cold.debug.colliderCount}`);
         check(cold.debug.interactionCount === 2, `Cold Storage/DC ${label} must register 2 interaction anchors, got ${cold.debug.interactionCount}`);
         check(cold.debug.pivotCount === 5, `Cold Storage/DC ${label} must register 5 pivots, got ${cold.debug.pivotCount}`);
@@ -583,7 +581,7 @@ try {
                 && mpp.debug.visualEnhancement?.adjustedMaterialNames?.includes('MPP_MAT_DarkMetal'),
             `MPP ${label} must distinguish architecture, stainless equipment and dark machinery`,
         );
-        check(mpp.materialCount > 0 && mpp.materialCount <= 15, `MPP ${label} material count must stay within the authored cap, got ${mpp.materialCount}`);
+        check(mpp.materialCount > 0 && mpp.materialCount <= 31, `MPP ${label} material count must stay within the authored cap, got ${mpp.materialCount}`);
         check(mpp.textureCount > 0, `MPP ${label} must load its embedded material atlases`);
         check(mpp.texturesReady === true, `MPP ${label} contains an undecoded material texture`);
         check(mpp.disposed === true, `MPP ${label} must release and detach cleanly`);
@@ -620,21 +618,21 @@ try {
             `MPP ${label} bounds do not match the authored 132.5 x 60 x 13.125 m plant: ${JSON.stringify(mpp.size)}`,
         );
     }
-    check(result.mppInitial.visualTriangles === 293_740, `MPP full visual should contain 293,740 triangles, got ${result.mppInitial.visualTriangles}`);
-    check(result.mppInitial.debug.screenCount === 10, `MPP full visual should expose 10 SCREEN_MPP_* meshes, got ${result.mppInitial.debug.screenCount}`);
+    check(result.mppInitial.visualTriangles === 391_854, `MPP full visual should contain 391,854 triangles, got ${result.mppInitial.visualTriangles}`);
+    check(result.mppInitial.debug.screenCount === 9, `MPP full visual should expose 9 SCREEN_MPP_* meshes, got ${result.mppInitial.debug.screenCount}`);
     check(
-        result.mppInitial.debug.openPassages?.[0]?.hiddenVisualNames?.length === 2,
-        `MPP visual must hide both opened door leaves: ${JSON.stringify(result.mppInitial.debug.openPassages)}`,
+        result.mppInitial.debug.openPassages?.[0]?.hiddenVisualNames?.length === 1,
+        `MPP visual must hide its remaining authored airlock leaf: ${JSON.stringify(result.mppInitial.debug.openPassages)}`,
     );
     check(
         result.mppInitial.debug.loadedFiles.some((path) => path.includes('mpp_interior.glb')),
         `MPP loaded the wrong visual: ${result.mppInitial.debug.loadedFiles.join(', ')}`,
     );
-    check(result.mppRepeat.visualTriangles === 293_740, `MPP repeated load should use the same full visual, got ${result.mppRepeat.visualTriangles}`);
-    check(result.mppRepeat.debug.screenCount === 10, `MPP repeated load should expose 10 screen meshes, got ${result.mppRepeat.debug.screenCount}`);
+    check(result.mppRepeat.visualTriangles === 391_854, `MPP repeated load should use the same full visual, got ${result.mppRepeat.visualTriangles}`);
+    check(result.mppRepeat.debug.screenCount === 9, `MPP repeated load should expose 9 screen meshes, got ${result.mppRepeat.debug.screenCount}`);
     check(
-        result.mppRepeat.debug.openPassages?.[0]?.hiddenVisualNames?.length === 2,
-        `MPP repeated load must hide both opened door leaves: ${JSON.stringify(result.mppRepeat.debug.openPassages)}`,
+        result.mppRepeat.debug.openPassages?.[0]?.hiddenVisualNames?.length === 1,
+        `MPP repeated load must hide its remaining authored airlock leaf: ${JSON.stringify(result.mppRepeat.debug.openPassages)}`,
     );
     check(
         result.mppRepeat.debug.loadedFiles.some((path) => path.includes('mpp_interior.glb')),

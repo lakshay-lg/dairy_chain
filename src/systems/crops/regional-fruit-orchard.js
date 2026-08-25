@@ -496,10 +496,13 @@ export class RegionalFruitOrchard {
         return point;
     }
 
-    addInstancedMesh(name, geometry, transforms, { collision = false } = {}) {
+    addInstancedMesh(name, geometry, transforms, {
+        collision = false,
+        castShadow = false,
+    } = {}) {
         const mesh = new THREE.InstancedMesh(geometry, this.vertexColorMaterial, transforms.length);
         mesh.name = name;
-        mesh.castShadow = true;
+        mesh.castShadow = castShadow;
         mesh.receiveShadow = true;
         mesh.userData.ignoreCollision = !collision;
         const dummy = new THREE.Object3D();
@@ -622,6 +625,7 @@ export class RegionalFruitOrchard {
                 `MixedFarm_Tree_${species}`,
                 buildTreeGeometry(TREE_SPECIES[species]),
                 transforms,
+                { castShadow: true },
             );
         }
 
@@ -694,6 +698,7 @@ export class RegionalFruitOrchard {
                 'MixedFarm_BananaRow_Fallback',
                 buildBananaGeometry(),
                 transforms,
+                { castShadow: true },
             );
             this.bananaGroup.add(fallback);
         });

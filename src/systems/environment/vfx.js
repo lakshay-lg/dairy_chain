@@ -371,6 +371,9 @@ export class Rainbow {
         });
 
         this.mesh = new THREE.Mesh(geometry, this.material);
+        this.mesh.name = 'Rainbow_VFX';
+        this.mesh.userData.ignoreCollision = true;
+        this.mesh.userData.ignoreEditorSelection = true;
         // Position it high up and far away
         this.mesh.position.set(0, -10, -200);
         // Tilt it slightly

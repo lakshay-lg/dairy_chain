@@ -42,7 +42,9 @@ export const ASSETS = Object.freeze({
                     exitTrigger: 'TRIGGER_DC_INTERIOR_EXIT',
                     exteriorEntryTrigger: 'COLD_STORAGE_GATE_ENTRY_TRIGGER',
                     exteriorReturnAnchor: 'COLD_STORAGE_EXTERIOR_RETURN_MAIN',
-                    exteriorDoorPosition: Object.freeze([19, 0.12, 12.1]),
+                    // Ground-level interaction point below the authored
+                    // COLD_STORAGE_ENTRANCE_GATE in the exterior LODs.
+                    exteriorDoorPosition: Object.freeze([10.87, 0.12, 7.005]),
                     facilityLabel: 'Distribution Center',
                     hiddenExteriorNames: Object.freeze([
                         'COLD_STORAGE_VEHICLE_GATE_MOVING',
@@ -155,7 +157,9 @@ export const ASSETS = Object.freeze({
                     exitTrigger: 'TRIGGER_MCC_INTERIOR_EXIT',
                     exteriorEntryTrigger: 'MCC_GATE_ENTRY_TRIGGER',
                     exteriorReturnAnchor: 'MCC_EXTERIOR_RETURN_MAIN',
-                    exteriorDoorPosition: Object.freeze([-5.7, 0.12, 7.4]),
+                    // Ground-level interaction point below the authored
+                    // MCC_ENTRY_GATE in the exterior LODs.
+                    exteriorDoorPosition: Object.freeze([5.8, 0.12, 5.3]),
                     facilityLabel: 'Milk Collection Center',
                     hiddenExteriorNames: Object.freeze([
                         'MCC_VEHICLE_GATE_MOVING',
@@ -246,10 +250,16 @@ export const ASSETS = Object.freeze({
                     // invisible slabs active can put the player or camera on
                     // top of the removed roof during recovery.
                     disabledColliderNames: Object.freeze([
+                        // The authored proxy remained at the former workstation
+                        // after the temperature station moved in the visual.
+                        'COLLIDER_MCC_BATCH_TEMPERATURE',
                         'COLLIDER_MCC_CEILING_FRONT',
                         'COLLIDER_MCC_CEILING_REAR',
                         'COLLIDER_MCC_COMPLETE_ROOF',
                         'COLLIDER_MCC_UPPER_FLOOR',
+                    ]),
+                    visualColliderNames: Object.freeze([
+                        'MCC_LOD0_TEMPERATURE_STATIC',
                     ]),
                     // The authored marker sits only ~1 m inside the front wall.
                     // Step into the room before framing the third-person camera,
@@ -280,6 +290,27 @@ export const ASSETS = Object.freeze({
                     interactionPrefixes: Object.freeze(['INTERACT_GPP_']),
                     focusPrefixes: Object.freeze(['FOCUS_GPP_']),
                     screenPrefixes: Object.freeze(['DISPLAY_GPP_', 'SCREEN_GPP_']),
+                    // The combined export retained 47 proxies at its former
+                    // origin after the plant layout moved. Keep the aligned
+                    // floor and collide against current coarse visual batches.
+                    colliderAllowlist: Object.freeze([
+                        'COLLIDER_GPP_FLOOR',
+                    ]),
+                    visualColliderNames: Object.freeze([
+                        'GPP_STATIC_BATCH_TRAIN_A_DARKSTRUCTURE.001',
+                        'GPP_STATIC_BATCH_TRAIN_A_EQUIPMENTSTEEL.001',
+                        'GPP_STATIC_BATCH_TRAIN_A_PROCESSBLUE.001',
+                        'GPP_STATIC_BATCH_TRAIN_A_PROCESSBLUE.003',
+                        'GPP_STATIC_BATCH_TRAIN_A_PROCESSBLUE.004',
+                        'GPP_STATIC_BATCH_TRAIN_A_PROCESSBLUE.005',
+                        'GPP_STATIC_BATCH_TRAIN_A_PROCESSBLUE.006',
+                        'MPP_STATIC_COLD_STORAGE.001',
+                        'MPP_STATIC_IOT_AUTOMATION.001',
+                        'MPP_STATIC_LAB',
+                        'MPP_STATIC_PACKAGING.001',
+                        'MPP_STATIC_PACKAGING.002',
+                        'MPP_STATIC_RAW_RECEPTION',
+                    ]),
                     spawnOffset: Object.freeze([0, 0, 0]),
                     entryCameraOffset: Object.freeze([0, 2.2, 2]),
                     runtimeLighting: Object.freeze({
@@ -358,7 +389,6 @@ export const ASSETS = Object.freeze({
                             ]),
                             visualNames: Object.freeze([
                                 'MPP_COLD_AIRLOCK_INNER_DOOR',
-                                'MPP_COLD_AIRLOCK_OUTER_DOOR',
                             ]),
                         }),
                     ]),

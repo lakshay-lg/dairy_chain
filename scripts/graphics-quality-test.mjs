@@ -48,6 +48,11 @@ assert.equal(GRAPHICS_PRESETS.medium.animalMinimumLOD, 0);
 assert.equal(GRAPHICS_PRESETS.medium.facilityMinimumLOD, 0);
 assert.equal(GRAPHICS_PRESETS.high.shadows, true);
 assert.equal(GRAPHICS_PRESETS.high.shadowMapSize, 2048);
+assert.equal(GRAPHICS_PRESETS.medium.shadowRadius, 32);
+assert.equal(GRAPHICS_PRESETS.high.shadowRadius, 48);
+assert.ok(GRAPHICS_PRESETS.medium.shadowUpdateInterval >= 1 / 15);
+assert.ok(GRAPHICS_PRESETS.high.shadowUpdateInterval >= 1 / 24);
+assert.ok(GRAPHICS_PRESETS.high.shadowCameraFar < 300);
 assert.equal(GRAPHICS_PRESETS.high.vegetationScale, 1);
 
 console.log('Graphics quality tests passed: detection, explicit overrides, and preset budgets verified.');
