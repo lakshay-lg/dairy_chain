@@ -12,10 +12,12 @@ import GUI from 'lil-gui';
 import {
     ASSETS,
     DEFAULT_SCENE,
+    EXPERIMENTAL_SCENE_OPTIONS,
     SCENE_OPTIONS,
     SCENES,
     SCENE_SPAWNS,
     isFarmMainScene,
+    usesTerrainGroundTexture,
 } from './config/assets.js';
 import { buildWorldCollider, capsuleHasClearance, CapsuleController } from './core/collision.js';
 import { BuddyController, BUDDY_MODES } from './core/buddy-controller.js';
@@ -616,7 +618,37 @@ const timeSettings = {
     realtimeSync: true,
     timeMultiplier: 120.0 // readable twelve-minute day/night cycle when realtime sync is off
 };
-const envSettings = { sceneFile: DEFAULT_SCENE };
+const envSettings = {
+    sceneFile: DEFAULT_SCENE,
+    experimentalMaps: false,
+};
+let sceneSelectionController = null;
+
+function selectableSceneOptions() {
+    return envSettings.experimentalMaps
+        ? { ...SCENE_OPTIONS, ...EXPERIMENTAL_SCENE_OPTIONS }
+        : SCENE_OPTIONS;
+}
+
+function setExperimentalMapsEnabled(enabled) {
+    envSettings.experimentalMaps = Boolean(enabled);
+    sceneSelectionController?.options(selectableSceneOptions());
+    if (
+        !envSettings.experimentalMaps &&
+        Object.values(EXPERIMENTAL_SCENE_OPTIONS).includes(envSettings.sceneFile)
+    ) {
+        loadScene(DEFAULT_SCENE);
+    }
+    return envSettings.experimentalMaps;
+}
+
+window.setExperimentalMapsEnabled = setExperimentalMapsEnabled;
+window.getSceneSelectionState = () => ({
+    defaultScene: DEFAULT_SCENE,
+    activeScene: envSettings.sceneFile,
+    experimentalMaps: envSettings.experimentalMaps,
+    selectableScenes: { ...selectableSceneOptions() },
+});
 const colliderDebugOverlay = new ColliderDebugOverlay({ scene });
 const colliderDebugSettings = {
     enabled: false,
@@ -664,7 +696,7 @@ const billboardDebugSettings = Object.fromEntries(
             videoUrl: video.url,
             videoWidth: video.width,
             videoHeight: video.height,
-            media: 'Waiting for Original Main Map',
+            media: 'Waiting for a farm main map',
             playback: '—',
             panelSize: '—',
         }];
@@ -733,7 +765,7 @@ function syncBillboardDebugState(id, state) {
 
 function markBillboardDebugUnavailable() {
     for (const settings of Object.values(billboardDebugSettings)) {
-        settings.media = 'Waiting for Original Main Map';
+        settings.media = 'Waiting for a farm main map';
         settings.playback = '—';
         settings.panelSize = '—';
     }
@@ -897,9 +929,15 @@ function toggleDebugMode() {
             }
 
             const envFolder = gui.addFolder('Environment');
-            envFolder.add(envSettings, 'sceneFile', SCENE_OPTIONS).name('Scene').onChange((val) => {
-                loadScene(val);
-            });
+            sceneSelectionController = envFolder
+                .add(envSettings, 'sceneFile', selectableSceneOptions())
+                .name('Scene')
+                .onChange((val) => {
+                    loadScene(val);
+                });
+            envFolder.add(envSettings, 'experimentalMaps')
+                .name('Experimental Maps')
+                .onChange(setExperimentalMapsEnabled);
             envFolder.add(colliderDebugSettings, 'enabled')
                 .name('Outline All Colliders')
                 .onChange(applyColliderDebugSetting);
@@ -1495,30 +1533,6 @@ const MAIN_MAP_FACILITIES = Object.freeze([
         ]),
         sourceMarkerPosition: [0, -0.11, 0],
         core: facilityAssets.mccExteriorIndustrial.core,
-        warehouse: Object.freeze({
-            id: 'MCC',
-            label: 'MCC MILK WAREHOUSE',
-            position: Object.freeze([22.75, 0, 0]),
-            size: Object.freeze([13, 6.4, 13]),
-            accent: 0x1b9d8b,
-        }),
-        boundaryExpansion: Object.freeze({
-            id: 'MCC',
-            originalRightX: 16,
-            expandedRightX: 31.5,
-            rearZ: -13,
-            frontZ: 13,
-            wallHeight: 2.25,
-            wallThickness: 0.38,
-            wallColor: 0x929c99,
-            capColor: 0x1b746b,
-            yardColor: 0x657775,
-            disabledColliderNames: Object.freeze(['COLLIDER_BOUNDARY_RIGHT']),
-            trimVisualBounds: Object.freeze({
-                min: Object.freeze([15.42, -0.25, -13.5]),
-                max: Object.freeze([16.4, 3.15, 13.5]),
-            }),
-        }),
         lods: Object.freeze({
             0: facilityAssets.mccExteriorIndustrial.lod0,
             2: facilityAssets.mccExteriorIndustrial.lod2,
@@ -1534,30 +1548,6 @@ const MAIN_MAP_FACILITIES = Object.freeze([
         sourceMarkerPosition: [0, -0.11, 0],
         core: facilityAssets.mppExterior.core,
         vehicles: facilityAssets.mppExterior.vehicles,
-        warehouse: Object.freeze({
-            id: 'MPP',
-            label: 'MPP PACKAGING WAREHOUSE',
-            position: Object.freeze([48, 0, 0]),
-            size: Object.freeze([20, 8, 20]),
-            accent: 0x247a9f,
-        }),
-        boundaryExpansion: Object.freeze({
-            id: 'MPP',
-            originalRightX: 37.5,
-            expandedRightX: 61.5,
-            rearZ: -27.3,
-            frontZ: 27.3,
-            wallHeight: 2.5,
-            wallThickness: 0.45,
-            wallColor: 0x8d9795,
-            capColor: 0x245e73,
-            yardColor: 0x737f7d,
-            disabledColliderNames: Object.freeze(['COL_MPP_BOUNDARY_RIGHT']),
-            trimVisualBounds: Object.freeze({
-                min: Object.freeze([36.78, -0.25, -27.9]),
-                max: Object.freeze([37.82, 3.4, 27.9]),
-            }),
-        }),
         lods: Object.freeze({
             0: facilityAssets.mppExterior.lod0,
             2: facilityAssets.mppExterior.lod2,
@@ -1936,14 +1926,14 @@ window.setDCWorkflowTimeScale = (value) => ({
     interior: dcInteriorWorkflowDirector?.setTimeScale(value) ?? null,
 });
 window.setBillboardVisible = (id, visible) => {
-    if (!billboardSystem) throw new Error('Load the Original Main Map first.');
+    if (!billboardSystem) throw new Error('Load a farm main map first.');
     const settings = billboardDebugSettings[id];
     if (!settings) throw new Error(`Unknown billboard: ${id}`);
     settings.enabled = Boolean(visible);
     return billboardSystem.setVisible(id, visible);
 };
 window.setBillboardSample = (id, sample) => {
-    if (!billboardSystem) throw new Error('Load the Original Main Map first.');
+    if (!billboardSystem) throw new Error('Load a farm main map first.');
     const settings = billboardDebugSettings[id];
     if (!settings) throw new Error(`Unknown billboard: ${id}`);
     settings.sample = sample;
@@ -1951,13 +1941,13 @@ window.setBillboardSample = (id, sample) => {
 };
 window.setBillboardImage = (id, url) => {
     if (!billboardSystem) {
-        return Promise.reject(new Error('Load the Original Main Map first.'));
+        return Promise.reject(new Error('Load a farm main map first.'));
     }
     return billboardSystem.setImage(id, url);
 };
 window.setBillboardVideo = (id, url, options = {}) => {
     if (!billboardSystem) {
-        return Promise.reject(new Error('Load the Original Main Map first.'));
+        return Promise.reject(new Error('Load a farm main map first.'));
     }
     return billboardSystem.setVideo(id, url, options);
 };
@@ -2483,8 +2473,10 @@ function loadScene(filename) {
                 vfxBirds = new BirdFlock(currentBgScene, 15);
                 vfxRainbow = new Rainbow(currentBgScene);
                 applyGraphicsQualityToEffects();
+            }
 
-                if (isFarmMainScene(filename)) {
+                if (usesTerrainGroundTexture(filename)) {
+                    const terrainRoot = currentBgScene;
                     const texLoader = new THREE.TextureLoader();
                     const diffMap = texLoader.load(ASSETS.textures.terrain.diffuse);
                     const roughMap = texLoader.load(ASSETS.textures.terrain.roughness);
@@ -2521,7 +2513,8 @@ function loadScene(filename) {
                             return newMat;
                         };
 
-                        currentBgScene.traverse((child) => {
+                        if (currentBgScene !== terrainRoot) return;
+                        terrainRoot.traverse((child) => {
                             if (child.isMesh) {
                                 const name = child.name.toLowerCase();
                                 const matName = child.material && child.material.name ? child.material.name.toLowerCase() : '';
@@ -2608,7 +2601,7 @@ function loadScene(filename) {
                                 }
                             }
                         });
-                        adaptiveStylization.refresh(currentBgScene);
+                        adaptiveStylization.refresh(terrainRoot);
                     };
 
                     const exrLoader = new EXRLoader();
@@ -2622,7 +2615,6 @@ function loadScene(filename) {
                         applyPBR(null);
                     });
                 }
-            }
 
             if (isFarmMainScene(filename)) {
                 const facilityRoot = currentBgScene;

@@ -28,7 +28,6 @@
     "test:farm-life": "node scripts/farm-life-test.mjs",
     "test:rewards": "node scripts/rewards-core-test.mjs && node scripts/rewards-ui-test.mjs && node scripts/rewards-main-test.mjs",
     "test:orchard": "node scripts/regional-fruit-orchard-test.mjs",
-    "test:warehouses": "node scripts/facility-warehouse-test.mjs",
     "test:avatar": "node scripts/player-avatar-test.mjs",
     "test:vegetation": "node scripts/vegetation-test.mjs"
   },

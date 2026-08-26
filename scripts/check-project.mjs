@@ -36,7 +36,9 @@ for (const sourceFile of sourceFiles) {
     }
 }
 
-const assetPaths = [...new Set(flattenStrings(ASSETS).filter((value) => value.startsWith('./public/')))];
+const assetPaths = [...new Set(flattenStrings(ASSETS).filter(
+    (value) => value.startsWith('./public/') || value.startsWith('./assets/'),
+))];
 for (const assetPath of assetPaths) {
     if (!fs.existsSync(path.resolve(root, assetPath))) failures.push(`Missing asset: ${assetPath}`);
 }

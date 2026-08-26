@@ -97,7 +97,9 @@ For future interiors, add empty objects to the interior GLB with names beginning
 
 ## Facility interiors
 
-The Original Main Map has enterable MCC, Cold Storage/DC, and MPP facilities.
+The default Optimized Main Map has enterable MCC, Cold Storage/DC, and MPP facilities.
+The archived Original Main Map is hidden from the standard scene selector; enable
+**Experimental Maps** in the Environment debug folder to make it selectable.
 Their exterior cores stream near the player; crossing the named gate swaps the
 full exterior environment for one complete interior visual.
 `window.getFacilityInteriorState()` reports the registered gates, transition
@@ -205,7 +207,7 @@ These presets do not require redesigning the current models. They primarily redu
 
 ## Dynamic advertising billboards
 
-The Original Main Map has exactly four runtime advertising billboards: one
+The Optimized Main Map has exactly four runtime advertising billboards: one
 outside each of Cold Storage, MCC, and MPP, plus one beside the city parking
 district. Open `Shift+G` → **Dynamic Advertising Billboards**. Every billboard
 has its own **Enabled**, **Sample Resolution**, and **Cycle Resolution**

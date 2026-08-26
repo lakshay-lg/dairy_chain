@@ -17,7 +17,7 @@ The project is an interactive third-person farm sandbox rendered with Three.js. 
 - GPU-driven river, waterfall water, crop, foliage, tornado, and ambient VFX systems;
 - a lil-gui debug panel with scene-scoped item transforms, an integrated road builder, persistent authoring data, and non-destructive GLB export.
 
-The current default environment is the low-poly farm GLB. The richer farm-specific augmentation path—river, fields, animals, PBR terrain replacement, and VFX—runs for the Original Main Map and Optimized Main Map presets.
+The current default environment is the Optimized Main Map. The richer farm-specific augmentation path—river, fields, animals, PBR terrain replacement, and VFX—also runs for the archived Original Main Map when **Experimental Maps** is enabled. GCC receives the same PBR ground texture without the farm-only augmentation systems.
 
 ## 2. Runtime and dependencies
 
@@ -87,7 +87,7 @@ Because the import map points at unpkg, the first application load requires inte
 2. `main.js` restores `farmGameState` from `localStorage` when available.
 3. It creates the scene, camera, renderer, OrbitControls, TransformControls, lights, player visuals, collision controller, weather system, and global loaders.
 4. Cow and hen templates begin loading in parallel.
-5. `loadScene(DEFAULT_SCENE)` loads the low-poly farm map.
+5. `loadScene(DEFAULT_SCENE)` loads the Optimized Main Map.
 6. For a GLB map, materials are normalized, map-specific augmentation may be added, and `buildWorldCollider()` extracts static world-space triangles.
 7. `animate()` starts the requestAnimationFrame loop.
 
@@ -197,7 +197,7 @@ standard cel shading now starts **Off**.
 
 ### `src/systems/environment/advertising-billboards.js`
 
-Owns the four Original Main Map advertising displays. The Cold Storage, MCC,
+Owns the four farm-main-map advertising displays. The Cold Storage, MCC,
 and MPP instances are parented to their authored facility yard markers at local
 positions `(0, 0.12, 23.5)`, `(-6.5, 0.11, 16.5)`, and
 `(3, 0.11, 31.5)` respectively, so their placement follows the same rotation as
@@ -351,15 +351,9 @@ The selector options live in `src/config/assets.js`.
 
 | Preset | Source | Extra behavior |
 |---|---|---|
-| Low-Poly Farm | Local GLB | Default map; generic material normalization and collider |
-| Final Farm | Local GLB | Generic material normalization and collider |
-| Mountain River Waterfall | Local GLB | Runtime river/fall/foam/mist shaders, hidden water-volume triggers, pooled player ripples, knee-depth collision beds |
-| Original Main Map | Local GLB | Dynamic circular pond, procedural crop fields/cows, river, sunflower/pumpkin fields, windmill, hens, VFX, terrain PBR replacement, road texture |
-| Optimized Main Map | Local GLB | Same augmentation as Original Main Map plus tornado |
-| Grass Test | Procedural | Flat ground and 5,000 instanced grass tufts |
-| Low-Poly Hill | Procedural | Displaced terrain, road, and instanced rocks |
-| Small Hill Base | Procedural | Mound, winding steps, rocks, and base platform |
-| Water Pond Test | Procedural | Basin, animated faceted water, and rocks |
+| Optimized Main Map | Runtime GLB | Default; full farm augmentation, streamed dairy facilities, terrain PBR, and road texture |
+| GCC / Ghee Main Map | Runtime GLB | GCC facility interactions plus the shared terrain PBR ground texture |
+| Original Main Map | Archived GLB | Experimental farm variant; shown only while **Experimental Maps** is enabled |
 | Crop Farm Test | Procedural | Four generated crop patches: wheat, rice, sugarcane, maize |
 
 ## 7. Player, camera, and persistence
@@ -555,12 +549,12 @@ Recommended extraction order before or alongside larger features:
 
 ## Main-map streamed dairy facilities (July 2026)
 
-The Original Main Map and its separately selectable Optimized Main Map export
+The default Optimized Main Map and the experimental archived Original Main Map
 share a map-scoped `MainMapFacilitySystem` in
 `src/systems/environment/facility-lod.js`. It progressively loads the cold
 storage, industrial MCC, and MPP exterior assets from
 `public/assets/models/facilities/`. Their independent scene IDs are
-`public/assets/models/environments/original-main-map.glb` and
+`assets/archive/not-in-game/scenes/original-main-map.glb` and
 `public/assets/models/environments/optimized-main-map.glb`; scene-editor data
 therefore stays isolated even though both maps use the same gameplay contract.
 
@@ -787,7 +781,7 @@ is disposed, tears down the full main-map environment, loads core plus the
 selected visual concurrently, builds collision, places the player at the
 authored spawn, and reveals the group only when ready. Exit disposes all MPP
 geometry, materials, and textures, detaches the interior group, reloads the
-Original Main Map, restores the captured world position, rebuilds collision,
+captured exterior map, restores the captured world position, rebuilds collision,
 and recovers the capsule to the surface.
 
 `npm run test:interior` verifies the MPP visual, exact transform/spawn,

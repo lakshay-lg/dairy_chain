@@ -1,4 +1,5 @@
 const ASSET_ROOT = './public/assets';
+const ARCHIVE_ROOT = './assets/archive/not-in-game';
 
 export const ASSETS = Object.freeze({
     data: Object.freeze({
@@ -24,7 +25,7 @@ export const ASSETS = Object.freeze({
             mccNpcs: `${ASSET_ROOT}/models/characters/mcc_npcs.glb`,
         }),
         environments: Object.freeze({
-            originalMainMap: `${ASSET_ROOT}/models/environments/original-main-map.glb`,
+            originalMainMap: `${ARCHIVE_ROOT}/scenes/original-main-map.glb`,
             optimizedMainMap: `${ASSET_ROOT}/models/environments/optimized-main-map.glb`,
             gccMainMap: `${ASSET_ROOT}/models/environments/ghee-main-map.glb`,
         }),
@@ -226,37 +227,18 @@ export const ASSETS = Object.freeze({
                                 ]),
                             }),
                     ]),
-                    // The MCC is presented as an open-roof gameplay set. Hide
-                    // every overhead slab as well as the LOD0 light-fixture
-                    // batch, which otherwise survives as disconnected strips.
+                    // The authored roof and overhead structure remain visible.
+                    // Only the superseded workstation pieces are hidden.
                     hiddenVisualNames: Object.freeze([
-                        'MCC_COMPLETE_ROOF',
                         'MCC_LOD0_L_COUNTER_FRONT_BODY_MESH_2',
                         // Replaced at runtime by the modular V2 workstation.
                         'MCC_LOD0_L_COUNTER_EQUIPMENT_STATIC',
                         'MCC_LOD0_L_COUNTER_SAMPLE_PROPS',
                     ]),
-                    hiddenVisualSuffixes: Object.freeze([
-                        '_ARCH_CEILING_FRONT',
-                        '_ARCH_CEILING_REAR',
-                        '_ARCH_HEIGHT_TRANSITION',
-                        '_ARCH_LIGHT_FIXTURES',
-                        '_ARCH_UPPER_FLOOR',
-                        '_ARCH_WINDOW_FRAMES',
-                        '_IOT_ROOM_CEILING',
-                        '_UPPER_MAINTENANCE_RAIL',
-                    ]),
-                    // Match collision to the open-roof visual. Keeping these
-                    // invisible slabs active can put the player or camera on
-                    // top of the removed roof during recovery.
                     disabledColliderNames: Object.freeze([
                         // The authored proxy remained at the former workstation
                         // after the temperature station moved in the visual.
                         'COLLIDER_MCC_BATCH_TEMPERATURE',
-                        'COLLIDER_MCC_CEILING_FRONT',
-                        'COLLIDER_MCC_CEILING_REAR',
-                        'COLLIDER_MCC_COMPLETE_ROOF',
-                        'COLLIDER_MCC_UPPER_FLOOR',
                     ]),
                     visualColliderNames: Object.freeze([
                         'MCC_LOD0_TEMPERATURE_STATIC',
@@ -484,9 +466,12 @@ export const SCENES = Object.freeze({
 });
 
 export const SCENE_OPTIONS = Object.freeze({
-    'Original Main Map': SCENES.ORIGINAL_MAIN_MAP,
     'Optimized Main Map': SCENES.OPTIMIZED_MAIN_MAP,
     'GCC / Ghee Main Map': SCENES.GCC_MAIN_MAP,
+});
+
+export const EXPERIMENTAL_SCENE_OPTIONS = Object.freeze({
+    'Original Main Map (Archived)': SCENES.ORIGINAL_MAIN_MAP,
 });
 
 // Both exports share the same authored farm coordinates and gameplay
@@ -501,9 +486,13 @@ export function isFarmMainScene(sceneId) {
     return FARM_MAIN_SCENES.includes(sceneId);
 }
 
+export function usesTerrainGroundTexture(sceneId) {
+    return isFarmMainScene(sceneId) || sceneId === SCENES.GCC_MAIN_MAP;
+}
+
 export const SCENE_SPAWNS = Object.freeze({
     // Outside the GPP entrance, on the GCC map's authored ground plane.
     [SCENES.GCC_MAIN_MAP]: Object.freeze([-95, 0, -41]),
 });
 
-export const DEFAULT_SCENE = SCENES.ORIGINAL_MAIN_MAP;
+export const DEFAULT_SCENE = SCENES.OPTIMIZED_MAIN_MAP;

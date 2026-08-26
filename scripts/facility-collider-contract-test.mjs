@@ -29,6 +29,17 @@ assert(
     mccContract.disabledColliderNames.includes('COLLIDER_MCC_BATCH_TEMPERATURE'),
     'the orphaned MCC temperature proxy must remain disabled',
 );
+for (const name of [
+    'COLLIDER_MCC_CEILING_FRONT',
+    'COLLIDER_MCC_CEILING_REAR',
+    'COLLIDER_MCC_COMPLETE_ROOF',
+    'COLLIDER_MCC_UPPER_FLOOR',
+]) {
+    assert(
+        !mccContract.disabledColliderNames.includes(name),
+        `${name} must remain active with the restored MCC roof`,
+    );
+}
 assert.deepEqual(
     mccContract.visualColliderNames,
     ['MCC_LOD0_TEMPERATURE_STATIC'],

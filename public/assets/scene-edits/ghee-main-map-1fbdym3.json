@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "sceneId": "./public/assets/models/environments/ghee-main-map.glb",
+  "sceneKey": "ghee-main-map-1fbdym3",
+  "savedAt": "2026-08-26T03:26:36.793Z",
+  "transforms": [],
+  "roads": {
+    "nodes": [
+      {
+        "id": 0,
+        "x": -160.80761313745734,
+        "y": 0,
+        "z": -102.48839716063021
+      },
+      {
+        "id": 1,
+        "x": -103.20264239377488,
+        "y": 0.025,
+        "z": -76.14077104151151
+      },
+      {
+        "id": 2,
+        "x": -47.283227395629595,
+        "y": 0.025,
+        "z": -72.64907225365808
+      },
+      {
+        "id": 3,
+        "x": -9.35537043064587,
+        "y": 0.025000000000020204,
+        "z": -98.98913207817965
+      },
+      {
+        "id": 4,
+        "x": 29.71506266043572,
+        "y": 0.025000000000020204,
+        "z": -101.14547019382628
+      },
+      {
+        "id": 5,
+        "x": 54.92848483588617,
+        "y": 0.02500000000007674,
+        "z": -85.19220889379656
+      }
+    ],
+    "edges": [
+      {
+        "a": 0,
+        "b": 1,
+        "style": "curved",
+        "bridge": false,
+        "surface": "asphalt"
+      },
+      {
+        "a": 1,
+        "b": 2,
+        "style": "curved",
+        "bridge": false,
+        "surface": "asphalt"
+      },
+      {
+        "a": 2,
+        "b": 3,
+        "style": "curved",
+        "bridge": false,
+        "surface": "asphalt"
+      },
+      {
+        "a": 3,
+        "b": 4,
+        "style": "curved",
+        "bridge": false,
+        "surface": "asphalt"
+      },
+      {
+        "a": 4,
+        "b": 5,
+        "style": "curved",
+        "bridge": false,
+        "surface": "asphalt"
+      }
+    ],
+    "opts": {
+      "width": 7,
+      "lanes": 2,
+      "smooth": 18,
+      "sidewalk": 1.4,
+      "bridgeH": 6
+    }
+  },
+  "rivers": {
+    "nodes": [],
+    "edges": [],
+    "settings": {
+      "width": 6,
+      "bankWidth": 1.25,
+      "bedDepth": 0.75,
+      "bankDrop": 0.5,
+      "waterLift": 0.03,
+      "wadingDepth": 0.4,
+      "smooth": 16,
+      "naturalness": 0.5,
+      "flowSpeed": 0.09
+    }
+  },
+  "vegetation": {
+    "instances": []
+  },
+  "bridges": []
+}

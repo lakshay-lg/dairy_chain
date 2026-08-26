@@ -5,10 +5,12 @@ import { createStaticServer } from './dev-server.mjs';
 import {
     ASSETS,
     DEFAULT_SCENE,
+    EXPERIMENTAL_SCENE_OPTIONS,
     FARM_MAIN_SCENES,
     SCENES,
     SCENE_OPTIONS,
     isFarmMainScene,
+    usesTerrainGroundTexture,
 } from '../src/config/assets.js';
 
 assert.equal(
@@ -37,8 +39,18 @@ assert.deepEqual(
 );
 assert.deepEqual(
     Object.keys(SCENE_OPTIONS),
-    ['Original Main Map', 'Optimized Main Map', 'GCC / Ghee Main Map'],
-    'the scene dropdown must expose both farm variants and the GCC map',
+    ['Optimized Main Map', 'GCC / Ghee Main Map'],
+    'the standard scene dropdown must expose the optimized farm and GCC maps',
+);
+assert.deepEqual(
+    Object.keys(EXPERIMENTAL_SCENE_OPTIONS),
+    ['Original Main Map (Archived)'],
+    'the archived original map must be isolated behind the experimental-map toggle',
+);
+assert.equal(
+    ASSETS.models.environments.originalMainMap,
+    './assets/archive/not-in-game/scenes/original-main-map.glb',
+    'the original farm export must load from the archive when experimental maps are enabled',
 );
 assert.equal(
     ASSETS.models.environments.optimizedMainMap,
@@ -53,7 +65,10 @@ assert.deepEqual(
 assert(isFarmMainScene(SCENES.ORIGINAL_MAIN_MAP), 'the original map must be classified as a farm scene');
 assert(isFarmMainScene(SCENES.OPTIMIZED_MAIN_MAP), 'the optimized map must be classified as a farm scene');
 assert(!isFarmMainScene(SCENES.GCC_MAIN_MAP), 'the GCC map must retain its separate gameplay contract');
-assert.equal(DEFAULT_SCENE, SCENES.ORIGINAL_MAIN_MAP, 'Original Main Map must be the default scene');
+for (const sceneId of Object.values(SCENES)) {
+    assert(usesTerrainGroundTexture(sceneId), `${sceneId} must receive the shared terrain ground texture`);
+}
+assert.equal(DEFAULT_SCENE, SCENES.OPTIMIZED_MAIN_MAP, 'Optimized Main Map must be the default scene');
 
 const optimizedMapPath = 'public/assets/models/environments/optimized-main-map.glb';
 const optimizedMapBuffer = fs.readFileSync(optimizedMapPath);

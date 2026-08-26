@@ -10,13 +10,13 @@ const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(scriptDirectory, '..');
 const optimizedMap = path.join(
     projectRoot,
-    'public/assets/models/environments/original-main-map.glb',
+    'public/assets/models/environments/optimized-main-map.glb',
 );
 const originalMap = path.join(
     projectRoot,
     'assets/archive/not-in-game/backups/original-main-map-pre-object-batching.glb',
 );
-const runtimeMapPath = '/public/assets/models/environments/original-main-map.glb';
+const runtimeMapPath = '/public/assets/models/environments/optimized-main-map.glb';
 
 const MIME_TYPES = {
     '.css': 'text/css; charset=utf-8',
@@ -239,7 +239,7 @@ async function measureVariant(browser, baseUrl, variant, runIndex, cpuRate) {
 
         const sceneState = await page.evaluate(() => {
             const resource = performance.getEntriesByType('resource').find(
-                (entry) => entry.name.endsWith('/public/assets/models/environments/original-main-map.glb'),
+                (entry) => entry.name.endsWith('/public/assets/models/environments/optimized-main-map.glb'),
             );
             const ground = window.__scene.getObjectByName('Ground');
             let root = ground;

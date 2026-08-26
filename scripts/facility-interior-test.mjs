@@ -395,7 +395,7 @@ try {
     check(result.visualTriangles === 62_974, `MCC full visual should contain 62,974 triangles, got ${result.visualTriangles}`);
     check(result.visualCollidable === 2, `MCC must use both current temperature-station primitives, got ${result.visualCollidable}`);
     check(result.hasSpawn === true, 'MCC_INTERIOR_SPAWN_MAIN must resolve to a world position');
-    check(result.state.colliderCount === 35, `MCC must register 35 active colliders, got ${result.state.colliderCount}`);
+    check(result.state.colliderCount === 39, `MCC must register 39 active colliders, including its roof, got ${result.state.colliderCount}`);
     check(result.state.interactionCount === 17, `MCC must register 17 INTERACT_MCC_* anchors, got ${result.state.interactionCount}`);
     check(result.state.screenCount === 9, `MCC visual must expose 9 display/screen meshes, got ${result.state.screenCount}`);
     check(result.state.pivotCount === 11, `MCC must register 11 animation pivots, got ${result.state.pivotCount}`);
@@ -405,17 +405,28 @@ try {
         `MCC core helpers must not render: ${JSON.stringify(result.renderableCoreMeshNames)}`,
     );
     const requiredMccHiddenVisuals = [
-        'MCC_COMPLETE_ROOF',
-        'MCC_LOD0_ARCH_UPPER_FLOOR',
-        'MCC_LOD0_IOT_ROOM_CEILING',
-        'MCC_LOD0_UPPER_MAINTENANCE_RAIL',
         'MCC_LOD0_L_COUNTER_EQUIPMENT_STATIC',
         'MCC_LOD0_L_COUNTER_SAMPLE_PROPS',
         'MCC_LOD0_L_COUNTER_FRONT_BODY_MESH_2',
     ];
     check(
         requiredMccHiddenVisuals.every((name) => result.state.hiddenVisualNames.includes(name)),
-        `MCC full visual must expose a clean open-roof set: ${JSON.stringify(result.state.hiddenVisualNames)}`,
+        `MCC must hide only its superseded workstation pieces: ${JSON.stringify(result.state.hiddenVisualNames)}`,
+    );
+    for (const roofName of [
+        'MCC_COMPLETE_ROOF',
+        'MCC_LOD0_ARCH_UPPER_FLOOR',
+        'MCC_LOD0_IOT_ROOM_CEILING',
+        'MCC_LOD0_UPPER_MAINTENANCE_RAIL',
+    ]) {
+        check(
+            !result.state.hiddenVisualNames.includes(roofName),
+            `${roofName} must be visible with the restored MCC roof`,
+        );
+    }
+    check(
+        !result.state.disabledColliderNames.includes('COLLIDER_MCC_COMPLETE_ROOF'),
+        'the restored MCC roof collider must be active',
     );
     check(result.state.loadedFiles.length === 2, `expected core + one full visual, got ${result.state.loadedFiles.length}`);
     check(
@@ -454,7 +465,7 @@ try {
     ]) {
         check(mcc.loaded === true, `MCC ${label} must load`);
         check(mcc.visualTriangles === 62_974, `MCC ${label} must load the full visual, got ${mcc.visualTriangles} triangles`);
-        check(mcc.debug.colliderCount === 35, `MCC ${label} must register 35 active colliders, got ${mcc.debug.colliderCount}`);
+        check(mcc.debug.colliderCount === 39, `MCC ${label} must register 39 active colliders, got ${mcc.debug.colliderCount}`);
         check(mcc.debug.interactionCount === 17, `MCC ${label} must register 17 interaction anchors, got ${mcc.debug.interactionCount}`);
         check(mcc.debug.pivotCount === 11, `MCC ${label} must register 11 pivots, got ${mcc.debug.pivotCount}`);
         check(mcc.debug.runtimeLightCount === 2, `MCC ${label} must install two runtime lights, got ${mcc.debug.runtimeLightCount}`);
@@ -462,14 +473,9 @@ try {
             mcc.renderableCoreMeshNames.length === 0,
             `MCC ${label} core helpers must not render: ${JSON.stringify(mcc.renderableCoreMeshNames)}`,
         );
-        const requiredHiddenVisuals = [
-            'MCC_COMPLETE_ROOF',
-            'MCC_LOD0_ARCH_UPPER_FLOOR',
-            'MCC_LOD0_IOT_ROOM_CEILING',
-        ];
         check(
-            requiredHiddenVisuals.every((name) => mcc.debug.hiddenVisualNames.includes(name)),
-            `MCC ${label} must expose a clean open-roof set: ${JSON.stringify(mcc.debug.hiddenVisualNames)}`,
+            !mcc.debug.hiddenVisualNames.includes('MCC_COMPLETE_ROOF'),
+            `MCC ${label} must keep its roof visible: ${JSON.stringify(mcc.debug.hiddenVisualNames)}`,
         );
         check(mcc.visualCollidable === 2, `MCC ${label} must use both moved temperature-station primitives, got ${mcc.visualCollidable}`);
         check(mcc.disposed === true, `MCC ${label} must release and detach cleanly`);
