@@ -28,15 +28,22 @@ jobs:
           mkdir -p dist
           cp index.html dist/
           cp -R src public dist/
+          mkdir -p dist/assets/archive/not-in-game/scenes
+          cp assets/archive/not-in-game/scenes/original-main-map.glb \
+            dist/assets/archive/not-in-game/scenes/
 
           test -s dist/index.html
-          test -s dist/public/assets/models/environments/original-main-map.glb
+          test -s dist/public/assets/models/environments/optimized-main-map.glb
+          test -s dist/assets/archive/not-in-game/scenes/original-main-map.glb
 
-          if grep -q '^version https://git-lfs.github.com/spec/v1' \
-            dist/public/assets/models/environments/original-main-map.glb; then
-            echo "GLB is still a Git LFS pointer"
-            exit 1
-          fi
+          for deployment_glb in \
+            dist/public/assets/models/environments/optimized-main-map.glb \
+            dist/assets/archive/not-in-game/scenes/original-main-map.glb; do
+            if grep -q '^version https://git-lfs.github.com/spec/v1' "$deployment_glb"; then
+              echo "$deployment_glb is still a Git LFS pointer"
+              exit 1
+            fi
+          done
 
           du -sh dist
 
