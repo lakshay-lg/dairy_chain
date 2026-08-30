@@ -302,21 +302,16 @@ try {
             },
         });
         await experience.initialize();
-        const inactiveDeliveryAccepted = await experience.handleCityArrival(
+        await experience.locationCheckPromise;
+        const startupDeliveryAccepted = await experience.handleCityArrival(
             new THREE.Vector3(0, 0, 0),
             new THREE.Vector3(0, 0, 0),
             new THREE.Vector3(0, 0, 0),
         );
         await new Promise((resolve) => requestAnimationFrame(resolve));
-        const initialModalFocused = document.activeElement === experience.ui.modal;
-        window.dispatchEvent(new KeyboardEvent('keydown', {
-            key: 'Tab', shiftKey: true, cancelable: true,
-        }));
-        const initialShiftTabTrapped = experience.ui.modal.contains(document.activeElement);
-        experience.ui.setOpen(false);
-        const initialFocusRestored = document.activeElement === focusReturnButton;
-        await experience.requestLocation();
-        await experience.continueAsGuest();
+        const startupOnboardingOpen = experience.ui.onboardingOpen;
+        const startupFocusPreserved = document.activeElement === focusReturnButton;
+        const startupAccountKind = experience.service.getActiveAccount()?.kind ?? null;
         await experience.claimDaily();
         const settleClaims = async () => {
             for (let attempt = 0; attempt < 20; attempt += 1) {
@@ -410,8 +405,7 @@ try {
             },
         });
         await failureExperience.initialize();
-        await failureExperience.requestLocation();
-        await failureExperience.continueAsGuest();
+        await failureExperience.locationCheckPromise;
         failRewardWrites = true;
         const failedProcessResult = await failureExperience.claimProcess('farm', { completed: true });
         const failedProcessPendingCount = failureExperience.pendingClaims.size;
@@ -442,10 +436,10 @@ try {
             collected,
             hiddenDebug,
             integrationHiddenCount,
-            initialModalFocused,
-            inactiveDeliveryAccepted,
-            initialShiftTabTrapped,
-            initialFocusRestored,
+            startupOnboardingOpen,
+            startupFocusPreserved,
+            startupAccountKind,
+            startupDeliveryAccepted,
             externalOverlayBlockedHidden,
             failedPlacementCount: failedPlacements.length,
             missingGroundPlacementCount: missingGroundPlacements.length,
@@ -489,10 +483,10 @@ try {
     assert.equal(result.collected.length, 1);
     assert.equal(result.hiddenDebug.placements[0].collected, true);
     assert.equal(result.integrationHiddenCount, 2);
-    assert.equal(result.initialModalFocused, true, 'the initially open rewards modal must receive focus');
-    assert.equal(result.inactiveDeliveryAccepted, true, 'inactive rewards must not force endless delivery retries');
-    assert.equal(result.initialShiftTabTrapped, true, 'Shift+Tab from the modal container must remain trapped');
-    assert.equal(result.initialFocusRestored, true, 'closing the initial modal must restore the prior focus target');
+    assert.equal(result.startupOnboardingOpen, false, 'rewards must not open a blocking modal at startup');
+    assert.equal(result.startupFocusPreserved, true, 'background reward initialization must preserve gameplay focus');
+    assert.equal(result.startupAccountKind, 'guest', 'a device guest should be selected without startup friction');
+    assert.equal(result.startupDeliveryAccepted, true, 'reward initialization must not block delivery completion');
     assert.equal(result.externalOverlayBlockedHidden, true, 'other open overlays must block hidden reward input');
     assert.equal(result.failedPlacementCount, 0, 'invalid asynchronous ground samplers must fail closed');
     assert.equal(result.missingGroundPlacementCount, 0, 'missing sampled ground must not fall back to a floating authored height');

@@ -54,6 +54,42 @@ const REWARD_UI_STYLES = `
     box-shadow: inset 0 0 0 3px rgba(151, 91, 3, .22), 0 2px 8px rgba(255, 190, 54, .24);
     font-weight: 900;
 }
+.reward-ui__coin-wrap { position: relative; width: 34px; height: 34px; }
+.reward-ui__hud-indicator {
+    position: absolute;
+    top: -4px;
+    right: -5px;
+    min-width: 15px;
+    height: 15px;
+    display: grid;
+    place-items: center;
+    padding: 0 3px;
+    border: 2px solid rgba(7, 30, 34, .96);
+    border-radius: 999px;
+    color: #052b27;
+    background: #63dfa8;
+    box-shadow: 0 2px 7px rgba(0, 0, 0, .34);
+    font-size: 8px;
+    font-weight: 950;
+    line-height: 1;
+}
+.reward-ui__hud-indicator[hidden] { display: none; }
+.reward-ui__hud-indicator[data-tone='reward'] {
+    color: #5f3a00;
+    background: #ffd166;
+    animation: reward-ui-indicator-pulse 1.8s ease-in-out infinite;
+}
+.reward-ui__hud-indicator[data-tone='checking'] {
+    min-width: 10px;
+    width: 10px;
+    height: 10px;
+    top: -1px;
+    right: -2px;
+    padding: 0;
+    border-width: 1px;
+    background: #72d7ff;
+    animation: reward-ui-pulse 1s ease-in-out infinite;
+}
 .reward-ui__hud-copy { display: grid; gap: 2px; text-align: left; }
 .reward-ui__balance { font-size: 17px; font-weight: 850; line-height: 1; letter-spacing: -.01em; }
 .reward-ui__hud-meta { color: var(--reward-muted); font-size: 10px; font-weight: 700; letter-spacing: .06em; }
@@ -159,6 +195,18 @@ const REWARD_UI_STYLES = `
 .reward-ui__streak-stat { padding: 12px 8px; text-align: center; background: #12383c; }
 .reward-ui__streak-stat strong { display: block; margin-bottom: 3px; color: #eefcf8; font-size: 16px; }
 .reward-ui__streak-stat span { color: var(--reward-muted); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
+.reward-ui__claim-ready {
+    width: 100%;
+    min-height: 43px;
+    margin: -11px 0 22px;
+    border: 1px solid rgba(255, 216, 105, .42);
+    border-radius: 12px;
+    color: #fff1bd;
+    background: rgba(91, 70, 19, .46);
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 800;
+}
 .reward-ui__session-row {
     display: flex;
     align-items: center;
@@ -207,6 +255,7 @@ const REWARD_UI_STYLES = `
 .reward-ui__progress-fill { height: 100%; width: var(--reward-progress, 0%); border-radius: inherit; background: linear-gradient(90deg, #25a888, #62e1ae); }
 .reward-ui__drawer-footer { padding: 12px 20px calc(env(safe-area-inset-bottom, 0px) + 16px); border-top: 1px solid var(--reward-border); }
 .reward-ui__eligibility-note { margin: 0; color: var(--reward-muted); font-size: 11px; line-height: 1.45; }
+.reward-ui__footer-action { margin-top: 9px; padding: 7px 10px; border: 1px solid var(--reward-border); border-radius: 9px; color: #dff8f1; background: #173f43; cursor: pointer; font-size: 11px; font-weight: 800; }
 .reward-ui__modal-backdrop { position: absolute; inset: 0; border: 0; background: rgba(2, 13, 15, .7); }
 .reward-ui__modal {
     position: absolute;
@@ -308,6 +357,7 @@ const REWARD_UI_STYLES = `
 .reward-ui__toast span { color: #bcd9d1; font-size: 12px; line-height: 1.35; }
 .reward-ui__toast b { color: var(--reward-gold); }
 @keyframes reward-ui-pulse { 50% { opacity: .4; transform: scale(.75); } }
+@keyframes reward-ui-indicator-pulse { 50% { transform: scale(1.12); box-shadow: 0 2px 10px rgba(255, 209, 102, .42); } }
 @keyframes reward-ui-toast-in { from { opacity: 0; transform: translateY(-8px); } }
 @media (max-width: 640px) {
     .reward-ui__hud { top: calc(env(safe-area-inset-top, 0px) + 12px); left: calc(env(safe-area-inset-left, 0px) + 12px); }
@@ -332,6 +382,7 @@ const DEFAULT_CONTEXT = Object.freeze({
     session: Object.freeze({ status: 'anonymous', label: '' }),
     streak: Object.freeze({ day: 1, week: 1, multiplier: 1 }),
     daily: Object.freeze({ claimable: false, claimed: false, amount: 0 }),
+    uncollectedRewards: 0,
     progress: Object.freeze([]),
 });
 
@@ -372,6 +423,7 @@ function normalizeContext(previous, patch = {}) {
         ...previous,
         ...patch,
         balance: integer(patch.balance ?? patch.wallet?.balance, previous.balance),
+        uncollectedRewards: integer(patch.uncollectedRewards, previous.uncollectedRewards),
         staticMode: patch.staticMode == null ? previous.staticMode : Boolean(patch.staticMode),
         eligibility: {
             ...previous.eligibility,
@@ -470,13 +522,13 @@ export class RewardUI {
         this.element.className = 'reward-ui';
         this.element.innerHTML = `
             <button class="reward-ui__hud" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Open rewards">
-                <span class="reward-ui__coin" aria-hidden="true">C</span>
+                <span class="reward-ui__coin-wrap" aria-hidden="true"><span class="reward-ui__coin">C</span><span class="reward-ui__hud-indicator" data-reward-hud-indicator hidden></span></span>
                 <span class="reward-ui__hud-copy"><strong class="reward-ui__balance" data-reward-balance></strong><span class="reward-ui__hud-meta" data-reward-hud-meta></span></span>
             </button>
             <div class="reward-ui__drawer-scrim" data-reward-drawer-scrim></div>
             <aside class="reward-ui__drawer" role="dialog" aria-modal="false" aria-label="Rewards and progress" tabindex="-1">
                 <header class="reward-ui__drawer-header">
-                    <div><p class="reward-ui__eyebrow">Delhi NCR rewards</p><h2>Your journey</h2></div>
+                    <div><p class="reward-ui__eyebrow">Journey rewards</p><h2>Your journey</h2></div>
                     <button class="reward-ui__icon-button" type="button" data-reward-action="close-drawer" aria-label="Close rewards">×</button>
                 </header>
                 <div class="reward-ui__drawer-scroll">
@@ -489,6 +541,7 @@ export class RewardUI {
                         <span class="reward-ui__streak-stat"><strong data-reward-week></strong><span>Week</span></span>
                         <span class="reward-ui__streak-stat"><strong data-reward-multiplier></strong><span>Multiplier</span></span>
                     </section>
+                    <button class="reward-ui__claim-ready" type="button" data-reward-action="claim-daily" data-reward-drawer-claim hidden></button>
                     <section class="reward-ui__session-row" aria-label="Current reward profile">
                         <span class="reward-ui__session-copy"><small>Current profile</small><strong data-reward-session-label></strong></span>
                         <button class="reward-ui__session-action" type="button" data-reward-action="manage-session"></button>
@@ -496,7 +549,7 @@ export class RewardUI {
                     <h3 class="reward-ui__section-heading">Today's progress</h3>
                     <div class="reward-ui__progress-list" data-reward-progress></div>
                 </div>
-                <footer class="reward-ui__drawer-footer"><p class="reward-ui__eligibility-note" data-reward-eligibility-note></p></footer>
+                <footer class="reward-ui__drawer-footer"><p class="reward-ui__eligibility-note" data-reward-eligibility-note></p><button class="reward-ui__footer-action" type="button" data-reward-action="request-location" data-reward-location-retry hidden>Check again</button></footer>
             </aside>
             <div class="reward-ui__onboarding">
                 <button class="reward-ui__modal-backdrop" type="button" data-reward-action="close-onboarding" aria-label="Continue playing without opening rewards"></button>
@@ -506,10 +559,10 @@ export class RewardUI {
                         <button class="reward-ui__icon-button" type="button" data-reward-action="close-onboarding" aria-label="Close">×</button>
                     </header>
                     <div class="reward-ui__step" data-reward-step="location">
-                        <p class="reward-ui__lead">Allow your location once to check whether this device is in Delhi NCR. You can still explore the full experience if rewards remain locked.</p>
+                        <p class="reward-ui__lead">Allow location access to check whether rewards are available where you are. Gameplay continues while this runs in the background.</p>
                         <div class="reward-ui__status" data-reward-location-status><span class="reward-ui__status-dot" aria-hidden="true"></span><span data-reward-location-message></span></div>
                         <div class="reward-ui__actions">
-                            <button class="reward-ui__button" data-primary="true" type="button" data-reward-action="request-location">Check my location</button>
+                            <button class="reward-ui__button" data-primary="true" type="button" data-reward-action="request-location" data-reward-location-request>Check availability</button>
                             <button class="reward-ui__button" type="button" data-reward-action="close-onboarding">Continue playing</button>
                         </div>
                         <p class="reward-ui__disclosure">Your exact coordinates are used only for the region check and should not be saved by the reward service.</p>
@@ -531,7 +584,7 @@ export class RewardUI {
                         <p class="reward-ui__disclosure" data-reward-static-disclosure><strong>Demo mode:</strong> this contact is not OTP-verified and progress stays in this browser. Clearing site data can remove it.</p>
                     </div>
                     <div class="reward-ui__step" data-reward-step="daily">
-                        <p class="reward-ui__lead">Your Delhi-day check-in is ready. Each claim advances your streak and applies the current week's multiplier.</p>
+                        <p class="reward-ui__lead">Today's check-in is ready. Each claim advances your streak and applies the current week's multiplier.</p>
                         <div class="reward-ui__daily-card"><strong class="reward-ui__daily-amount" data-reward-daily-amount></strong><span class="reward-ui__daily-meta" data-reward-daily-meta></span></div>
                         <div class="reward-ui__actions">
                             <button class="reward-ui__button" data-primary="true" type="button" data-reward-action="claim-daily">Claim daily coins</button>
@@ -698,7 +751,7 @@ export class RewardUI {
     }
 
     render() {
-        const { balance, eligibility, session, streak, daily, staticMode } = this.context;
+        const { balance, eligibility, session, streak, daily, staticMode, uncollectedRewards } = this.context;
         this.element.dataset.eligibilityStatus = eligibility.status;
         this.element.dataset.onboardingOpen = String(this.onboardingOpen);
         this.element.dataset.drawerOpen = String(this.drawerOpen);
@@ -714,14 +767,37 @@ export class RewardUI {
         this.element.querySelector('[data-reward-week]').textContent = String(streak.week);
         this.element.querySelector('[data-reward-multiplier]').textContent = `${streak.multiplier}×`;
         this.element.querySelector('[data-reward-hud-meta]').textContent = eligibility.status === 'eligible'
-            ? `Day ${streak.day} · ${streak.multiplier}× reward`
-            : 'Rewards locked · open for details';
+            ? uncollectedRewards > 0
+                ? `${uncollectedRewards} reward ready`
+                : `Day ${streak.day} · ${streak.multiplier}× reward`
+            : eligibility.status === 'checking'
+                ? 'Checking reward availability…'
+                : 'Rewards unavailable';
+        const hudIndicator = this.element.querySelector('[data-reward-hud-indicator]');
+        const indicatorVisible = eligibility.status === 'eligible' || eligibility.status === 'checking';
+        hudIndicator.hidden = !indicatorVisible;
+        hudIndicator.dataset.tone = uncollectedRewards > 0
+            ? 'reward'
+            : eligibility.status === 'checking' ? 'checking' : 'approved';
+        hudIndicator.textContent = eligibility.status === 'checking'
+            ? ''
+            : uncollectedRewards > 0 ? String(uncollectedRewards) : '\u2713';
+        this.hud.setAttribute('aria-label', eligibility.status === 'eligible'
+            ? uncollectedRewards > 0
+                ? `Open rewards, ${uncollectedRewards} reward ready`
+                : 'Open rewards, location approved'
+            : eligibility.status === 'checking' ? 'Open rewards, checking availability' : 'Open rewards');
         const sessionLabel = session.label || (session.status === 'guest' ? 'Guest on this device' : session.status === 'contact' ? 'Contact profile' : 'No profile selected');
         this.element.querySelector('[data-reward-session-label]').textContent = sessionLabel;
         const sessionAction = this.element.querySelector('[data-reward-action="manage-session"]');
         sessionAction.textContent = session.status === 'guest' ? 'Save guest progress' : session.status === 'contact' ? 'Switch profile' : 'Choose profile';
         sessionAction.hidden = typeof this.callbacks.manageSession !== 'function';
         this.element.querySelector('[data-reward-eligibility-note]').textContent = this.eligibilityNote();
+        const locationRetry = this.element.querySelector('[data-reward-location-retry]');
+        locationRetry.hidden = ['eligible', 'checking'].includes(eligibility.status);
+        const drawerClaim = this.element.querySelector('[data-reward-drawer-claim]');
+        drawerClaim.hidden = !daily.claimable || eligibility.status !== 'eligible';
+        drawerClaim.textContent = `Claim today's +${formatCoins(daily.amount)} coins`;
         this.element.querySelector('[data-reward-static-disclosure]').hidden = !staticMode;
 
         const step = this.onboardingStep();
@@ -752,19 +828,19 @@ export class RewardUI {
         const { status, message } = this.context.eligibility;
         const statusBox = this.element.querySelector('[data-reward-location-status]');
         const statusText = this.element.querySelector('[data-reward-location-message]');
-        const requestButton = this.element.querySelector('[data-reward-action="request-location"]');
+        const requestButton = this.element.querySelector('[data-reward-location-request]');
         const defaults = {
             unknown: 'Location has not been checked yet.',
-            checking: 'Checking whether this device is inside Delhi NCR…',
-            eligible: 'Delhi NCR eligibility confirmed for today.',
-            outside: 'This location is outside the supported Delhi NCR reward region.',
+            checking: 'Checking reward availability in the background…',
+            eligible: 'Reward availability confirmed.',
+            outside: 'Rewards are not currently available in this area.',
             denied: 'Location permission was denied. Enable it in browser settings, then retry.',
             unavailable: 'A usable location could not be obtained. Check location services and retry.',
             stale: 'Today’s location check has expired. Check again to continue earning.',
         };
         statusText.textContent = message || defaults[status];
         statusBox.dataset.tone = status === 'checking' ? 'busy' : status === 'eligible' ? 'success' : ['outside', 'denied', 'unavailable'].includes(status) ? 'warning' : 'neutral';
-        requestButton.textContent = status === 'unknown' ? 'Check my location' : 'Retry location check';
+        requestButton.textContent = status === 'unknown' ? 'Check availability' : 'Retry location check';
         requestButton.hidden = status === 'checking';
     }
 
@@ -845,11 +921,13 @@ export class RewardUI {
         const { eligibility, staticMode } = this.context;
         if (eligibility.status === 'eligible') {
             return staticMode
-                ? 'Eligible today · demo progress is stored only in this browser.'
-                : 'Delhi NCR eligibility confirmed for today.';
+                ? 'Rewards available · demo progress is stored only in this browser.'
+                : 'Reward availability confirmed.';
         }
-        if (eligibility.status === 'outside') return 'Gameplay remains available, but rewards are limited to Delhi NCR.';
-        return 'Open the coin display to check location eligibility and reward status.';
+        if (eligibility.status === 'checking') return 'Checking reward availability in the background…';
+        if (eligibility.status === 'outside') return 'Gameplay remains available, but rewards are unavailable in this area.';
+        if (eligibility.status === 'denied') return 'Location access is off. Enable it in browser settings to check reward availability.';
+        return 'Location is used only to check reward availability; exact coordinates are not stored.';
     }
 
     setOpen(open, { notify = true } = {}) {

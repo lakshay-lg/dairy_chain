@@ -21,7 +21,7 @@ const PROCESS_LABELS = Object.freeze({
 });
 
 function eligibilityUiState(verdict, current) {
-    if (current) return { status: 'eligible', message: 'Delhi NCR eligibility confirmed for today.' };
+    if (current) return { status: 'eligible', message: 'Reward availability confirmed.' };
     if (!verdict) return { status: 'unknown', message: 'Location has not been checked yet.' };
     const status = {
         eligible: 'stale',
@@ -105,11 +105,12 @@ export class RewardExperience {
         this.lastUiRefresh = 0;
         this.lastUiFingerprint = null;
         this.lastFarmBounds = null;
+        this.locationCheckPromise = null;
         this.initialized = false;
 
         this.ui = new RewardUI({
             root: uiRoot,
-            context: { onboardingOpen: true, staticMode: true },
+            context: { onboardingOpen: false, staticMode: true },
             callbacks: {
                 requestLocation: () => this.requestLocation(),
                 continueGuest: () => this.continueAsGuest(),
@@ -132,15 +133,20 @@ export class RewardExperience {
 
     async initialize() {
         await this.service.initialize();
+        // A device-local guest keeps rewards usable without putting an account
+        // choice in front of gameplay. Players can still save or switch the
+        // profile later from the rewards drawer.
+        if (!this.service.getActiveAccount()) await this.service.continueAsGuest();
         this.initialized = true;
         this.syncUi();
         const snapshot = this.service.getSnapshot();
-        const account = this.service.getActiveAccount();
-        const today = this.service.getTodayStatus();
         const eligible = isEligibilityCurrent(snapshot?.eligibility, this.clock());
-        const needsAttention = !eligible || !account || today.daily.status === 'claimable';
-        this.ui.setOpen(needsAttention, { notify: false });
-        this.handleOpenChange({ onboarding: needsAttention, drawer: false });
+        this.ui.setOpen(false, { notify: false });
+        this.handleOpenChange({ onboarding: false, drawer: false });
+        // Browser permission persistence remains authoritative. A first visit
+        // prompts once; subsequent launches with permission already granted
+        // refresh silently. The saved verdict avoids another check the same day.
+        if (!eligible) void this.requestLocation({ background: true });
         return this.getDebugState();
     }
 
@@ -158,13 +164,13 @@ export class RewardExperience {
 
     async loadBoundary() {
         if (this.boundary) return this.boundary;
-        if (!this.fetchApi) throw new Error('This browser cannot load the Delhi NCR boundary.');
+        if (!this.fetchApi) throw new Error('This browser cannot load reward availability data.');
         if (!this.boundaryPromise) {
             this.boundaryPromise = this.fetchApi(this.boundaryUrl, { cache: 'no-cache' }).then(async (response) => {
-                if (!response.ok) throw new Error(`Delhi NCR boundary failed to load (${response.status}).`);
+                if (!response.ok) throw new Error(`Reward availability data failed to load (${response.status}).`);
                 const boundary = await response.json();
                 if (boundary?.type !== 'FeatureCollection' || !Array.isArray(boundary.features)) {
-                    throw new Error('Delhi NCR boundary data is invalid.');
+                    throw new Error('Reward availability data is invalid.');
                 }
                 this.boundary = boundary;
                 return boundary;
@@ -176,7 +182,19 @@ export class RewardExperience {
         return this.boundaryPromise;
     }
 
-    async requestLocation() {
+    async requestLocation({ background = false } = {}) {
+        if (this.locationCheckPromise) return this.locationCheckPromise;
+        const operation = this.performLocationCheck(background);
+        this.locationCheckPromise = operation;
+        try {
+            return await operation;
+        } finally {
+            if (this.locationCheckPromise === operation) this.locationCheckPromise = null;
+            if (this.initialized) this.syncUi();
+        }
+    }
+
+    async performLocationCheck(background) {
         this.ui.setContext({ eligibility: { status: 'checking', message: '' } });
         try {
             const geoJson = await this.loadBoundary();
@@ -189,19 +207,21 @@ export class RewardExperience {
             });
             await this.service.setEligibility(verdict);
             this.syncUi();
-            return {};
+            return verdict;
         } catch (error) {
             this.ui.setContext({
                 eligibility: { status: 'unavailable', message: error?.message || 'Location check failed.' },
             });
-            throw error;
+            if (!background) throw error;
+            console.warn('[rewards] background location check failed', error);
+            return null;
         }
     }
 
     ensureEligible() {
         const snapshot = this.service.getSnapshot();
         if (!isEligibilityCurrent(snapshot?.eligibility, this.clock())) {
-            throw new Error('Confirm your Delhi NCR location before continuing.');
+            throw new Error('Location approval is required before continuing.');
         }
     }
 
@@ -241,7 +261,7 @@ export class RewardExperience {
     claimFailureMessage(reason) {
         return {
             'no-session': 'Choose a contact profile or guest mode first.',
-            'location-ineligible': 'A current Delhi NCR location check is required.',
+            'location-ineligible': 'Location approval is required to earn this reward.',
             'clock-regression': 'The device date moved backwards. Restore the correct date and retry.',
         }[reason] ?? 'This reward cannot be claimed right now.';
     }
@@ -535,7 +555,9 @@ export class RewardExperience {
         const farmState = this.farm.getState();
         const uiContext = {
             balance: today.balance,
-            eligibility: eligibilityUiState(snapshot?.eligibility, currentEligibility),
+            eligibility: this.locationCheckPromise
+                ? { status: 'checking', message: '' }
+                : eligibilityUiState(snapshot?.eligibility, currentEligibility),
             session: accountSession(account),
             streak: {
                 day: dailyPreview.progressDay,
@@ -547,6 +569,7 @@ export class RewardExperience {
                 claimed: today.daily.status === 'already-claimed',
                 amount: dailyPreview.amount,
             },
+            uncollectedRewards: currentEligibility && today.daily.status === 'claimable' ? 1 : 0,
             progress: this.progressItems(today, farmState),
         };
         const fingerprint = JSON.stringify(uiContext);

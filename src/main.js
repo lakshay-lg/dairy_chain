@@ -1163,10 +1163,10 @@ function toggleDebugMode() {
             perfFolder.add(perfStats, 'geometries').name('Geometries').listen();
             perfFolder.add(perfStats, 'textures').name('Textures').listen();
 
-            const rewardsFolder = gui.addFolder('Delhi NCR Rewards');
+            const rewardsFolder = gui.addFolder('Journey Rewards');
             const rewardEligibilityController = rewardsFolder.add(rewardDebugSettings, 'eligibility').name('Eligibility').listen();
             const rewardIdentityController = rewardsFolder.add(rewardDebugSettings, 'identity').name('Identity').listen();
-            const rewardDayController = rewardsFolder.add(rewardDebugSettings, 'day').name('Delhi Day').listen();
+            const rewardDayController = rewardsFolder.add(rewardDebugSettings, 'day').name('Reward Day').listen();
             const rewardBalanceController = rewardsFolder.add(rewardDebugSettings, 'balance').name('Balance').listen();
             const rewardHiddenController = rewardsFolder.add(rewardDebugSettings, 'hidden').name('Hidden Found').listen();
             for (const controller of [rewardEligibilityController, rewardIdentityController, rewardDayController, rewardBalanceController, rewardHiddenController]) {

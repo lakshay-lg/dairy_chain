@@ -38,22 +38,27 @@ try {
     });
 
     await page.goto(`${baseUrl}/index.html`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
-    await page.waitForSelector('.reward-ui[data-onboarding-open="true"]', { timeout: 60_000 });
-    await page.click('[data-reward-action="request-location"]');
     await page.waitForFunction(() =>
-        document.querySelector('[data-reward-step="identity"]')?.dataset.active === 'true' &&
-        !document.querySelector('[data-reward-action="continue-guest"]')?.disabled,
-    { timeout: 30_000 });
-    await page.click('[data-reward-action="continue-guest"]');
+        window.getRewardState?.()?.initialized === true &&
+        window.getRewardState()?.eligibility?.status === 'eligible' &&
+        window.getRewardState()?.activeAccount?.kind === 'guest' &&
+        document.querySelector('.reward-ui')?.dataset.onboardingOpen === 'false' &&
+        document.querySelector('[data-reward-hud-indicator]')?.textContent === '1',
+    { timeout: 60_000 });
+    await page.evaluate(() => document.querySelector('.reward-ui__hud')?.click());
     await page.waitForFunction(() =>
-        document.querySelector('[data-reward-step="daily"]')?.dataset.active === 'true' &&
-        !document.querySelector('[data-reward-action="claim-daily"]')?.disabled,
-    { timeout: 30_000 });
-    await page.click('[data-reward-action="claim-daily"]');
+        document.querySelector('.reward-ui')?.dataset.drawerOpen === 'true' &&
+        document.querySelector('[data-reward-drawer-claim]')?.hidden === false,
+    { timeout: 10_000 });
+    await page.evaluate(() => document.querySelector('[data-reward-drawer-claim]')?.click());
     await page.waitForFunction(() =>
-        document.querySelector('[data-reward-step="ready"]')?.dataset.active === 'true',
+        window.getRewardState?.()?.today?.daily?.status === 'already-claimed' &&
+        document.querySelector('[data-reward-hud-indicator]')?.textContent === '\u2713',
     { timeout: 30_000 });
-    await page.click('[data-reward-step="ready"] [data-reward-action="close-onboarding"]');
+    await page.evaluate(() => document.querySelector('[data-reward-action="close-drawer"]')?.click());
+    await page.waitForFunction(() =>
+        document.querySelector('.reward-ui')?.dataset.drawerOpen === 'false',
+    { timeout: 10_000 });
 
     await page.waitForFunction(() => window.getRewardState?.()?.hidden?.placementCount === 2, {
         timeout: 60_000,
@@ -88,4 +93,4 @@ try {
     await new Promise((resolve) => server.close(resolve));
 }
 
-console.log('Reward live-scene test passed: Delhi onboarding, two safe placements, and debug markers verified.');
+console.log('Reward live-scene test passed: background location, quiet startup, safe placements, and debug markers verified.');
