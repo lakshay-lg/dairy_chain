@@ -38,16 +38,18 @@ function prepareVisual(root, level, maxAnisotropy) {
     });
 }
 
-function prepareCore(root, maxAnisotropy) {
+function prepareCore(root, maxAnisotropy, disabledColliderNames = []) {
     const colliders = [];
+    const disabled = new Set(disabledColliderNames);
     root.traverse((object) => {
         object.userData.ignoreEditorSelection = true;
         if (!object.isMesh) return;
         const collider = isCollider(object);
-        object.userData.ignoreCollision = !collider;
+        const collisionEnabled = collider && !disabled.has(object.name);
+        object.userData.ignoreCollision = !collisionEnabled;
         object.castShadow = !collider;
         object.receiveShadow = !collider;
-        if (collider) colliders.push(object);
+        if (collisionEnabled) colliders.push(object);
         forEachMaterial(object, (material) => {
             if (collider) material.visible = false;
             for (const value of Object.values(material)) {
@@ -145,6 +147,8 @@ class FacilitySite {
         this.disposed = false;
         this.farSeconds = 0;
         this.core = null;
+        this.colliders = [];
+        this.disabledColliderNames = [];
         this.vehicles = null;
         this.corePromise = null;
         this.vehiclePromise = null;
@@ -203,9 +207,16 @@ class FacilitySite {
             .then((root) => {
                 if (!root) return null;
                 root.name = `${this.config.id}_CORE`;
-                const colliders = prepareCore(root, this.maxAnisotropy);
+                const disabledColliderNames = this.config.disabledColliderNames ?? [];
+                const colliders = prepareCore(
+                    root,
+                    this.maxAnisotropy,
+                    disabledColliderNames,
+                );
                 this.group.add(root);
                 this.core = root;
+                this.colliders = colliders;
+                this.disabledColliderNames = [...disabledColliderNames];
                 if (colliders.length) this.onCollidersChanged?.();
                 return root;
             })
@@ -348,6 +359,8 @@ class FacilitySite {
             this.group.remove(this.core);
             disposeObject(this.core);
             this.core = null;
+            this.colliders = [];
+            this.disabledColliderNames = [];
         }
         if (this.vehicles) {
             this.group.remove(this.vehicles);
@@ -385,6 +398,9 @@ class FacilitySite {
             distance: playerPosition.distanceTo(FacilitySite._worldPosition),
             started: this.started,
             core: Boolean(this.core),
+            colliderCount: this.colliders.length,
+            colliderNames: this.colliders.map((object) => object.name),
+            disabledColliderNames: [...this.disabledColliderNames],
             vehicles: Boolean(this.vehicles),
             levels: [...this.levels.keys()].sort(),
             visibleLevel,

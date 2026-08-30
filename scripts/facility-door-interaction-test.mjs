@@ -10,6 +10,9 @@ function readGlbJson(path) {
     return JSON.parse(bytes.subarray(20, 20 + jsonLength).toString('utf8'));
 }
 
+const hasColliderPrefix = (name) =>
+    name.startsWith('COLLIDER_') || name.startsWith('COL_MPP_');
+
 const facilities = [
     {
         id: 'mccInterior',
@@ -70,13 +73,29 @@ for (const facility of facilities) {
         `${facility.id} interaction point must align with ${facility.doorName}`,
     );
     for (const name of contract.hiddenExteriorNames) {
-        assert(names.has(name), `${facility.id} vehicle-gate object is missing: ${name}`);
+        assert(names.has(name), `${facility.id} hidden exterior object is missing: ${name}`);
+    }
+    for (const name of contract.disabledExteriorColliderNames ?? []) {
+        assert(names.has(name), `${facility.id} disabled exterior collider is missing: ${name}`);
+        assert(hasColliderPrefix(name), `${facility.id} disabled exterior collision entry is not a collider: ${name}`);
     }
     for (const name of contract.preservedExteriorNames) {
         assert(names.has(name), `${facility.id} pedestrian-gate object is missing: ${name}`);
         assert(!contract.hiddenExteriorNames.includes(name), `${facility.id} must not hide pedestrian gateway ${name}`);
     }
 }
+
+const coldStorageContract = ASSETS.models.facilities.coldStorageInterior.contract;
+assert.deepEqual(
+    coldStorageContract.disabledExteriorColliderNames,
+    ['COLLIDER_COLD_PEDESTRIAN_GATE'],
+    'the cold-storage entrance gate must remain non-collidable',
+);
+assert(
+    coldStorageContract.openPassages.some((passage) =>
+        passage.colliderNames.includes('COLLIDER_DC_COLD_STORAGE_GATE')),
+    'the cold-storage interior gate must remain an open passage',
+);
 
 const server = createStaticServer(process.cwd());
 await new Promise((resolve, reject) => {
@@ -229,7 +248,7 @@ try {
     console.log('Facility door interaction test passed:', {
         entry: result.entryPrompt.label,
         exit: result.exitPrompt.label,
-        vehicleGatesRemoved: facilities.length,
+        coldStorageGateCollidable: false,
         gppColliders: result.gppState.colliderCount,
     });
 } finally {

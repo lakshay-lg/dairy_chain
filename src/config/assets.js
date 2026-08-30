@@ -47,13 +47,16 @@ export const ASSETS = Object.freeze({
                     // COLD_STORAGE_ENTRANCE_GATE in the exterior LODs.
                     exteriorDoorPosition: Object.freeze([10.87, 0.12, 7.005]),
                     facilityLabel: 'Distribution Center',
-                    hiddenExteriorNames: Object.freeze([
-                        'COLD_STORAGE_VEHICLE_GATE_MOVING',
-                        'COLLIDER_COLD_VEHICLE_GATE',
+                    // The current exterior core no longer contains the old
+                    // vehicle-gate pair. Keep the authored pedestrian gate
+                    // visible, but deliberately exclude its proxy from the
+                    // world collider so the cold-storage entrance is open.
+                    hiddenExteriorNames: Object.freeze([]),
+                    disabledExteriorColliderNames: Object.freeze([
+                        'COLLIDER_COLD_PEDESTRIAN_GATE',
                     ]),
                     preservedExteriorNames: Object.freeze([
                         'COLD_STORAGE_PEDESTRIAN_GATE_MOVING',
-                        'COLLIDER_COLD_PEDESTRIAN_GATE',
                     ]),
                     interactionPrefixes: Object.freeze(['INTERACT_DC_']),
                     screenPrefixes: Object.freeze([
@@ -162,10 +165,10 @@ export const ASSETS = Object.freeze({
                     // MCC_ENTRY_GATE in the exterior LODs.
                     exteriorDoorPosition: Object.freeze([5.8, 0.12, 5.3]),
                     facilityLabel: 'Milk Collection Center',
-                    hiddenExteriorNames: Object.freeze([
-                        'MCC_VEHICLE_GATE_MOVING',
-                        'COLLIDER_VEHICLE_GATE',
-                    ]),
+                    // The vehicle gate and its proxy were removed from the
+                    // current exterior core; do not retain stale runtime names.
+                    hiddenExteriorNames: Object.freeze([]),
+                    disabledExteriorColliderNames: Object.freeze([]),
                     preservedExteriorNames: Object.freeze([
                         'MCC_PEDESTRIAN_GATE_MOVING',
                         'COLLIDER_PEDESTRIAN_GATE',
@@ -198,7 +201,7 @@ export const ASSETS = Object.freeze({
                                     Object.freeze({
                                         name: 'COLLIDER_MCC_LOD0_DUMP_VISIBLE',
                                         position: Object.freeze([-2.869, 1.539, 3.233]),
-                                        size: Object.freeze([5.213, 1.76, 3.267]),
+                                        size: Object.freeze([5.213, 10.76, 3.267]),
                                     }),
                                     Object.freeze({
                                         name: 'COLLIDER_MCC_LOD0_FILTER_VISIBLE',
@@ -272,6 +275,12 @@ export const ASSETS = Object.freeze({
                     interactionPrefixes: Object.freeze(['INTERACT_GPP_']),
                     focusPrefixes: Object.freeze(['FOCUS_GPP_']),
                     screenPrefixes: Object.freeze(['DISPLAY_GPP_', 'SCREEN_GPP_']),
+                    // The exported exit empty was left at the old world origin,
+                    // hundreds of metres from the current GPP. Keep the exit
+                    // interaction at the authored entrance/spawn instead and
+                    // place arrivals just inside its interaction radius.
+                    exitTriggerPosition: Object.freeze([326.1304, 0.7901, 23.157]),
+                    spawnOffset: Object.freeze([0, 0, -1.5]),
                     // The combined export retained 47 proxies at its former
                     // origin after the plant layout moved. Keep the aligned
                     // floor and collide against current coarse visual batches.
@@ -293,7 +302,6 @@ export const ASSETS = Object.freeze({
                         'MPP_STATIC_PACKAGING.002',
                         'MPP_STATIC_RAW_RECEPTION',
                     ]),
-                    spawnOffset: Object.freeze([0, 0, 0]),
                     entryCameraOffset: Object.freeze([0, 2.2, 2]),
                     runtimeLighting: Object.freeze({
                         hemisphereSky: 0xeaf8ff,
@@ -339,10 +347,10 @@ export const ASSETS = Object.freeze({
                     exteriorReturnAnchor: 'MPP_EXTERIOR_RETURN_MAIN',
                     exteriorDoorPosition: Object.freeze([14.04, 0.12, 7.17]),
                     facilityLabel: 'Milk Processing Plant',
-                    hiddenExteriorNames: Object.freeze([
-                        'MPP_VEHICLE_GATE_MOVING',
-                        'COL_MPP_VEHICLE_GATE',
-                    ]),
+                    // The vehicle gate and its proxy were removed from the
+                    // current exterior core; do not retain stale runtime names.
+                    hiddenExteriorNames: Object.freeze([]),
+                    disabledExteriorColliderNames: Object.freeze([]),
                     preservedExteriorNames: Object.freeze([
                         'MPP_PEDESTRIAN_GATE_MOVING',
                         'COL_MPP_PEDESTRIAN_GATE',

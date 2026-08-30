@@ -25,6 +25,7 @@ const DEFAULT_CONTRACT = Object.freeze({
     exteriorDoorPosition: null,
     facilityLabel: 'Facility',
     hiddenExteriorNames: Object.freeze([]),
+    disabledExteriorColliderNames: Object.freeze([]),
     interactionPrefixes: Object.freeze(['MCC_']),
     focusPrefixes: Object.freeze([]),
     screenPrefixes: Object.freeze(['DISPLAY_']),

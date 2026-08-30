@@ -18,7 +18,10 @@ export const VEGETATION_DEFAULTS = Object.freeze({
     maxSlope: 32,
     snapToGround: true,
     avoidPaths: true,
-    lodMode: 'auto',
+    // Vegetation debug sessions start in full-detail mode so tree reviews do
+    // not silently show the simplified LOD2 crowns. The dropdown can still be
+    // switched back to Auto for performance comparisons.
+    lodMode: 'lod0',
 });
 
 // Debug LOD override. 'auto' runs the two distance-driven tiers; 'lod0'
@@ -58,6 +61,7 @@ export class VegetationEditor {
         this.root = null;
         this.field = null;
         this.mode = 'off';
+        this.debugEnabled = false;
         this.settings = { ...VEGETATION_DEFAULTS };
         this.selectedId = null;
         this.pointerDown = null;
@@ -101,7 +105,7 @@ export class VegetationEditor {
         root.add(this.proxy);
         // Re-apply the debug LOD override so a scene switch cannot silently
         // reset the toggle while the GUI still shows the previous value.
-        this.field.setLodMode(this.settings.lodMode);
+        this.field.setLodMode(this.debugEnabled ? this.settings.lodMode : 'auto');
         if (data) this.field.load(data);
     }
 
@@ -118,6 +122,11 @@ export class VegetationEditor {
         if (this.mode === 'off') this.select(null);
     }
 
+    setDebugEnabled(enabled) {
+        this.debugEnabled = Boolean(enabled);
+        this.field?.setLodMode(this.debugEnabled ? this.settings.lodMode : 'auto');
+    }
+
     configure(values = {}) {
         Object.assign(this.settings, values);
         this.settings.scaleMin = Math.max(0.1, Number(this.settings.scaleMin) || 0.1);
@@ -125,7 +134,7 @@ export class VegetationEditor {
         // Debug A/B switch, forwarded straight through — it lives on the field
         // because that is what decides tiers, and it is deliberately not part of
         // toJSON(): it describes how the world is being measured, not what it is.
-        this.field?.setLodMode(this.settings.lodMode);
+        this.field?.setLodMode(this.debugEnabled ? this.settings.lodMode : 'auto');
     }
 
     // Vegetation-only counters for the debug GUI. Null before attach.

@@ -3,7 +3,9 @@ import { resolveCircleMovementXZ } from '../../core/dynamic-obstacles.js';
 import { MCCProcessHUD } from './mcc-process.js';
 
 const PLAYER_RADIUS = 0.42;
-const TANKER_APPROACH_DISTANCE = 11;
+const VEHICLE_APPROACH_DISTANCE = 11;
+export const MCC_DISPATCH_VEHICLE_SOURCE_NAME = 'MPP_TANKER_01';
+export const MCC_DISPATCH_VEHICLE_RUNTIME_NAME = 'MCC_DISPATCH_VEHICLE_RUNTIME';
 const _world = new THREE.Vector3();
 const _forward = new THREE.Vector3();
 const _parkedLocal = new THREE.Vector3();
@@ -49,18 +51,54 @@ function playTruckHorn() {
     }
 }
 
+function disposeObjectResources(root) {
+    if (!root) return;
+    root.removeFromParent();
+    const geometries = new Set();
+    const materials = new Set();
+    const textures = new Set();
+    root.traverse((object) => {
+        if (object.geometry) geometries.add(object.geometry);
+        const objectMaterials = Array.isArray(object.material)
+            ? object.material
+            : [object.material];
+        for (const material of objectMaterials) {
+            if (!material) continue;
+            materials.add(material);
+            for (const value of Object.values(material)) {
+                if (value?.isTexture) textures.add(value);
+            }
+        }
+    });
+    for (const geometry of geometries) geometry.dispose();
+    for (const material of materials) material.dispose();
+    for (const texture of textures) texture.dispose();
+}
+
 export class MCCDispatchDirector {
-    constructor({ getEnvironmentRoot, hud = new MCCProcessHUD(), timeScale = 1 }) {
+    constructor({
+        getEnvironmentRoot,
+        loader,
+        vehicleAssetUrl,
+        vehicleNodeName = MCC_DISPATCH_VEHICLE_SOURCE_NAME,
+        hud = new MCCProcessHUD(),
+        timeScale = 1,
+    }) {
         this.getEnvironmentRoot = getEnvironmentRoot;
+        this.loader = loader;
+        this.vehicleAssetUrl = vehicleAssetUrl;
+        this.vehicleNodeName = vehicleNodeName;
         this.hud = hud;
         this.state = 'idle';
-        this.tanker = null;
+        this.vehicle = null;
+        this.vehicleLoadPromise = null;
+        this.loadGeneration = 0;
         this.routeIndex = 0;
         this.speed = 0;
         this.hornTimer = 0;
         this.arrivalTimer = 0;
         this.disposed = false;
-        this.detachComplete = false;
+        this.loadedFromVehicleAsset = false;
         this.lastDistanceToPlayer = null;
         this.timeScale = timeScale;
         this.hud.hide();
@@ -68,12 +106,16 @@ export class MCCDispatchDirector {
 
     arm() {
         if (this.disposed) return;
+        this.loadGeneration += 1;
+        disposeObjectResources(this.vehicle);
         this.state = 'waiting-asset';
-        this.tanker = null;
+        this.vehicle = null;
+        this.vehicleLoadPromise = null;
         this.routeIndex = 0;
         this.speed = 0;
-        this.detachComplete = false;
-        this.hud.show('NEW OBJECTIVE', 'Find the parked milk tanker outside the MCC. It will wait for you.');
+        this.loadedFromVehicleAsset = false;
+        this.hud.show('NEW OBJECTIVE', 'Preparing the MCC milk tanker for dispatch…');
+        return this.loadDispatchVehicle();
     }
 
     setTimeScale(value) {
@@ -81,50 +123,85 @@ export class MCCDispatchDirector {
         return this.timeScale;
     }
 
-    findTanker() {
+    async loadDispatchVehicle() {
+        if (this.vehicle?.parent) return true;
+        if (this.vehicleLoadPromise) return this.vehicleLoadPromise;
         const environment = this.getEnvironmentRoot?.();
-        if (!environment) return false;
-        const tanker = environment.getObjectByName('MCC_TANKER_RUNTIME_ROOT');
-        if (!tanker) return false;
-        tanker.updateMatrixWorld(true);
-        environment.attach(tanker);
-        tanker.name = 'MCC_TANKER_DISPATCH_RUNTIME';
-        tanker.userData.ignoreEditorSelection = true;
-        tanker.traverse((object) => {
-            object.userData.ignoreCollision = true;
-            object.userData.ignoreEditorSelection = true;
-            if (object.isMesh) {
-                object.castShadow = true;
-                object.receiveShadow = true;
-            }
-        });
-        this.tanker = tanker;
-        this.parkTankerOnRoad();
-        this.detachComplete = true;
-        this.state = 'waiting-player';
-        this.hud.show('FOLLOW THE MILK TANKER', 'Approach the parked tanker when you are ready to leave for the MPP.');
-        return true;
+        if (!environment || !this.loader?.loadAsync || !this.vehicleAssetUrl) {
+            this.state = 'error';
+            this.hud.show('DISPATCH UNAVAILABLE', 'The MCC milk tanker could not be prepared.');
+            return false;
+        }
+
+        const generation = ++this.loadGeneration;
+        this.vehicleLoadPromise = this.loader.loadAsync(this.vehicleAssetUrl)
+            .then((gltf) => {
+                if (this.disposed || generation !== this.loadGeneration) {
+                    disposeObjectResources(gltf.scene);
+                    return false;
+                }
+                const vehicle = gltf.scene.getObjectByName(this.vehicleNodeName);
+                const activeEnvironment = this.getEnvironmentRoot?.();
+                if (!vehicle || !activeEnvironment) {
+                    disposeObjectResources(gltf.scene);
+                    throw new Error(`vehicle node missing: ${this.vehicleNodeName}`);
+                }
+
+                vehicle.removeFromParent();
+                vehicle.name = MCC_DISPATCH_VEHICLE_RUNTIME_NAME;
+                vehicle.userData.dispatchSourceName = this.vehicleNodeName;
+                vehicle.userData.ignoreEditorSelection = true;
+                vehicle.traverse((object) => {
+                    object.userData.ignoreCollision = true;
+                    object.userData.ignoreEditorSelection = true;
+                    if (object.isMesh) {
+                        object.castShadow = true;
+                        object.receiveShadow = true;
+                    }
+                });
+                activeEnvironment.add(vehicle);
+                this.vehicle = vehicle;
+                this.parkVehicleOnRoad();
+                this.loadedFromVehicleAsset = true;
+                this.state = 'waiting-player';
+                this.hud.show(
+                    'FOLLOW THE MILK TANKER',
+                    'Approach the parked tanker when you are ready to leave for the MPP.',
+                );
+                return true;
+            })
+            .catch((error) => {
+                if (this.disposed || generation !== this.loadGeneration) return false;
+                console.error('[mcc-dispatch] failed to load dispatch vehicle', error);
+                this.state = 'error';
+                this.hud.show('DISPATCH UNAVAILABLE', 'The MCC milk tanker could not be loaded.');
+                return false;
+            })
+            .finally(() => {
+                if (generation === this.loadGeneration) this.vehicleLoadPromise = null;
+            });
+        return this.vehicleLoadPromise;
     }
 
-    parkTankerOnRoad() {
-        if (!this.tanker?.parent) return;
+    parkVehicleOnRoad() {
+        if (!this.vehicle?.parent) return;
         const parked = ROUTE_TO_MPP[0];
         const departureTarget = ROUTE_TO_MPP[1];
-        this.tanker.parent.updateMatrixWorld(true);
+        this.vehicle.parent.updateMatrixWorld(true);
         _parkedLocal.copy(parked);
-        this.tanker.parent.worldToLocal(_parkedLocal);
-        this.tanker.position.copy(_parkedLocal);
+        this.vehicle.parent.worldToLocal(_parkedLocal);
+        this.vehicle.position.copy(_parkedLocal);
 
         const heading = Math.atan2(
             departureTarget.x - parked.x,
             departureTarget.z - parked.z,
         );
         _desiredWorldQuaternion.setFromAxisAngle(_worldUp, heading);
-        this.tanker.parent.getWorldQuaternion(_parentWorldQuaternion).invert();
-        this.tanker.quaternion.copy(
+        this.vehicle.parent.getWorldQuaternion(_parentWorldQuaternion).invert();
+        this.vehicle.quaternion.copy(
             _parentWorldQuaternion.multiply(_desiredWorldQuaternion),
         );
-        this.tanker.updateMatrixWorld(true);
+        this.vehicle.updateMatrixWorld(true);
         // Waypoint zero is now the parking bay, so departure must continue to
         // the next road point rather than driving back through the MCC gate.
         this.routeIndex = 1;
@@ -135,26 +212,28 @@ export class MCCDispatchDirector {
         this.hornTimer = 1.25;
         this.speed = 0;
         playTruckHorn();
-        this.hud.show('TANKER DEPARTING', 'Follow the tanker along the road to the Milk Processing Plant.');
+        this.hud.show('TANKER DEPARTING', 'Follow the milk tanker along the road to the Milk Processing Plant.');
     }
 
     update(delta, playerPosition) {
         if (this.disposed || this.state === 'idle') return;
         const dt = Math.min(Math.max(delta, 0), 0.1) * this.timeScale;
         if (this.state === 'waiting-asset') {
-            this.findTanker();
+            void this.loadDispatchVehicle();
             return;
         }
-        if (!this.tanker?.parent) {
+        if (!this.vehicle?.parent) {
+            disposeObjectResources(this.vehicle);
             this.state = 'waiting-asset';
-            this.tanker = null;
+            this.vehicle = null;
+            this.loadedFromVehicleAsset = false;
             return;
         }
 
-        this.tanker.getWorldPosition(_world);
+        this.vehicle.getWorldPosition(_world);
         this.lastDistanceToPlayer = _world.distanceTo(playerPosition);
         if (this.state === 'waiting-player') {
-            if (this.lastDistanceToPlayer <= TANKER_APPROACH_DISTANCE) this.beginDeparture();
+            if (this.lastDistanceToPlayer <= VEHICLE_APPROACH_DISTANCE) this.beginDeparture();
             return;
         }
         if (this.state === 'horn') {
@@ -175,14 +254,14 @@ export class MCCDispatchDirector {
 
     faceNextRoutePoint(delta, responsiveness = 4.5) {
         const target = ROUTE_TO_MPP[this.routeIndex];
-        if (!target || !this.tanker) return;
-        this.tanker.getWorldPosition(_world);
+        if (!target || !this.vehicle) return;
+        this.vehicle.getWorldPosition(_world);
         const heading = Math.atan2(target.x - _world.x, target.z - _world.z);
         const difference = Math.atan2(
-            Math.sin(heading - this.tanker.rotation.y),
-            Math.cos(heading - this.tanker.rotation.y),
+            Math.sin(heading - this.vehicle.rotation.y),
+            Math.cos(heading - this.vehicle.rotation.y),
         );
-        this.tanker.rotation.y += difference * (1 - Math.exp(-responsiveness * delta));
+        this.vehicle.rotation.y += difference * (1 - Math.exp(-responsiveness * delta));
     }
 
     updateMovement(delta, playerPosition) {
@@ -195,7 +274,7 @@ export class MCCDispatchDirector {
             return;
         }
 
-        this.tanker.getWorldPosition(_world);
+        this.vehicle.getWorldPosition(_world);
         const dx = target.x - _world.x;
         const dz = target.z - _world.z;
         const distance = Math.hypot(dx, dz);
@@ -209,7 +288,7 @@ export class MCCDispatchDirector {
         }
 
         this.faceNextRoutePoint(delta);
-        this.tanker.getWorldPosition(_world);
+        this.vehicle.getWorldPosition(_world);
         let targetSpeed = 5.4;
         // Player proximity is only the departure trigger. Once moving, the
         // tanker owns its route and does not slow down when the player falls
@@ -217,7 +296,7 @@ export class MCCDispatchDirector {
         // physically blocking the lane immediately ahead.
         if (this.routeIndex === ROUTE_TO_MPP.length - 1) targetSpeed = Math.min(targetSpeed, 2.6);
 
-        const obstacles = this.tankerObstacles();
+        const obstacles = this.vehicleObstacles();
         const forwardSafetyZone = obstacles[obstacles.length - 1];
         const safetyGap = forwardSafetyZone.radius + PLAYER_RADIUS + 0.25;
         const playerBlockingLane =
@@ -228,25 +307,25 @@ export class MCCDispatchDirector {
         const rate = targetSpeed > this.speed ? 1.15 : 3.5;
         this.speed += (targetSpeed - this.speed) * (1 - Math.exp(-rate * delta));
         const next = ROUTE_TO_MPP[this.routeIndex];
-        const ndx = next.x - this.tanker.position.x;
-        const ndz = next.z - this.tanker.position.z;
+        const ndx = next.x - this.vehicle.position.x;
+        const ndz = next.z - this.vehicle.position.z;
         const remaining = Math.hypot(ndx, ndz);
         if (remaining > 0.001) {
             const step = Math.min(remaining, this.speed * delta);
-            this.tanker.position.x += ndx / remaining * step;
-            this.tanker.position.z += ndz / remaining * step;
+            this.vehicle.position.x += ndx / remaining * step;
+            this.vehicle.position.z += ndz / remaining * step;
         }
     }
 
-    tankerObstacles() {
-        if (!this.tanker?.parent) return [];
-        this.tanker.getWorldPosition(_world);
-        this.tanker.getWorldDirection(_forward);
+    vehicleObstacles() {
+        if (!this.vehicle?.parent) return [];
+        this.vehicle.getWorldPosition(_world);
+        this.vehicle.getWorldDirection(_forward);
         _forward.y = 0;
         if (_forward.lengthSq() < 1e-6) _forward.set(0, 0, 1);
         else _forward.normalize();
         return [-3.0, 0, 3.0].map((offset, index) => ({
-            id: `mcc-tanker-${index}`,
+            id: `mcc-dispatch-vehicle-${index}`,
             x: _world.x + _forward.x * offset,
             z: _world.z + _forward.z * offset,
             radius: 1.72,
@@ -254,8 +333,8 @@ export class MCCDispatchDirector {
     }
 
     isPlayerNearVehicle(position, padding = 8) {
-        if (!this.tanker?.parent || this.disposed || !position) return false;
-        this.tanker.getWorldPosition(_world);
+        if (!this.vehicle?.parent || this.disposed || !position) return false;
+        this.vehicle.getWorldPosition(_world);
         const radius = Math.max(0, Number(padding) || 0);
         const dx = position.x - _world.x;
         const dz = position.z - _world.z;
@@ -263,18 +342,19 @@ export class MCCDispatchDirector {
     }
 
     resolvePlayerCollision(current, previous) {
-        if (!this.tanker || this.disposed) return false;
-        return resolveCircleMovementXZ(current, previous, this.tankerObstacles(), PLAYER_RADIUS);
+        if (!this.vehicle || this.disposed) return false;
+        return resolveCircleMovementXZ(current, previous, this.vehicleObstacles(), PLAYER_RADIUS);
     }
 
     getDebugState() {
-        const position = this.tanker?.parent
-            ? this.tanker.getWorldPosition(new THREE.Vector3()).toArray().map((value) => Number(value.toFixed(3)))
+        const position = this.vehicle?.parent
+            ? this.vehicle.getWorldPosition(new THREE.Vector3()).toArray().map((value) => Number(value.toFixed(3)))
             : null;
         return {
             state: this.state,
-            tankerFound: Boolean(this.tanker?.parent),
-            detachedFromFacilityCore: this.detachComplete,
+            vehicleFound: Boolean(this.vehicle?.parent),
+            sourceVehicleName: this.vehicle?.userData.dispatchSourceName ?? null,
+            loadedFromVehicleAsset: this.loadedFromVehicleAsset,
             routeIndex: this.routeIndex,
             routePointCount: ROUTE_TO_MPP.length,
             speed: Number(this.speed.toFixed(3)),
@@ -287,8 +367,11 @@ export class MCCDispatchDirector {
     dispose() {
         if (this.disposed) return;
         this.disposed = true;
+        this.loadGeneration += 1;
         this.hud.dispose();
-        this.tanker = null;
+        disposeObjectResources(this.vehicle);
+        this.vehicle = null;
+        this.vehicleLoadPromise = null;
         this.state = 'idle';
     }
 }

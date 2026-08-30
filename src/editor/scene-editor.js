@@ -487,6 +487,7 @@ export class SceneEditor {
 
     setDebugEnabled(enabled) {
         this.debugEnabled = enabled;
+        this.vegetationEditor.setDebugEnabled(enabled);
         this.setMode(enabled ? this.settings.mode : 'Play');
     }
 

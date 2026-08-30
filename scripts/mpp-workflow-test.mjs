@@ -105,8 +105,8 @@ try {
         const exteriorRoot = new THREE.Group();
         const mppGate = namedGroup('MPP_GATE_ENTRY_TRIGGER', [0, 0, 0]);
         const mppReturn = namedGroup('MPP_EXTERIOR_RETURN_MAIN', [0, 0, 4]);
-        const tanker = namedGroup('MCC_TANKER_DISPATCH_RUNTIME', [4, 0, 0]);
-        exteriorRoot.add(mppGate, mppReturn, tanker);
+        const dispatchVehicle = namedGroup('MCC_DISPATCH_VEHICLE_RUNTIME', [4, 0, 0]);
+        exteriorRoot.add(mppGate, mppReturn, dispatchVehicle);
         const exterior = new MPPExteriorWorkflowDirector({
             root: exteriorRoot,
             hud: hud(),

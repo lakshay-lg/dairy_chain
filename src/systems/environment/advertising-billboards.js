@@ -304,6 +304,32 @@ export const BILLBOARD_DEFINITIONS = Object.freeze([
     }),
 ]);
 
+// The ghee map embeds its GPP and MCC directly rather than streaming the
+// modular facility exteriors. Their yard meshes are nevertheless stable
+// authored anchors, so these placements remain attached when the map moves or
+// is re-exported. Keep this list separate: the ghee map intentionally has only
+// the two facility-front billboards requested for that scene.
+const GHEE_GPP_BILLBOARD_DEFINITION = Object.freeze({
+    id: 'gpp',
+    label: 'Ghee Processing Plant',
+    anchorName: 'GPP_STATIC_SITE_05_MPP_MAT_YardConcrete',
+    position: Object.freeze([3, 0.11, 31.5]),
+    rotationY: 0,
+    defaultSample: 'landscape',
+    defaultVideo: 'landscape',
+    accent: '#8bd450',
+});
+
+export const GHEE_BILLBOARD_DEFINITIONS = Object.freeze([
+    BILLBOARD_DEFINITIONS.find((definition) => definition.id === 'mcc'),
+    GHEE_GPP_BILLBOARD_DEFINITION,
+]);
+
+export const ALL_BILLBOARD_DEFINITIONS = Object.freeze([
+    ...BILLBOARD_DEFINITIONS,
+    GHEE_GPP_BILLBOARD_DEFINITION,
+]);
+
 function markRuntimeObject(object) {
     object.userData.sceneEditorOwned = true;
     object.userData.ignoreEditorSelection = true;
@@ -1642,6 +1668,7 @@ export class AdvertisingBillboardSystem {
     constructor({
         root,
         renderer,
+        definitions = BILLBOARD_DEFINITIONS,
         getOcclusionRoots = null,
         getForegroundActors = null,
         initialState = {},
@@ -1706,7 +1733,7 @@ export class AdvertisingBillboardSystem {
         );
         this.maxAnisotropy = Math.max(1, maxAnisotropy);
 
-        for (const definition of BILLBOARD_DEFINITIONS) {
+        for (const definition of definitions) {
             const parent = definition.anchorName
                 ? root.getObjectByName(definition.anchorName)
                 : root;

@@ -87,6 +87,38 @@ for (const name of [
 }
 assert((optimizedMapGltf.meshes ?? []).length > 0, 'optimized main map must contain renderable meshes');
 
+const dispatchVehiclePath = 'public/assets/models/facilities/mpp_exterior_vehicles.glb';
+const dispatchVehicleBuffer = fs.readFileSync(dispatchVehiclePath);
+const dispatchVehicleJsonLength = dispatchVehicleBuffer.readUInt32LE(12);
+const dispatchVehicleGltf = JSON.parse(
+    dispatchVehicleBuffer.subarray(20, 20 + dispatchVehicleJsonLength).toString('utf8'),
+);
+const dispatchVehicleNodes = new Set((dispatchVehicleGltf.nodes ?? []).map((node) => node.name));
+assert(
+    dispatchVehicleNodes.has('MPP_TANKER_01'),
+    'the shared MPP vehicle asset must expose MPP_TANKER_01 for MCC dispatch',
+);
+
+const mccExteriorCorePath = 'public/assets/models/facilities/mcc_exterior_industrial_core.glb';
+const mccExteriorCoreBuffer = fs.readFileSync(mccExteriorCorePath);
+const mccExteriorCoreJsonLength = mccExteriorCoreBuffer.readUInt32LE(12);
+const mccExteriorCoreGltf = JSON.parse(
+    mccExteriorCoreBuffer.subarray(20, 20 + mccExteriorCoreJsonLength).toString('utf8'),
+);
+const legacyTankerNodeIndex = (mccExteriorCoreGltf.nodes ?? [])
+    .findIndex((node) => node.name === 'MCC_TANKER_RUNTIME_ROOT');
+const hasRenderableDescendant = (nodeIndex) => {
+    const node = mccExteriorCoreGltf.nodes?.[nodeIndex];
+    return Boolean(node && (
+        node.mesh != null ||
+        (node.children ?? []).some(hasRenderableDescendant)
+    ));
+};
+assert(
+    legacyTankerNodeIndex < 0 || !hasRenderableDescendant(legacyTankerNodeIndex),
+    'the redundant tanker root in the MCC exterior core must remain mesh-free',
+);
+
 const assetPath = 'public/assets/models/characters/mcc_npcs.glb';
 const buffer = fs.readFileSync(assetPath);
 const jsonLength = buffer.readUInt32LE(12);
@@ -246,17 +278,16 @@ try {
         );
 
         const environment = new THREE.Group();
-        const tanker = new THREE.Group();
-        tanker.name = 'MCC_TANKER_RUNTIME_ROOT';
-        tanker.position.set(8.653, 0, -106.295);
-        tanker.add(new THREE.Mesh(new THREE.BoxGeometry(3, 3, 9), new THREE.MeshBasicMaterial()));
-        environment.add(tanker);
         const dispatch = new MCCDispatchDirector({
             getEnvironmentRoot: () => environment,
+            loader: new GLTFLoader(),
+            vehicleAssetUrl: '/public/assets/models/facilities/mpp_exterior_vehicles.glb',
             hud: hud(),
             timeScale: 20,
         });
-        dispatch.arm();
+        await dispatch.arm();
+        const dispatchVehicle = environment.getObjectByName('MCC_DISPATCH_VEHICLE_RUNTIME');
+        const dispatchVehicleMesh = dispatchVehicle?.getObjectByName('MPP_TANKER_01_MESH');
         const approach = new THREE.Vector3(32.94, 1, -97.11);
         dispatch.update(1 / 60, approach);
         dispatch.update(1 / 60, approach);
@@ -277,6 +308,8 @@ try {
             collision: { hit: collision, x: current.x, clearance: Math.hypot(current.x, current.z) },
             parkedState,
             dispatchState,
+            dispatchVehicleLoaded: Boolean(dispatchVehicle),
+            dispatchVehicleMeshLoaded: Boolean(dispatchVehicleMesh),
             messageCount: messages.length,
         };
     });
@@ -329,6 +362,10 @@ try {
     assert.equal(result.collision.hit, true, 'swept player collision should detect an NPC blocker');
     assert(result.collision.x < -0.89, `swept collision tunneled through the blocker: ${result.collision.x}`);
     assert(result.collision.clearance >= 0.9, `collision clearance is too small: ${result.collision.clearance}`);
+    assert.equal(result.dispatchVehicleLoaded, true, 'MCC dispatch must add a runtime vehicle to the environment');
+    assert.equal(result.dispatchVehicleMeshLoaded, true, 'MCC dispatch must preserve the MPP_TANKER_01 mesh hierarchy');
+    assert.equal(result.parkedState.sourceVehicleName, 'MPP_TANKER_01', 'MCC dispatch must use the requested MPP tanker');
+    assert.equal(result.parkedState.loadedFromVehicleAsset, true, 'MCC dispatch must load the tanker independently from the vehicle GLB');
     assert.equal(result.parkedState.state, 'horn', 'the parked tanker should horn only after player approach');
     assert.deepEqual(result.parkedState.position, [24.94, 0.03, -97.11], 'the tanker must already be parked on the road when MCC dispatch arms');
     assert.equal(result.parkedState.routeIndex, 1, 'departure should skip the old inside-to-road waypoint');

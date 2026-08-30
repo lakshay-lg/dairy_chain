@@ -859,6 +859,9 @@ try {
 
         const root = new THREE.Group();
         ed.attach(root);
+        const gameplayLodMode = ed.field.lodMode;
+        ed.setDebugEnabled(true);
+        const debugLodMode = ed.field.lodMode;
         ed.setMode('plant');
 
         // Randomizing entries must only ever yield ids from their group.
@@ -909,6 +912,9 @@ try {
 
         return {
             modeSet: VEGETATION_MODES.has('plant'),
+            lod0DebugDefault: ed.settings.lodMode === 'lod0',
+            gameplayUsesAutomaticLod: gameplayLodMode === 'auto',
+            debugUsesLod0: debugLodMode === 'lod0',
             treeGroupOnly: [...treePicks].every((id) => PICKER_GROUPS.tree.includes(id)),
             bushGroupOnly: [...bushPicks].every((id) => PICKER_GROUPS.bush.includes(id)),
             treeVariety: treePicks.size > 1,
@@ -925,6 +931,9 @@ try {
     });
 
     if (!editor.modeSet) failures.push('editor: VEGETATION_MODES must contain "plant"');
+    if (!editor.lod0DebugDefault) failures.push('editor: vegetation debug mode must default to LOD0 only');
+    if (!editor.gameplayUsesAutomaticLod) failures.push('editor: LOD0 debug default must not replace automatic gameplay LOD');
+    if (!editor.debugUsesLod0) failures.push('editor: enabling vegetation debug mode must apply its LOD0-only default');
     if (!editor.treeGroupOnly) failures.push('editor: "Any tree" yielded a species outside PICKER_GROUPS.tree');
     if (!editor.bushGroupOnly) failures.push('editor: "Any bush" yielded a species outside PICKER_GROUPS.bush');
     if (!editor.treeVariety) failures.push('editor: "Any tree" always picked the same species — placement is not randomizing');

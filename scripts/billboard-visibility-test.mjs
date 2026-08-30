@@ -33,10 +33,15 @@ assert.match(source, /-webkit-backface-visibility:hidden/);
 assert.match(source, /overlayOccluded: this\.overlayOccluded/);
 assert.match(source, /collisionRole = 'billboard-structure'/);
 assert.match(source, /object\.userData\.ignoreCollision = false/);
+assert.match(source, /GHEE_BILLBOARD_DEFINITIONS/);
+assert.match(source, /GPP_STATIC_SITE_05_MPP_MAT_YardConcrete/);
+assert.match(source, /definitions = BILLBOARD_DEFINITIONS/);
+assert.match(source, /for \(const definition of definitions\)/);
 assert.match(source, /if \(this\.hasPanelLayout && layoutChanged\) this\.onGeometryChange\?\.\(\)/);
 assert.match(mainSource, /getOcclusionRoots: \(\) => \[/);
 assert.match(mainSource, /getForegroundActors: \(\) => \[/);
 assert.match(mainSource, /onGeometryChange: \(\) => rebuildActiveWorldCollider\(\)/);
+assert.match(mainSource, /filename === SCENES\.GCC_MAIN_MAP[\s\S]{0,160}GHEE_BILLBOARD_DEFINITIONS/);
 assert.match(
     mainSource,
     /getOcclusionRoots:[\s\S]{0,120}currentBgScene/,

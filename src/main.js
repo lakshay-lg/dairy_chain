@@ -47,11 +47,13 @@ import { SceneEditor } from './editor/scene-editor.js';
 import { WeatherSystem, CONDITIONS } from './systems/environment/weather.js';
 import {
     AdvertisingBillboardSystem,
+    ALL_BILLBOARD_DEFINITIONS,
     BILLBOARD_DEFINITIONS,
     BILLBOARD_MEDIA_OPTIONS,
     BILLBOARD_SAMPLE_OPTIONS,
     BILLBOARD_TEST_VIDEOS,
     BILLBOARD_VIDEO_OPTIONS,
+    GHEE_BILLBOARD_DEFINITIONS,
 } from './systems/environment/advertising-billboards.js';
 import { prepareMountainRiverScene } from './systems/environment/mountain-river-scene.js';
 import { ColliderDebugOverlay } from './systems/environment/collider-debug-overlay.js';
@@ -684,7 +686,7 @@ function refreshRewardDebugSettings() {
     rewardDebugSettings.hidden = `${state?.today?.hiddenClaimed ?? 0} / 2`;
 }
 const billboardDebugSettings = Object.fromEntries(
-    BILLBOARD_DEFINITIONS.map((definition) => {
+    ALL_BILLBOARD_DEFINITIONS.map((definition) => {
         const videoPreset = definition.defaultVideo ?? 'landscape';
         const video = BILLBOARD_TEST_VIDEOS[videoPreset] ??
             BILLBOARD_TEST_VIDEOS.landscape;
@@ -696,7 +698,7 @@ const billboardDebugSettings = Object.fromEntries(
             videoUrl: video.url,
             videoWidth: video.width,
             videoHeight: video.height,
-            media: 'Waiting for a farm main map',
+            media: 'Waiting for a supported exterior map',
             playback: '—',
             panelSize: '—',
         }];
@@ -765,7 +767,7 @@ function syncBillboardDebugState(id, state) {
 
 function markBillboardDebugUnavailable() {
     for (const settings of Object.values(billboardDebugSettings)) {
-        settings.media = 'Waiting for a farm main map';
+        settings.media = 'Waiting for a supported exterior map';
         settings.playback = '—';
         settings.panelSize = '—';
     }
@@ -773,18 +775,18 @@ function markBillboardDebugUnavailable() {
 
 function setDebugBillboardVisible(id, enabled) {
     billboardDebugSettings[id].enabled = Boolean(enabled);
-    if (billboardSystem) billboardSystem.setVisible(id, enabled);
+    if (billboardSystem?.getState(id)) billboardSystem.setVisible(id, enabled);
 }
 
 function setDebugBillboardSample(id, sample) {
     billboardDebugSettings[id].mediaMode = 'sample';
     billboardDebugSettings[id].sample = sample;
-    if (billboardSystem) billboardSystem.setSample(id, sample);
+    if (billboardSystem?.getState(id)) billboardSystem.setSample(id, sample);
 }
 
 function cycleDebugBillboardSample(id) {
     billboardDebugSettings[id].mediaMode = 'sample';
-    if (!billboardSystem) {
+    if (!billboardSystem?.getState(id)) {
         const values = Object.values(BILLBOARD_SAMPLE_OPTIONS);
         const current = values.indexOf(billboardDebugSettings[id].sample);
         billboardDebugSettings[id].sample =
@@ -810,7 +812,7 @@ async function setDebugBillboardMedia(id, mediaMode) {
     const settings = billboardDebugSettings[id];
     if (!settings) return;
     settings.mediaMode = mediaMode;
-    if (!billboardSystem) return;
+    if (!billboardSystem?.getState(id)) return;
 
     try {
         if (mediaMode === 'youtube') {
@@ -986,7 +988,7 @@ function toggleDebugMode() {
                 .name('Volume Level (%)')
                 .onChange(applyBillboardAudioDebugSettings)
                 .listen();
-            for (const definition of BILLBOARD_DEFINITIONS) {
+            for (const definition of ALL_BILLBOARD_DEFINITIONS) {
                 const settings = billboardDebugSettings[definition.id];
                 const folder = billboardFolder.addFolder(definition.label);
                 folder.add(settings, 'enabled')
@@ -1426,6 +1428,108 @@ let baseCowLODs = null;
 const pendingChickens = [];
 const activeAnimals = [];
 
+const COW_HEALTH_INDICATOR_DISTANCE = 12;
+const COW_HEALTH_INDICATOR_FADE_START = 9;
+const cowHealthWorldPosition = new THREE.Vector3();
+const cowHealthScreenPosition = new THREE.Vector3();
+let cowHealthIndicatorLayer = null;
+
+function getCowHealthIndicatorLayer() {
+    if (cowHealthIndicatorLayer) return cowHealthIndicatorLayer;
+
+    cowHealthIndicatorLayer = document.createElement('div');
+    cowHealthIndicatorLayer.id = 'cow-health-indicators';
+    cowHealthIndicatorLayer.setAttribute('aria-hidden', 'true');
+    cowHealthIndicatorLayer.style.cssText = [
+        'position:fixed',
+        'inset:0',
+        'overflow:hidden',
+        'pointer-events:none',
+        'z-index:115',
+        'font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif',
+    ].join(';');
+    document.body.appendChild(cowHealthIndicatorLayer);
+    return cowHealthIndicatorLayer;
+}
+
+function createCowHealthIndicator() {
+    const element = document.createElement('div');
+    element.style.cssText = [
+        'position:absolute',
+        'left:0',
+        'top:0',
+        'display:none',
+        'padding:7px 10px',
+        'box-sizing:border-box',
+        'border:1px solid rgba(174,255,199,0.6)',
+        'border-radius:999px',
+        'background:linear-gradient(145deg,rgba(15,39,29,0.94),rgba(8,24,18,0.9))',
+        'box-shadow:0 6px 18px rgba(0,0,0,0.34)',
+        'color:#72e89a',
+        'font-size:11px',
+        'font-weight:750',
+        'line-height:1',
+        'white-space:nowrap',
+        'backdrop-filter:blur(5px)',
+        'transform:translate(-50%,calc(-100% - 12px))',
+        'transform-origin:50% 100%',
+        'will-change:left,top,opacity,transform',
+    ].join(';');
+    element.textContent = '\u2665 Healthy';
+    getCowHealthIndicatorLayer().appendChild(element);
+    return { element };
+}
+
+function updateCowHealthIndicators(viewCamera) {
+    if (!viewCamera || !activeAnimals.length) return;
+
+    viewCamera.updateMatrixWorld();
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const showInCurrentScene = interiorTransition?.state === 'exterior';
+
+    for (const animal of activeAnimals) {
+        const indicator = animal.healthIndicator;
+        if (!indicator) continue;
+
+        animal.mesh.getWorldPosition(cowHealthWorldPosition);
+        const distance = cowHealthWorldPosition.distanceTo(playerMesh.position);
+        if (!showInCurrentScene || !animal.mesh.visible || distance > COW_HEALTH_INDICATOR_DISTANCE) {
+            indicator.element.style.display = 'none';
+            continue;
+        }
+
+        animal.healthIndicatorAnchor.getWorldPosition(cowHealthWorldPosition);
+        cowHealthScreenPosition.copy(cowHealthWorldPosition).project(viewCamera);
+        if (
+            cowHealthScreenPosition.z < -1 ||
+            cowHealthScreenPosition.z > 1 ||
+            Math.abs(cowHealthScreenPosition.x) > 1.08 ||
+            Math.abs(cowHealthScreenPosition.y) > 1.08
+        ) {
+            indicator.element.style.display = 'none';
+            continue;
+        }
+
+        const fade = distance <= COW_HEALTH_INDICATOR_FADE_START
+            ? 1
+            : 1 - ((distance - COW_HEALTH_INDICATOR_FADE_START) /
+                (COW_HEALTH_INDICATOR_DISTANCE - COW_HEALTH_INDICATOR_FADE_START));
+        const scale = 0.92 + fade * 0.08;
+        indicator.element.style.display = 'block';
+        indicator.element.style.left = `${(cowHealthScreenPosition.x * 0.5 + 0.5) * viewportWidth}px`;
+        indicator.element.style.top = `${(-cowHealthScreenPosition.y * 0.5 + 0.5) * viewportHeight}px`;
+        indicator.element.style.opacity = fade.toFixed(2);
+        indicator.element.style.transform = `translate(-50%,calc(-100% - 12px)) scale(${scale.toFixed(3)})`;
+    }
+}
+
+function clearCowHealthIndicators() {
+    for (const animal of activeAnimals) {
+        animal.healthIndicator?.element.remove();
+    }
+}
+
 const ANIMAL_LOD_LEVELS = Object.freeze([0, 2]);
 const COW_LOD_DISTANCES = Object.freeze({ 0: 0, 2: 45 });
 const COW_MAX_ANIMATION_DISTANCE = 120;
@@ -1463,6 +1567,13 @@ function prepareFacilityExteriorInteractions(root) {
             root.traverse((object) => {
                 if (object.name !== name) return;
                 object.visible = false;
+                object.userData.ignoreCollision = true;
+            });
+        }
+
+        for (const name of contract.disabledExteriorColliderNames ?? []) {
+            root.traverse((object) => {
+                if (object.name !== name) return;
                 object.userData.ignoreCollision = true;
             });
         }
@@ -1513,6 +1624,8 @@ const MAIN_MAP_FACILITIES = Object.freeze([
         markerName: 'COLD_STATIC_SITE_01_COLD_MAT_ConcreteYard',
         sourceMarkerPosition: [0, -0.12, 0],
         core: facilityAssets.coldStorageExterior.core,
+        disabledColliderNames:
+            facilityAssets.coldStorageInterior.contract.disabledExteriorColliderNames,
         lods: Object.freeze({
             0: facilityAssets.coldStorageExterior.lod0,
             2: facilityAssets.coldStorageExterior.lod2,
@@ -1533,6 +1646,8 @@ const MAIN_MAP_FACILITIES = Object.freeze([
         ]),
         sourceMarkerPosition: [0, -0.11, 0],
         core: facilityAssets.mccExteriorIndustrial.core,
+        disabledColliderNames:
+            facilityAssets.mccInterior.contract.disabledExteriorColliderNames,
         lods: Object.freeze({
             0: facilityAssets.mccExteriorIndustrial.lod0,
             2: facilityAssets.mccExteriorIndustrial.lod2,
@@ -1547,6 +1662,8 @@ const MAIN_MAP_FACILITIES = Object.freeze([
         markerName: 'MPP_STATIC_SITE_05_MPP_MAT_YardConcrete',
         sourceMarkerPosition: [0, -0.11, 0],
         core: facilityAssets.mppExterior.core,
+        disabledColliderNames:
+            facilityAssets.mppInterior.contract.disabledExteriorColliderNames,
         vehicles: facilityAssets.mppExterior.vehicles,
         lods: Object.freeze({
             0: facilityAssets.mppExterior.lod0,
@@ -2249,6 +2366,7 @@ function disposeCurrentEnvironment() {
     markBillboardDebugUnavailable();
     facilitySystem?.dispose();
     facilitySystem = null;
+    clearCowHealthIndicators();
     if (!currentBgScene) return;
     scene.remove(currentBgScene);
     activeAnimals.length = 0; // stop animating old animals
@@ -2670,9 +2788,18 @@ function loadScene(filename) {
                     },
                 });
                 void dcExteriorWorkflowDirector.init();
+            }
+
+            if (filename === SCENES.GCC_MAIN_MAP) prepareEmbeddedFacilityInteractions(currentBgScene);
+
+            if (isFarmMainScene(filename) || filename === SCENES.GCC_MAIN_MAP) {
+                const definitions = filename === SCENES.GCC_MAIN_MAP
+                    ? GHEE_BILLBOARD_DEFINITIONS
+                    : BILLBOARD_DEFINITIONS;
                 billboardSystem = new AdvertisingBillboardSystem({
-                    root: facilityRoot,
+                    root: currentBgScene,
                     renderer,
+                    definitions,
                     getOcclusionRoots: () => [
                         currentBgScene,
                     ].filter(Boolean),
@@ -2693,8 +2820,6 @@ function loadScene(filename) {
                     onChange: syncBillboardDebugState,
                 });
             }
-
-            if (filename === SCENES.GCC_MAIN_MAP) prepareEmbeddedFacilityInteractions(currentBgScene);
 
             // Rebuild the world collider for the newly loaded GLTF scene. Water visuals and triggers are excluded.
             worldCollider = buildWorldCollider(currentBgScene);
@@ -2948,8 +3073,10 @@ interiorTransition = new FacilityInteriorTransition({
             mccDispatchDirector?.dispose();
             mccDispatchDirector = new MCCDispatchDirector({
                 getEnvironmentRoot: () => currentBgScene,
+                loader,
+                vehicleAssetUrl: facilityAssets.mppExterior.vehicles,
             });
-            mccDispatchDirector.arm();
+            void mccDispatchDirector.arm();
         }
         if (state === 'exterior' && pendingMppDispatch) {
             pendingMppDispatch = false;
@@ -3070,6 +3197,11 @@ function spawnCow(parent, position, rotationY = null, rotationX = 0, rotationZ =
         isCalf: species === 'calf',
     };
 
+    const healthIndicatorAnchor = new THREE.Object3D();
+    healthIndicatorAnchor.name = 'CowHealthIndicatorAnchor';
+    healthIndicatorAnchor.position.y = species === 'calf' ? 1.65 : 2.1;
+    cowRoot.add(healthIndicatorAnchor);
+
     parent.add(cowRoot);
     adaptiveStylization.refresh(cowRoot);
 
@@ -3079,6 +3211,8 @@ function spawnCow(parent, position, rotationY = null, rotationX = 0, rotationZ =
         lodLevels: ANIMAL_LOD_LEVELS,
         mixers,
         mixerAccumulators: mixers.map(() => 0),
+        healthIndicator: createCowHealthIndicator(),
+        healthIndicatorAnchor,
     };
     activeAnimals.push(animalEntry);
     if (farmLifeDirector?.root === parent) {
@@ -3365,6 +3499,8 @@ window.getFacilityDoorState = () => ({
                     .map((name) => [name, stateFor(name)])),
                 pedestrianGates: Object.fromEntries((assets.contract.preservedExteriorNames ?? [])
                     .map((name) => [name, stateFor(name)])),
+                disabledColliders: Object.fromEntries((assets.contract.disabledExteriorColliderNames ?? [])
+                    .map((name) => [name, stateFor(name)])),
             }];
         })),
 });
@@ -3389,6 +3525,7 @@ window.getCowLODState = () => activeAnimals
         lod: animal.mesh.userData.currentLOD,
         state: animal.mesh.userData.state,
         scale: animal.mesh.scale.x,
+        healthIndicatorVisible: animal.healthIndicator?.element.style.display === 'block',
     }));
 
 // 3. Update them all in your render loop
@@ -3700,6 +3837,8 @@ function animate() {
         followCamera.update(delta, playerMotion.velocity);
         controls.update();
     }
+
+    updateCowHealthIndicators(renderCamera);
 
     updateDirectionalShadow(delta, playerMesh.position);
 

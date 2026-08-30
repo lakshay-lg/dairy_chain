@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { resolveCircleMovementXZ } from '../../core/dynamic-obstacles.js';
 import { RiggedCharacter } from '../../characters/rigged-character.js';
+import { MCC_DISPATCH_VEHICLE_RUNTIME_NAME } from './mcc-dispatch.js';
 
 const PLAYER_RADIUS = 0.42;
 const FLOOR_Y = 0.08;
@@ -1139,8 +1140,8 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
             position: this.gatePosition,
         });
         actor.setActive(false);
-        this.addProp('tankerSample', createSampleVial());
-        this.props.tankerSample.visible = false;
+        this.addProp('dispatchSample', createSampleVial());
+        this.props.dispatchSample.visible = false;
         await actor.character.whenReady();
         if (this.disposed) return false;
         this.installed = true;
@@ -1149,15 +1150,15 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
         return true;
     }
 
-    startSampling(tanker) {
+    startSampling(vehicle) {
         if (this.started) return;
         this.started = true;
-        tanker.getWorldPosition(_world);
-        const tankerPosition = this.root.worldToLocal(_world.clone());
+        vehicle.getWorldPosition(_world);
+        const vehiclePosition = this.root.worldToLocal(_world.clone());
         const actor = this.actors.get('outsideLabTechnician');
-        const vial = this.props.tankerSample;
+        const vial = this.props.dispatchSample;
         actor.reset(this.gatePosition, Math.PI);
-        const approach = tankerPosition.clone().add(new THREE.Vector3(2.4, 0, 0));
+        const approach = vehiclePosition.clone().add(new THREE.Vector3(2.4, 0, 0));
         const sequence = new MPPSequence(this, actor, [
             {
                 kind: 'move', path: [this.gatePosition.clone().lerp(approach, 0.45), approach], speed: 1.45,
@@ -1165,7 +1166,7 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
                 detail: 'A lab technician is approaching the arrived MCC tanker to draw the intake sample.',
             },
             {
-                kind: 'wait', duration: 2, pose: 'Work', faceTarget: tankerPosition,
+                kind: 'wait', duration: 2, pose: 'Work', faceTarget: vehiclePosition,
                 onEnd: () => this.attach(actor, vial, new THREE.Vector3(0.24, 1.08, 0.3)),
             },
             {
@@ -1190,10 +1191,10 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
             return;
         }
         if (!this.started && this.getMccDispatchState?.()?.state === 'arrived') {
-            const tanker = this.root.getObjectByName('MCC_TANKER_DISPATCH_RUNTIME');
-            if (tanker) {
-                tanker.getWorldPosition(_world);
-                if (_world.distanceTo(playerPosition) <= EXTERIOR_START_DISTANCE) this.startSampling(tanker);
+            const vehicle = this.root.getObjectByName(MCC_DISPATCH_VEHICLE_RUNTIME_NAME);
+            if (vehicle) {
+                vehicle.getWorldPosition(_world);
+                if (_world.distanceTo(playerPosition) <= EXTERIOR_START_DISTANCE) this.startSampling(vehicle);
                 else this.setStatus('MPP INTAKE READY', 'Approach the arrived milk tanker to begin intake sampling.');
             }
         }

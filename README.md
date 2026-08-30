@@ -157,10 +157,9 @@ NPC pauses when the player occupies its swept path, and continuous circle tests
 prevent fast player motion from tunnelling through an NPC, the supervisor chair,
 the milk trolley, or the dispatch tanker.
 
-After leaving the MCC, the existing exterior tanker waits for the player to
-approach, sounds a synthesized horn, and follows the authored road chain to the
-MPP. The objective panel prompts the player to follow it and the tanker slows if
-the player falls far behind. Runtime probes are `getMCCProcessState()`,
+After leaving the MCC, dispatch loads `MPP_TANKER_01` from the shared MPP vehicle
+GLB, parks it outside the MCC, sounds a synthesized horn when the player
+approaches, and follows the authored road chain to the MPP. Runtime probes are `getMCCProcessState()`,
 `getMCCDispatchState()`, `setMCCProcessTimeScale(value)`, and
 `setMCCDispatchTimeScale(value)`. Run `npm run test:mcc` for the asset contract,
 complete approved batch, continuous dynamic collision, and MCC-to-MPP dispatch
