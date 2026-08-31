@@ -174,7 +174,18 @@ const { port } = server.address();
 const failures = [];
 let browser;
 try {
-    browser = await puppeteer.launch({ headless: true, timeout: 120_000, args: ['--no-sandbox'] });
+    const executablePath = [
+        process.env.PUPPETEER_EXECUTABLE_PATH,
+        '/usr/bin/google-chrome',
+        '/usr/bin/google-chrome-stable',
+        '/home/lakshay/.cache/ms-playwright/chromium-1228/chrome-linux64/chrome',
+    ].find((path) => path && fs.existsSync(path));
+    browser = await puppeteer.launch({
+        headless: true,
+        executablePath,
+        timeout: 120_000,
+        args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    });
     const page = await browser.newPage();
     page.on('pageerror', (error) => failures.push(`page error: ${error.message}`));
     await page.goto(`http://127.0.0.1:${port}/scripts/fixtures/river-geometry.html`, {
@@ -183,7 +194,7 @@ try {
 
     const result = await page.evaluate(async () => {
         const THREE = await import('three');
-        const { GLTFLoader } = await import('https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js');
+        const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
         const { MCCProcessDirector } = await import('/src/systems/gameplay/mcc-process.js');
         const { MCCDispatchDirector } = await import('/src/systems/gameplay/mcc-dispatch.js');
         const { resolveCircleMovementXZ } = await import('/src/core/dynamic-obstacles.js');
@@ -205,6 +216,7 @@ try {
             timeScale: 20,
         });
         await process.init();
+        const processStarted = process.startCycle();
         const farPlayer = new THREE.Vector3(1000, 1, 1000);
         const angleError = (actor, target) => {
             const heading = Math.atan2(
@@ -226,7 +238,8 @@ try {
         const intermediateDumpLevels = new Set();
         const completedCycleLevels = [];
         let recordedCycles = 0;
-        for (let frame = 0; frame < 5000 && process.completedCycles < 6; frame += 1) {
+        let processFrames = 0;
+        for (; processFrames < 5000 && process.completedCycles < 1; processFrames += 1) {
             process.update(1 / 60, farPlayer);
             if (process.dumpMilkLevel > 0 && process.dumpMilkLevel < 1) {
                 intermediateDumpLevels.add(Math.round(process.dumpMilkLevel * 1000));
@@ -266,6 +279,7 @@ try {
         }
         pathValidation.dumpMilkIntermediateSteps = intermediateDumpLevels.size;
         pathValidation.completedCycleLevels = completedCycleLevels;
+        for (let frame = 0; frame < 300; frame += 1) process.update(1 / 60, farPlayer);
         const processState = process.getDebugState();
 
         const previous = { x: -2, y: 0, z: 0 };
@@ -292,8 +306,10 @@ try {
         dispatch.update(1 / 60, approach);
         dispatch.update(1 / 60, approach);
         const parkedState = dispatch.getDebugState();
+        const departureStarted = dispatch.beginDeparture();
         const departurePlayerPosition = approach.clone();
-        for (let frame = 0; frame < 5000 && dispatch.state !== 'arrived'; frame += 1) {
+        let dispatchFrames = 0;
+        for (; dispatchFrames < 5000 && dispatch.state !== 'arrived'; dispatchFrames += 1) {
             dispatch.update(1 / 60, departurePlayerPosition);
         }
         const dispatchState = dispatch.getDebugState();
@@ -303,18 +319,23 @@ try {
 
         return {
             processState,
+            processStarted,
+            processScriptSeconds: Number((processFrames / 3).toFixed(1)),
             pathValidation,
             processObstacleCount,
             collision: { hit: collision, x: current.x, clearance: Math.hypot(current.x, current.z) },
             parkedState,
+            departureStarted,
             dispatchState,
+            dispatchScriptSeconds: Number((dispatchFrames / 3).toFixed(1)),
             dispatchVehicleLoaded: Boolean(dispatchVehicle),
             dispatchVehicleMeshLoaded: Boolean(dispatchVehicleMesh),
             messageCount: messages.length,
         };
     });
 
-    assert.equal(result.processState.completedCycles, 6, 'six MCC batches should fill the 12-can tank without resetting');
+    assert.equal(result.processStarted, true, 'the observation gate should be able to start one MCC batch');
+    assert.equal(result.processState.completedCycles, 1, 'the MCC stage should stop after one completed batch');
     assert.equal(result.processState.counterTopY, 1.87, 'sample props should rest on the fallback counter surface');
     assert.equal(result.processState.workstationInstalled, true, 'the modular MCC workstation should be installed');
     assert.equal(result.processState.analyzerState, 'passed', 'the authored analyzer should finish with its PASS indicator active');
@@ -332,11 +353,11 @@ try {
         result.pathValidation.technician2MaxFacingError < 0.08,
         `Technician 2 faced away from the analyzer by ${result.pathValidation.technician2MaxFacingError} radians`,
     );
-    assert.equal(result.processState.dumpMilkLevel, 1, 'all approved cans should visibly fill the dump tank to the batch level');
-    assert(result.processState.dumpMilkY > 2.19, `dump-tank milk surface did not rise near the visible rim: ${result.processState.dumpMilkY}`);
+    assert.equal(result.processState.dumpMilkLevel, 0.167, 'the approved two-can batch should visibly add one sixth of tank capacity');
+    assert(result.processState.dumpMilkY > 1.3, `dump-tank milk surface did not rise above the tank floor: ${result.processState.dumpMilkY}`);
     assert.equal(result.processState.dumpMilkVisible, true, 'the filled tank must retain both its milk surface and volume');
     assert.equal(result.processState.dumpMilkIntegratedVolume, true, 'milk must be one closed 3D volume with an integrated top face');
-    assert(result.processState.dumpMilkVolumeHeight > 0.99, `the filled milk volume is too shallow: ${result.processState.dumpMilkVolumeHeight}`);
+    assert(result.processState.dumpMilkVolumeHeight > 0.15, `the filled milk volume is too shallow: ${result.processState.dumpMilkVolumeHeight}`);
     assert.deepEqual(result.processState.dumpMilkFootprint, [5.03, 3.09], 'the milk surface must fit the measured tank opening');
     assert.deepEqual(result.processState.dumpMilkBottomFootprint, [3.59, 2.1], 'the milk volume must taper to the dump-tank floor');
     assert.equal(result.processState.dumpMilkCapacityCans, 12, 'the tank fill threshold should represent twelve milk cans');
@@ -347,12 +368,12 @@ try {
     );
     assert.deepEqual(
         result.pathValidation.completedCycleLevels,
-        [0.167, 0.333, 0.5, 0.667, 0.833, 1],
-        'milk must accumulate across farmers until the tank reaches its capped threshold',
+        [0.167],
+        'the one-shot batch should preserve its final tank level without starting another farmer',
     );
     assert.deepEqual(result.processState.lastCompletedBatch, {
-        cycle: 6,
-        farmerGender: 'female',
+        cycle: 1,
+        farmerGender: 'male',
         containerCount: 2,
         sensoryPassed: true,
         analyzerPassed: true,
@@ -366,7 +387,8 @@ try {
     assert.equal(result.dispatchVehicleMeshLoaded, true, 'MCC dispatch must preserve the MPP_TANKER_01 mesh hierarchy');
     assert.equal(result.parkedState.sourceVehicleName, 'MPP_TANKER_01', 'MCC dispatch must use the requested MPP tanker');
     assert.equal(result.parkedState.loadedFromVehicleAsset, true, 'MCC dispatch must load the tanker independently from the vehicle GLB');
-    assert.equal(result.parkedState.state, 'horn', 'the parked tanker should horn only after player approach');
+    assert.equal(result.parkedState.state, 'waiting-player', 'proximity alone must not dispatch the parked tanker');
+    assert.equal(result.departureStarted, true, 'the explicit journey handoff should dispatch the parked tanker');
     assert.deepEqual(result.parkedState.position, [24.94, 0.03, -97.11], 'the tanker must already be parked on the road when MCC dispatch arms');
     assert.equal(result.parkedState.routeIndex, 1, 'departure should skip the old inside-to-road waypoint');
     assert.equal(result.dispatchState.state, 'arrived', 'the tanker should complete its route to the MPP');
@@ -380,10 +402,12 @@ try {
     console.log(JSON.stringify({
         asset: { bytes: buffer.byteLength, triangles, nodes: gltf.nodes.length },
         process: result.processState.lastCompletedBatch,
+        processScriptSeconds: result.processScriptSeconds,
         pathValidation: result.pathValidation,
         blockers: result.processObstacleCount,
         collision: result.collision,
         dispatch: result.dispatchState,
+        dispatchScriptSeconds: result.dispatchScriptSeconds,
     }, null, 2));
 } finally {
     if (browser) await browser.close();

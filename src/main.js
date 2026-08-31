@@ -91,6 +91,11 @@ import {
     MPP_TO_DC_TRUCK_NAME,
 } from './systems/gameplay/mpp-workflow.js';
 import { FarmLifeDirector } from './systems/gameplay/farm-life.js';
+import {
+    DAIRY_JOURNEY_PHASES,
+    DairyJourneyDirector,
+    DairyJourneyPanel,
+} from './systems/gameplay/dairy-journey.js';
 import { RewardExperience } from './systems/rewards/reward-experience.js';
 
 const savedStateStr = localStorage.getItem('farmGameState');
@@ -1786,6 +1791,10 @@ let mppInteriorWorkflowDirector = null;
 let mppDispatchDirector = null;
 let dcExteriorWorkflowDirector = null;
 let dcInteriorWorkflowDirector = null;
+const dairyJourneyDirector = new DairyJourneyDirector();
+const dairyJourneyPanel = new DairyJourneyPanel({ journey: dairyJourneyDirector });
+const JOURNEY = DAIRY_JOURNEY_PHASES;
+const journeyObservationTarget = new THREE.Vector3();
 let farmLifeDirector = null;
 let regionalFruitOrchard = null;
 let facilityUpdateAccumulator = 0;
@@ -1794,10 +1803,8 @@ let farmLifeActiveThisFrame = false;
 const originalSceneCropFields = new Map();
 const cropLodCameraPosition = new THREE.Vector3();
 let cropLodUpdateTimer = 0;
-let pendingMccDispatch = false;
 let mppSampleReady = false;
 let mppPackagingComplete = false;
-let pendingMppDispatch = false;
 // Fires once after the next loadScene() finishes building its collider. Used by
 // the interior exit path to place the player only after the exterior world is
 // actually ready.
@@ -1806,6 +1813,196 @@ let exteriorSceneFile = DEFAULT_SCENE;
 const capturesExternalOverlayInput = () => Boolean(
     avatarCustomizer.isOpen || sceneEditor?.capturesInput()
 );
+
+function createMccJourneyDispatch() {
+    if (mccDispatchDirector || !currentBgScene) return mccDispatchDirector;
+    mccDispatchDirector = new MCCDispatchDirector({
+        getEnvironmentRoot: () => currentBgScene,
+        loader,
+        vehicleAssetUrl: facilityAssets.mppExterior.vehicles,
+        onArrive: () => dairyJourneyDirector.setPhase(JOURNEY.MPP_RECEIVING_OBSERVE),
+    });
+    void mccDispatchDirector.arm();
+    return mccDispatchDirector;
+}
+
+function createMppJourneyDispatch() {
+    if (mppDispatchDirector || !currentBgScene) return mppDispatchDirector;
+    mppDispatchDirector = new MPPDispatchDirector({
+        getEnvironmentRoot: () => currentBgScene,
+        getRoadNetwork: () => sceneEditor?.roadEditor?.network ?? null,
+        loader,
+        propAssetUrl: ASSETS.models.props.dcWorkflow,
+        onArrive: () => {
+            dairyJourneyDirector.setPhase(JOURNEY.DC_UNLOAD_OBSERVE, { completeChapter: 'flatbed' });
+            createDcJourneyExterior({ enableReceiving: true, incomingTruckName: MPP_TO_DC_TRUCK_NAME });
+        },
+    });
+    void mppDispatchDirector.arm();
+    return mppDispatchDirector;
+}
+
+function createDcJourneyExterior({ enableReceiving, incomingTruckName = null } = {}) {
+    if (!currentBgScene) return null;
+    if (dcExteriorWorkflowDirector?.enableReceiving === Boolean(enableReceiving)) {
+        if (!enableReceiving) dcExteriorWorkflowDirector.setHomeDeliveryReady(true);
+        return dcExteriorWorkflowDirector;
+    }
+    dcExteriorWorkflowDirector?.dispose();
+    const director = new DCExteriorWorkflowDirector({
+        root: currentBgScene,
+        loader,
+        propAssetUrl: ASSETS.models.props.dcWorkflow,
+        getRoadNetwork: () => sceneEditor?.roadEditor?.network ?? null,
+        incomingTruckName,
+        enableReceiving: Boolean(enableReceiving),
+        onUnloadingComplete: () => dairyJourneyDirector.setPhase(JOURNEY.DC_ENTRY_READY),
+        onCityDeparture: (cityWorld) => {
+            playerMesh.rotation.y = Math.atan2(
+                cityWorld.x - playerMesh.position.x,
+                cityWorld.z - playerMesh.position.z,
+            );
+        },
+        onHomeArrival: () => dairyJourneyDirector.setPhase(JOURNEY.HOME_HANDOFF_OBSERVE),
+        onCityArrival: (endpoint, actorPosition) => {
+            return rewardExperience?.handleCityArrival(
+                endpoint,
+                actorPosition,
+                playerMesh.position.clone(),
+            ) ?? true;
+        },
+        onHomeHandoffComplete: () => {
+            dairyJourneyDirector.setPhase(JOURNEY.COMPLETE, { completeChapter: 'home' });
+        },
+    });
+    dcExteriorWorkflowDirector = director;
+    void director.init().then(() => {
+        if (dcExteriorWorkflowDirector === director && !enableReceiving) {
+            director.setHomeDeliveryReady(true);
+        }
+    });
+    return dcExteriorWorkflowDirector;
+}
+
+function syncExteriorJourneyDirectors() {
+    if (!currentBgScene || interiorTransition?.state !== 'exterior') return;
+    let phase = dairyJourneyDirector.restoreCheckpoint();
+    if (phase === JOURNEY.MCC_COMPLETE) {
+        phase = dairyJourneyDirector.setPhase(JOURNEY.TANKER_OBSERVE);
+    } else if (phase === JOURNEY.MPP_COMPLETE) {
+        phase = dairyJourneyDirector.setPhase(JOURNEY.FLATBED_OBSERVE);
+    }
+    if (phase === JOURNEY.TANKER_OBSERVE || phase === JOURNEY.TANKER_TRANSIT) {
+        createMccJourneyDispatch();
+    }
+    if (phase === JOURNEY.FLATBED_OBSERVE || phase === JOURNEY.FLATBED_TRANSIT) {
+        createMppJourneyDispatch();
+    }
+    if ([JOURNEY.DC_UNLOAD_OBSERVE, JOURNEY.DC_UNLOADING].includes(phase)) {
+        createDcJourneyExterior({
+            enableReceiving: true,
+            incomingTruckName: currentBgScene.getObjectByName(MPP_TO_DC_TRUCK_NAME)
+                ? MPP_TO_DC_TRUCK_NAME
+                : null,
+        });
+    }
+    if ([
+        JOURNEY.HOME_DELIVERY_OBSERVE,
+        JOURNEY.HOME_DELIVERY_TRANSIT,
+        JOURNEY.HOME_HANDOFF_OBSERVE,
+        JOURNEY.HOME_HANDOFF,
+        JOURNEY.COMPLETE,
+    ].includes(phase)) {
+        createDcJourneyExterior({ enableReceiving: false });
+    }
+}
+
+function journeyGate(phase, id, position, radius, trigger) {
+    if (!position) return null;
+    return { phase, id, position, radius, onTrigger: trigger };
+}
+
+function resolveDairyJourneyObservationGate() {
+    const phase = dairyJourneyDirector.phase;
+    if (phase === JOURNEY.MCC_OBSERVE) {
+        return journeyGate(phase, 'mcc-collection-lane', mccProcessDirector?.getObservationTarget(journeyObservationTarget), 8, () => {
+            if (!mccProcessDirector?.startCycle()) return false;
+            dairyJourneyDirector.setPhase(JOURNEY.MCC_RUNNING);
+            return true;
+        });
+    }
+    if (phase === JOURNEY.TANKER_OBSERVE) {
+        return journeyGate(phase, 'mcc-tanker', mccDispatchDirector?.getObservationTarget(journeyObservationTarget), 11, () => {
+            if (!mccDispatchDirector?.beginDeparture()) return false;
+            dairyJourneyDirector.setPhase(JOURNEY.TANKER_TRANSIT);
+            return true;
+        });
+    }
+    if (phase === JOURNEY.MPP_RECEIVING_OBSERVE) {
+        return journeyGate(phase, 'mpp-tanker-receiving', mppExteriorWorkflowDirector?.getObservationTarget(journeyObservationTarget), 12, () => {
+            if (!mppExteriorWorkflowDirector?.startSampling()) return false;
+            dairyJourneyDirector.setPhase(JOURNEY.MPP_SAMPLING);
+            return true;
+        });
+    }
+    if (phase === JOURNEY.MPP_INTAKE_OBSERVE) {
+        return journeyGate(phase, 'mpp-intake', mppInteriorWorkflowDirector?.getObservationTarget('intake', journeyObservationTarget), 9, () => {
+            if (!mppInteriorWorkflowDirector?.startLabApproval()) return false;
+            dairyJourneyDirector.setPhase(JOURNEY.MPP_INTAKE_RUNNING);
+            return true;
+        });
+    }
+    if (phase === JOURNEY.MPP_PACKAGING_OBSERVE) {
+        return journeyGate(phase, 'mpp-packaging', mppInteriorWorkflowDirector?.getObservationTarget('packaging', journeyObservationTarget), 10, () => {
+            if (!mppInteriorWorkflowDirector?.startPackaging()) return false;
+            dairyJourneyDirector.setPhase(JOURNEY.MPP_PACKAGING_RUNNING);
+            return true;
+        });
+    }
+    if (phase === JOURNEY.FLATBED_OBSERVE) {
+        return journeyGate(phase, 'mpp-flatbed', mppDispatchDirector?.getObservationTarget(journeyObservationTarget), 12, () => {
+            if (!mppDispatchDirector?.beginDeparture()) return false;
+            dairyJourneyDirector.setPhase(JOURNEY.FLATBED_TRANSIT);
+            return true;
+        });
+    }
+    if (phase === JOURNEY.DC_UNLOAD_OBSERVE) {
+        return journeyGate(phase, 'dc-unloading', dcExteriorWorkflowDirector?.getObservationTarget('unload', journeyObservationTarget), 13, () => {
+            if (!dcExteriorWorkflowDirector?.beginUnloading()) return false;
+            dairyJourneyDirector.setPhase(JOURNEY.DC_UNLOADING);
+            return true;
+        });
+    }
+    if (phase === JOURNEY.DC_RECEIVING_OBSERVE) {
+        return journeyGate(phase, 'dc-receiving', dcInteriorWorkflowDirector?.getObservationTarget('receiving', journeyObservationTarget), 10, () => {
+            if (!dcInteriorWorkflowDirector?.startReceiving()) return false;
+            dairyJourneyDirector.setPhase(JOURNEY.DC_RECEIVING);
+            return true;
+        });
+    }
+    if (phase === JOURNEY.DC_ORDER_OBSERVE) {
+        return journeyGate(phase, 'dc-order-desk', dcInteriorWorkflowDirector?.getObservationTarget('order', journeyObservationTarget), 9, () => {
+            if (!dcInteriorWorkflowDirector?.startOrder()) return false;
+            dairyJourneyDirector.setPhase(JOURNEY.DC_ORDER);
+            return true;
+        });
+    }
+    if (phase === JOURNEY.HOME_DELIVERY_OBSERVE) {
+        return journeyGate(phase, 'dc-home-courier', dcExteriorWorkflowDirector?.getObservationTarget('home', journeyObservationTarget), 11, () => {
+            if (!dcExteriorWorkflowDirector?.startCityDeparture()) return false;
+            dairyJourneyDirector.setPhase(JOURNEY.HOME_DELIVERY_TRANSIT);
+            return true;
+        });
+    }
+    if (phase === JOURNEY.HOME_HANDOFF_OBSERVE) {
+        return journeyGate(phase, 'home-resident-handoff', dcExteriorWorkflowDirector?.getObservationTarget('handoff', journeyObservationTarget), 9, () => {
+            if (!dcExteriorWorkflowDirector?.startHomeHandoff()) return false;
+            dairyJourneyDirector.setPhase(JOURNEY.HOME_HANDOFF);
+            return true;
+        });
+    }
+    return null;
+}
 
 function updateActiveGameplayDirectors(delta, playerPosition) {
     const transitionState = interiorTransition?.state ?? 'exterior';
@@ -1818,46 +2015,41 @@ function updateActiveGameplayDirectors(delta, playerPosition) {
     // update none: input and movement are locked while environments swap.
     if (interiorWorkflow === 'mccProcess') {
         mccProcessDirector?.update(delta, playerPosition);
-        return;
-    }
-    if (interiorWorkflow === 'mppInterior') {
+    } else if (interiorWorkflow === 'mppInterior') {
         mppInteriorWorkflowDirector?.update(delta, playerPosition);
-        return;
-    }
-    if (interiorWorkflow === 'dcInterior') {
+    } else if (interiorWorkflow === 'dcInterior') {
         dcInteriorWorkflowDirector?.update(delta, playerPosition);
-        return;
+    } else if (transitionState === 'exterior') {
+        const nearMcc = isPlayerNearExteriorSite('MCC', playerPosition);
+        const nearMpp = isPlayerNearExteriorSite('MPP', playerPosition);
+        const nearDc = isPlayerNearExteriorSite('COLD_STORAGE', playerPosition);
+
+        // Parked/waiting vehicles are site-scoped. Once a route begins it keeps
+        // advancing even if the player falls behind, preserving delivery semantics.
+        if (
+            nearMcc ||
+            nearMpp ||
+            isTransitWorkflowState('mccDispatch', mccDispatchDirector?.state)
+        ) mccDispatchDirector?.update(delta, playerPosition);
+
+        if (nearMpp) mppExteriorWorkflowDirector?.update(delta, playerPosition);
+
+        if (
+            nearMpp ||
+            isTransitWorkflowState('mppDispatch', mppDispatchDirector?.state)
+        ) mppDispatchDirector?.update(delta, playerPosition);
+
+        // A DC delivery travels all the way to the city. Keep only that active route
+        // alive away from the facility; idle unloaders remain paused off-site.
+        const deliveryInTransit = Boolean(
+            dcExteriorWorkflowDirector?.deliveryDeparted &&
+            !dcExteriorWorkflowDirector?.deliveryReachedCity,
+        );
+        if (nearDc || deliveryInTransit || dcExteriorWorkflowDirector?.deliveryReachedCity) {
+            dcExteriorWorkflowDirector?.update(delta, playerPosition);
+        }
     }
-    if (transitionState !== 'exterior') return;
-
-    const nearMcc = isPlayerNearExteriorSite('MCC', playerPosition);
-    const nearMpp = isPlayerNearExteriorSite('MPP', playerPosition);
-    const nearDc = isPlayerNearExteriorSite('COLD_STORAGE', playerPosition);
-
-    // Parked/waiting vehicles are site-scoped. Once a route begins it keeps
-    // advancing even if the player falls behind, preserving delivery semantics.
-    if (
-        nearMcc ||
-        nearMpp ||
-        isTransitWorkflowState('mccDispatch', mccDispatchDirector?.state)
-    ) mccDispatchDirector?.update(delta, playerPosition);
-
-    if (nearMpp) mppExteriorWorkflowDirector?.update(delta, playerPosition);
-
-    if (
-        nearMpp ||
-        isTransitWorkflowState('mppDispatch', mppDispatchDirector?.state)
-    ) mppDispatchDirector?.update(delta, playerPosition);
-
-    // A DC delivery travels all the way to the city. Keep only that active route
-    // alive away from the facility; idle unloaders remain paused off-site.
-    const deliveryInTransit = Boolean(
-        dcExteriorWorkflowDirector?.deliveryDeparted &&
-        !dcExteriorWorkflowDirector?.deliveryReachedCity,
-    );
-    if (nearDc || deliveryInTransit) {
-        dcExteriorWorkflowDirector?.update(delta, playerPosition);
-    }
+    dairyJourneyDirector.update(delta, playerPosition, resolveDairyJourneyObservationGate());
 }
 
 function resolveActivePlayerDynamicCollisions(current, previous) {
@@ -2000,6 +2192,8 @@ window.getMPPInteriorWorkflowState = () => mppInteriorWorkflowDirector?.getDebug
 window.getMPPDispatchState = () => mppDispatchDirector?.getDebugState() ?? null;
 window.getDCExteriorWorkflowState = () => dcExteriorWorkflowDirector?.getDebugState() ?? null;
 window.getDCInteriorWorkflowState = () => dcInteriorWorkflowDirector?.getDebugState() ?? null;
+window.getDairyJourneyState = () => dairyJourneyDirector.getState();
+window.restartDairyJourney = () => dairyJourneyDirector.restart();
 window.getFarmLifeState = () => farmLifeDirector?.getDebugState() ?? null;
 window.getRegionalFruitOrchardState = () => regionalFruitOrchard?.getDebugState() ?? null;
 window.getGameplayActivationState = () => {
@@ -2390,6 +2584,7 @@ function loadScene(filename) {
         console.warn('[scene] Unknown scene; loading the default map.', filename);
         filename = DEFAULT_SCENE;
     }
+    dairyJourneyPanel.setVisible(isFarmMainScene(filename));
     envSettings.sceneFile = filename;
     exteriorSceneFile = filename;
     const requestedLoad = ++sceneLoadToken;
@@ -2765,29 +2960,12 @@ function loadScene(filename) {
                 mppExteriorWorkflowDirector = new MPPExteriorWorkflowDirector({
                     root: facilityRoot,
                     getMccDispatchState: () => mccDispatchDirector?.getDebugState() ?? null,
-                    onSampleCollected: () => { mppSampleReady = true; },
-                });
-                dcExteriorWorkflowDirector = new DCExteriorWorkflowDirector({
-                    root: facilityRoot,
-                    loader,
-                    propAssetUrl: ASSETS.models.props.dcWorkflow,
-                    getRoadNetwork: () => sceneEditor?.roadEditor?.network ?? null,
-                    incomingTruckName: pendingMppDispatch ? MPP_TO_DC_TRUCK_NAME : null,
-                    onCityDeparture: (cityWorld) => {
-                        playerMesh.rotation.y = Math.atan2(
-                            cityWorld.x - playerMesh.position.x,
-                            cityWorld.z - playerMesh.position.z,
-                        );
-                    },
-                    onCityArrival: (endpoint, actorPosition) => {
-                        return rewardExperience?.handleCityArrival(
-                            endpoint,
-                            actorPosition,
-                            playerMesh.position.clone(),
-                        ) ?? true;
+                    onSampleCollected: () => {
+                        mppSampleReady = true;
+                        dairyJourneyDirector.setPhase(JOURNEY.MPP_ENTRY_READY, { completeChapter: 'tanker' });
                     },
                 });
-                void dcExteriorWorkflowDirector.init();
+                syncExteriorJourneyDirectors();
             }
 
             if (filename === SCENES.GCC_MAIN_MAP) prepareEmbeddedFacilityInteractions(currentBgScene);
@@ -3013,12 +3191,16 @@ interiorTransition = new FacilityInteriorTransition({
                 rewardExperience?.handleFacilityExit(activeId, completionEvidence);
             }
             if (activeId === 'mccInterior') {
-                pendingMccDispatch = Number(mccState?.completedCycles) >= 1;
+                if (Number(mccState?.completedCycles) >= 1 && dairyJourneyDirector.phase === JOURNEY.MCC_COMPLETE) {
+                    dairyJourneyDirector.setPhase(JOURNEY.TANKER_OBSERVE);
+                }
             }
             if (activeId === 'mppInterior') {
                 mppPackagingComplete = mppPackagingComplete
                     || Boolean(mppState?.packagingComplete);
-                pendingMppDispatch = mppPackagingComplete;
+                if (mppPackagingComplete && dairyJourneyDirector.phase === JOURNEY.MPP_COMPLETE) {
+                    dairyJourneyDirector.setPhase(JOURNEY.FLATBED_OBSERVE);
+                }
             }
             mccProcessDirector?.dispose();
             mccProcessDirector = null;
@@ -3045,49 +3227,58 @@ interiorTransition = new FacilityInteriorTransition({
                     loader,
                     assetUrl: ASSETS.models.characters.mccNpcs,
                     workstationAssetUrl: ASSETS.models.props.mccTestingWorkstationV2,
+                    onCycleComplete: () => {
+                        dairyJourneyDirector.setPhase(JOURNEY.MCC_COMPLETE, { completeChapter: 'mcc' });
+                    },
                 });
                 void mccProcessDirector.init();
             }
             if (interiorTransition?.activeId === 'mppInterior') {
+                if (dairyJourneyDirector.phase === JOURNEY.MPP_ENTRY_READY) {
+                    dairyJourneyDirector.setPhase(JOURNEY.MPP_INTAKE_OBSERVE);
+                }
                 mppInteriorWorkflowDirector?.dispose();
                 mppInteriorWorkflowDirector = new MPPInteriorWorkflowDirector({
                     root: interiorRoot,
-                    sampleReady: mppSampleReady,
+                    sampleReady: mppSampleReady || [
+                        JOURNEY.MPP_INTAKE_OBSERVE,
+                        JOURNEY.MPP_INTAKE_RUNNING,
+                        JOURNEY.MPP_PACKAGING_OBSERVE,
+                        JOURNEY.MPP_PACKAGING_RUNNING,
+                        JOURNEY.MPP_COMPLETE,
+                    ].includes(dairyJourneyDirector.phase),
                     packageTextureUrl: ASSETS.textures.mppPackaging,
-                    onPackagingComplete: () => { mppPackagingComplete = true; },
+                    onIntakeComplete: () => {
+                        dairyJourneyDirector.setPhase(JOURNEY.MPP_PACKAGING_OBSERVE);
+                    },
+                    onPackagingComplete: () => {
+                        mppPackagingComplete = true;
+                        dairyJourneyDirector.setPhase(JOURNEY.MPP_COMPLETE, { completeChapter: 'mpp' });
+                    },
                 });
                 void mppInteriorWorkflowDirector.init();
             }
             if (interiorTransition?.activeId === 'coldStorageInterior') {
+                if (dairyJourneyDirector.phase === JOURNEY.DC_ENTRY_READY) {
+                    dairyJourneyDirector.setPhase(JOURNEY.DC_RECEIVING_OBSERVE);
+                }
                 dcInteriorWorkflowDirector?.dispose();
                 dcInteriorWorkflowDirector = new DCInteriorWorkflowDirector({
                     root: interiorRoot,
                     loader,
                     propAssetUrl: ASSETS.models.props.dcWorkflow,
+                    onReceivingComplete: () => {
+                        dairyJourneyDirector.setPhase(JOURNEY.DC_ORDER_OBSERVE);
+                    },
+                    onOrderComplete: () => {
+                        dairyJourneyDirector.setPhase(JOURNEY.HOME_DELIVERY_OBSERVE, { completeChapter: 'dc' });
+                    },
                 });
                 void dcInteriorWorkflowDirector.init();
             }
         }
-        if (state === 'exterior' && pendingMccDispatch) {
-            pendingMccDispatch = false;
-            mccDispatchDirector?.dispose();
-            mccDispatchDirector = new MCCDispatchDirector({
-                getEnvironmentRoot: () => currentBgScene,
-                loader,
-                vehicleAssetUrl: facilityAssets.mppExterior.vehicles,
-            });
-            void mccDispatchDirector.arm();
-        }
-        if (state === 'exterior' && pendingMppDispatch) {
-            pendingMppDispatch = false;
-            mppDispatchDirector?.dispose();
-            mppDispatchDirector = new MPPDispatchDirector({
-                getEnvironmentRoot: () => currentBgScene,
-                getRoadNetwork: () => sceneEditor?.roadEditor?.network ?? null,
-                loader,
-                propAssetUrl: ASSETS.models.props.dcWorkflow,
-            });
-            void mppDispatchDirector.arm();
+        if (state === 'exterior') {
+            syncExteriorJourneyDirectors();
         }
         // Pull the camera boom in while indoors and restore it on the way out.
         const inside = state === 'interior' || state === 'interior-colliders';
@@ -3112,6 +3303,17 @@ window.addEventListener('keydown', (event) => {
     activateFacilityDoorInteraction(event);
 }, true);
 facilityDoorPrompt.addEventListener('click', () => activateFacilityDoorInteraction());
+
+dairyJourneyDirector.subscribe((state, type) => {
+    if (type !== 'restart' && type !== 'daily-reset') return;
+    mppSampleReady = false;
+    mppPackagingComplete = false;
+    if (interiorTransition?.state === 'interior') {
+        void interiorTransition.exit();
+    } else if (currentBgScene && isFarmMainScene(exteriorSceneFile)) {
+        loadScene(exteriorSceneFile);
+    }
+});
 
 loadScene(envSettings.sceneFile);
 

@@ -121,6 +121,23 @@ OUTFITS = (
             (0.790, 0.535, 0.145, 1.0),
         ),
     },
+    {
+        "id": "resident",
+        "variant": "female",
+        "body": "PlanarFemaleBase",
+        "rig": "PlanarFemaleRig",
+        "object": "OUTFIT_RESIDENT_FEMALE",
+        "material": "RESIDENT_CASUAL",
+        "attribute": "ResidentPalette",
+        "output": "planar_female_outfit_resident.glb",
+        "palette": (
+            (0.485, 0.190, 0.310, 1.0),
+            (0.860, 0.645, 0.500, 1.0),
+            (0.075, 0.245, 0.270, 1.0),
+            (0.105, 0.075, 0.070, 1.0),
+            (0.850, 0.515, 0.205, 1.0),
+        ),
+    },
 )
 
 
@@ -185,6 +202,11 @@ def material_index(spec, point, polygon, weights):
         if 2.92 < z < 3.05 and abs(x) < 0.19:
             return 4
         return 1
+    elif spec["id"] == "resident":
+        if 2.12 < z < 2.28:
+            return 1
+        if 2.82 < z < 3.02:
+            return 4
     elif 2.10 < z < 2.25 or 2.86 < z < 3.03:
         return 1
     return 0

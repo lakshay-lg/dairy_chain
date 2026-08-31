@@ -40,6 +40,10 @@ export const ASSETS = Object.freeze({
                         model: `${ASSET_ROOT}/models/characters/planar_female_outfit_supervisor.glb`,
                         bodyMask: `${ASSET_ROOT}/textures/characters/planar_full_uniform_body_mask.png`,
                     }),
+                    resident: Object.freeze({
+                        model: `${ASSET_ROOT}/models/characters/planar_female_outfit_resident.glb`,
+                        bodyMask: `${ASSET_ROOT}/textures/characters/planar_full_uniform_body_mask.png`,
+                    }),
                 }),
             }),
             previousHumanoidMale: `${ASSET_ROOT}/models/characters/character_male_rigged.glb`,

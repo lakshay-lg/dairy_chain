@@ -27,7 +27,9 @@ const NAV_GRID_STEP = 0.8;
 const NAV_MARGIN = 0.12;
 const PACKAGES_PER_CRATE = 8;
 const TOTAL_PACKAGING_CRATES = 10;
-const CONVEYOR_SPEED = 0.5;
+const CONVEYOR_SPEED = 2.25;
+const CONVEYOR_HEADWAY = 0.75;
+const PACKAGE_HANDLING_SECONDS = 0.55;
 const DEFAULT_PACKAGE_TEXTURE = '/public/assets/textures/mpp-packaging/cow-milk-package.png';
 
 const point = (x, z, y = FLOOR_Y) => new THREE.Vector3(x, y, z);
@@ -859,7 +861,11 @@ class MPPSequence {
                 }
                 return;
             }
-            if (this.actor.moveTowards(target, this.stage.speed ?? 1.2, delta)) {
+            if (this.actor.moveTowards(
+                target,
+                (this.stage.speed ?? 1.2) * this.director.movementSpeedMultiplier,
+                delta,
+            )) {
                 this.data.stalledFor = 0;
                 this.data.waypoint += 1;
                 if (this.data.waypoint >= this.data.path.length) this.advance();
@@ -887,12 +893,14 @@ class MPPBaseDirector {
         root,
         hud = new MPPWorkflowHUD(),
         timeScale = 1,
+        movementSpeedMultiplier = 1.45,
         groupName,
         characterFactory = (options) => new RiggedCharacter(options),
     }) {
         this.root = root;
         this.hud = hud;
         this.timeScale = timeScale;
+        this.movementSpeedMultiplier = Math.max(0.1, Number(movementSpeedMultiplier) || 1.45);
         this.characterFactory = characterFactory;
         this.group = new THREE.Group();
         this.group.name = groupName;
@@ -1113,10 +1121,11 @@ class MPPBaseDirector {
 }
 
 export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
-    constructor({ getMccDispatchState = null, onSampleCollected = null, ...options }) {
+    constructor({ getMccDispatchState = null, onSampleCollected = null, autoStart = false, ...options }) {
         super({ ...options, groupName: 'MPP_EXTERIOR_WORKFLOW_RUNTIME' });
         this.getMccDispatchState = getMccDispatchState;
         this.onSampleCollected = onSampleCollected;
+        this.autoStart = Boolean(autoStart);
         this.installed = false;
         this.installing = false;
         this.started = false;
@@ -1150,8 +1159,8 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
         return true;
     }
 
-    startSampling(vehicle) {
-        if (this.started) return;
+    startSampling(vehicle = this.root.getObjectByName(MCC_DISPATCH_VEHICLE_RUNTIME_NAME)) {
+        if (this.started || !vehicle?.parent || !this.ready) return false;
         this.started = true;
         vehicle.getWorldPosition(_world);
         const vehiclePosition = this.root.worldToLocal(_world.clone());
@@ -1181,6 +1190,15 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
             this.setStatus('ENTER THE MPP', 'The intake sample is ready. Enter through the MPP gate to follow laboratory approval.');
         });
         this.sequences.add(sequence);
+        return true;
+    }
+
+    getObservationTarget(target = new THREE.Vector3()) {
+        const vehicle = this.root.getObjectByName(MCC_DISPATCH_VEHICLE_RUNTIME_NAME);
+        if (vehicle?.parent) return vehicle.getWorldPosition(target);
+        if (!this.gatePosition) return null;
+        this.root.updateWorldMatrix(true, false);
+        return this.root.localToWorld(target.copy(this.gatePosition));
     }
 
     update(delta, playerPosition) {
@@ -1190,7 +1208,7 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
             void this.install();
             return;
         }
-        if (!this.started && this.getMccDispatchState?.()?.state === 'arrived') {
+        if (this.autoStart && !this.started && this.getMccDispatchState?.()?.state === 'arrived') {
             const vehicle = this.root.getObjectByName(MCC_DISPATCH_VEHICLE_RUNTIME_NAME);
             if (vehicle) {
                 vehicle.getWorldPosition(_world);
@@ -1217,25 +1235,38 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
 export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
     constructor({
         sampleReady = false,
+        onIntakeComplete = null,
         onPackagingComplete = null,
         packageTextureUrl = DEFAULT_PACKAGE_TEXTURE,
         ...options
     }) {
         super({ ...options, groupName: 'MPP_INTERIOR_WORKFLOW_RUNTIME' });
         this.sampleReady = sampleReady;
+        this.onIntakeComplete = onIntakeComplete;
         this.onPackagingComplete = onPackagingComplete;
         this.packageTextureUrl = packageTextureUrl.replace(/^\.\//, '/');
         this.packageTexture = null;
         this.labApproved = false;
+        this.intakeStarted = false;
         this.pumpStarted = false;
         this.npc1Seated = false;
         this.supervisorCycleComplete = false;
         this.packagingStarted = false;
         this.packagingComplete = false;
         this.firstPackageQaComplete = false;
+        this.firstPackageCourierComplete = false;
         this.completedCrates = 0;
+        this.cratesFilled = 0;
         this.packagesProduced = 0;
-        this.packagingDelay = 0;
+        this.bulkPackagingActive = false;
+        this.bulkSpawned = 0;
+        this.bulkSpawnTimer = 0;
+        this.conveyorInFlight = [];
+        this.conveyorArrivals = [];
+        this.packageHandler = null;
+        this.coldTransferQueue = [];
+        this.coldTransferBusy = false;
+        this.maxConcurrentPackages = 0;
         this.crates = [];
         this.pouches = [];
         this.points = {};
@@ -1273,7 +1304,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             await Promise.all([...this.actors.values()].map((actor) => actor.character.whenReady()));
             if (this.disposed) return false;
             this.ready = true;
-            this.startLabApproval();
+            this.setStatus('MPP PROCESS READY', 'Observe raw receiving to begin laboratory approval for the arrived batch.');
             return true;
         } catch (error) {
             console.error('[mpp-workflow] failed to initialize interior sequence', error);
@@ -1360,6 +1391,8 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
     }
 
     startLabApproval() {
+        if (!this.ready || this.disposed || this.intakeStarted) return false;
+        this.intakeStarted = true;
         const actor = this.actors.get('npc1IntakeCourier');
         const sample = this.props.intakeSample;
         const stages = [
@@ -1403,6 +1436,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             actor.action = 'Sit';
             this.npc1Seated = true;
         }));
+        return true;
     }
 
     startIntakeLabTest() {
@@ -1414,7 +1448,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
                 detail: 'NPC 3 is logging the raw-milk sample before entering the testing laboratory.',
             },
             {
-                kind: 'wait', duration: 4.5, pose: 'Operate', faceTarget: INTERIOR.labDoor,
+                kind: 'wait', duration: 2.2, pose: 'Operate', faceTarget: INTERIOR.labDoor,
                 label: 'LAB TESTING IN PROGRESS',
                 detail: 'NPC 3 is inside the laboratory testing the intake sample.',
                 onStart: () => actor.setActive(false),
@@ -1452,7 +1486,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
                 detail: 'NPC 2 is following the shortest clear route to IOT_PANEL_STATIC.003.',
             },
             {
-                kind: 'wait', duration: 2.4, pose: 'Operate', faceTarget: this.points.supervisorPanel,
+                kind: 'wait', duration: 1.2, pose: 'Operate', faceTarget: this.points.supervisorPanel,
                 label: 'MILK MOTOR • STARTING',
                 detail: 'NPC 2 is pressing the IoT controls to start the approved milk-transfer motor.',
                 onEnd: () => { this.pumpStarted = true; },
@@ -1469,8 +1503,8 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
         ], () => {
             actor.action = 'Sit';
             this.supervisorCycleComplete = true;
-            this.packagingDelay = 3;
-            this.setStatus('EXPLORE THE MPP', 'Move toward the packaging area. The next production stage will begin shortly.');
+            this.setStatus('PACKAGING READY', 'Move to the packaging area and observe the line to begin first-pack QA.');
+            this.onIntakeComplete?.();
         }));
     }
 
@@ -1498,7 +1532,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
     }
 
     startPackaging() {
-        if (this.packagingStarted) return;
+        if (this.packagingStarted || !this.supervisorCycleComplete || this.disposed) return false;
         this.packagingStarted = true;
         for (const id of ['npc1IntakeCourier', 'npc2ReceptionSupervisor']) {
             const actor = this.actors.get(id);
@@ -1506,6 +1540,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             actor.action = 'Operate';
         }
         this.startFirstPackageQaRun();
+        return true;
     }
 
     startFirstPackageQaRun() {
@@ -1516,7 +1551,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             this.packageConveyorStage(
                 pouch,
                 1,
-                'The first horizontal company-branded pack is moving slowly from MPP_POUCH_PACKER_B to the inspection belt.',
+                'The first company-branded pack is moving from MPP_POUCH_PACKER_B to the inspection belt for QA.',
             ),
             { kind: 'move', path: [INTERIOR.packagePickup], navigate: true, speed: 1.3, carryRadius: 0.05 },
             {
@@ -1524,7 +1559,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
                 onEnd: () => this.attach(actor, pouch, new THREE.Vector3(0.25, 0.92, 0.36)),
             },
             {
-                kind: 'move', path: [INTERIOR.packageHandoff], navigate: true, speed: 1.55, carrying: true, carryRadius: 0.05,
+                kind: 'move', path: [INTERIOR.packageHandoff], navigate: true, speed: 2.4, carrying: true, carryRadius: 0.05,
                 label: 'FIRST PACK • LAB QA',
                 detail: 'NPC 4 is carrying only the first finished pack to NPC 3 for laboratory testing.',
             },
@@ -1538,12 +1573,12 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
                     this.startPackagedSampleTest();
                 },
             },
-            { kind: 'move', path: [INTERIOR.qaCourierHome], navigate: true, speed: 1.6 },
+            { kind: 'move', path: [INTERIOR.qaCourierHome], navigate: true, speed: 2.7 },
         ], () => {
             actor.action = 'Idle';
-            this.firstPackageQaComplete = true;
+            this.firstPackageCourierComplete = true;
             this.startNpc7Patrol();
-            this.runPackagingCycle();
+            this.maybeStartBulkPackaging();
         }));
     }
 
@@ -1557,12 +1592,17 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
                 detail: 'NPC 3 is recording the first finished pack before laboratory testing.',
             },
             {
-                kind: 'wait', duration: 4, pose: 'Operate', faceTarget: INTERIOR.labDoor,
+                kind: 'wait', duration: 1.8, pose: 'Operate', faceTarget: INTERIOR.labDoor,
                 label: 'FINISHED-PACK LAB TESTING',
                 detail: 'NPC 3 is inside the lab checking the first sealed production pack.',
                 onStart: () => actor.setActive(false),
             },
-        ], () => { actor.action = 'Idle'; }));
+        ], () => {
+            this.resetActor(actor, INTERIOR.labReceiver, INTERIOR.packageHandoff);
+            actor.action = 'Idle';
+            this.firstPackageQaComplete = true;
+            this.maybeStartBulkPackaging();
+        }));
     }
 
     cratePackageSlot(index) {
@@ -1582,53 +1622,141 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
         actor.carryRadius = 0;
     }
 
-    runPackagingCycle() {
-        const cycle = this.completedCrates;
-        if (cycle >= TOTAL_PACKAGING_CRATES) {
-            this.finishPackaging();
-            return;
-        }
+    maybeStartBulkPackaging() {
+        if (
+            this.bulkPackagingActive || !this.firstPackageQaComplete || this.disposed
+        ) return false;
+        this.bulkPackagingActive = true;
+        this.bulkSpawnTimer = 0;
         const actor = this.actors.get('npc5PackagingWorker');
-        const crate = this.crates[cycle];
-        this.resetActor(actor, INTERIOR.packageWorkerHome, INTERIOR.packagePickup);
-        crate.position.copy(this.points.crateLoading);
-        crate.rotation.set(0, 0, 0);
-        crate.visible = true;
-        const stages = [{ kind: 'move', path: [INTERIOR.packagePickup], navigate: true, speed: 1.25 }];
-        for (let slot = 0; slot < PACKAGES_PER_CRATE; slot += 1) {
-            const packageIndex = 1 + cycle * PACKAGES_PER_CRATE + slot;
-            const packageNumber = packageIndex + 1;
-            const pouch = this.pouches[packageIndex];
-            stages.push(
-                this.packageConveyorStage(
-                    pouch,
-                    packageNumber,
-                    `NPC 5 is waiting at the inspection-belt end; crate ${cycle + 1}/10 is ${slot}/8 full.`,
-                ),
-                {
-                    kind: 'wait', duration: 0.65, pose: 'Work', faceTarget: INTERIOR.packagePickup,
-                    onEnd: () => this.attach(actor, pouch, new THREE.Vector3(0.24, 0.9, 0.35)),
-                },
-                {
-                    kind: 'move', path: [this.points.crateDrop], navigate: true, speed: 1.3, carrying: true, carryRadius: 0.05,
-                    label: `CRATE ${cycle + 1}/10 • ${slot + 1}/8 PACKS`,
-                    detail: 'NPC 5 is transferring the horizontal pack from the inspection belt into MPP_COLD_LOADS_V2_FOR_WORKER.003.',
-                },
-                {
-                    kind: 'wait', duration: 0.7, pose: 'Work', carrying: true, faceTarget: this.points.crateLoading,
-                    onEnd: () => this.placePackageInCrate(actor, pouch, crate, slot),
-                },
+        this.resetActor(actor, INTERIOR.packagePickup, this.points.crateLoading);
+        actor.action = 'Inspect';
+        this.setStatus(
+            'BULK PACKAGING STARTED',
+            'Approved packs now travel concurrently along the belt while finished crates move to cold storage.',
+        );
+        return true;
+    }
+
+    crateStagingPosition(index) {
+        return this.points.crateLoading.clone().add(new THREE.Vector3(
+            ((index % 3) - 1) * 1.2,
+            0,
+            1.25 + Math.floor(index / 3) * 1.05,
+        ));
+    }
+
+    spawnBulkPackage() {
+        if (this.bulkSpawned >= PACKAGES_PER_CRATE * TOTAL_PACKAGING_CRATES) return false;
+        const pouchIndex = 1 + this.bulkSpawned;
+        const pouch = this.pouches[pouchIndex];
+        this.group.attach(pouch);
+        pouch.visible = true;
+        pouch.position.copy(INTERIOR.conveyorPath[0]);
+        pouch.rotation.set(0, Math.PI / 2, 0);
+        this.conveyorInFlight.push({ pouch, pouchIndex, elapsed: 0 });
+        this.bulkSpawned += 1;
+        this.packagesProduced = Math.max(this.packagesProduced, pouchIndex + 1);
+        this.maxConcurrentPackages = Math.max(this.maxConcurrentPackages, this.conveyorInFlight.length);
+        return true;
+    }
+
+    beginPackageHandling(entry) {
+        if (this.cratesFilled >= TOTAL_PACKAGING_CRATES) return false;
+        const crate = this.crates[this.cratesFilled];
+        const slot = crate.children.filter((child) => child.name.startsWith('MPP_RUNTIME_TETRAPACK_')).length;
+        if (slot === 0) {
+            crate.position.copy(this.points.crateLoading);
+            crate.rotation.set(0, 0, 0);
+            crate.visible = true;
+        }
+        const start = entry.pouch.position.clone();
+        const end = crate.position.clone().add(this.cratePackageSlot(slot));
+        this.packageHandler = { ...entry, crate, cycle: this.cratesFilled, slot, elapsed: 0, start, end };
+        const actor = this.actors.get('npc5PackagingWorker');
+        actor.action = 'Work';
+        actor.carrying = true;
+        return true;
+    }
+
+    finishPackageHandling(handler) {
+        const actor = this.actors.get('npc5PackagingWorker');
+        this.placePackageInCrate(actor, handler.pouch, handler.crate, handler.slot);
+        if (handler.slot + 1 >= PACKAGES_PER_CRATE) {
+            handler.crate.position.copy(this.crateStagingPosition(handler.cycle));
+            this.cratesFilled += 1;
+            this.coldTransferQueue.push(handler.cycle);
+            this.setStatus(
+                `CRATE ${this.cratesFilled}/${TOTAL_PACKAGING_CRATES} FILLED`,
+                'The belt continues while the cold-room worker transfers the completed crate.',
             );
-            if (slot < PACKAGES_PER_CRATE - 1) {
-                stages.push({ kind: 'move', path: [INTERIOR.packagePickup], navigate: true, speed: 1.35 });
+            this.startNextColdTransfer();
+        }
+        actor.action = this.conveyorArrivals.length ? 'Work' : 'Inspect';
+        actor.carrying = false;
+        this.packageHandler = null;
+    }
+
+    updatePackageHandling(delta) {
+        let remaining = Math.max(0, delta);
+        while (remaining > 1e-6) {
+            if (!this.packageHandler) {
+                const next = this.conveyorArrivals.shift();
+                if (!next || !this.beginPackageHandling(next)) break;
+            }
+            const handler = this.packageHandler;
+            const step = Math.min(remaining, PACKAGE_HANDLING_SECONDS - handler.elapsed);
+            handler.elapsed += step;
+            remaining -= step;
+            const raw = clamp01(handler.elapsed / PACKAGE_HANDLING_SECONDS);
+            const progress = raw * raw * (3 - 2 * raw);
+            handler.pouch.position.lerpVectors(handler.start, handler.end, progress);
+            handler.pouch.position.y += Math.sin(progress * Math.PI) * 0.2;
+            if (raw >= 1) this.finishPackageHandling(handler);
+        }
+    }
+
+    updateBulkPackaging(delta) {
+        if (!this.bulkPackagingActive || this.packagingComplete) return;
+        this.bulkSpawnTimer -= delta;
+        while (
+            this.bulkSpawnTimer <= 0 &&
+            this.bulkSpawned < PACKAGES_PER_CRATE * TOTAL_PACKAGING_CRATES
+        ) {
+            this.spawnBulkPackage();
+            this.bulkSpawnTimer += CONVEYOR_HEADWAY;
+        }
+
+        const duration = polylineLength(INTERIOR.conveyorPath) / CONVEYOR_SPEED;
+        for (let index = this.conveyorInFlight.length - 1; index >= 0; index -= 1) {
+            const entry = this.conveyorInFlight[index];
+            entry.elapsed += delta;
+            const progress = clamp01(entry.elapsed / duration);
+            samplePolyline(INTERIOR.conveyorPath, progress, entry.pouch.position);
+            entry.pouch.position.y += Math.sin(progress * Math.PI * 16) * 0.008;
+            if (progress >= 1) {
+                this.conveyorInFlight.splice(index, 1);
+                this.conveyorArrivals.push(entry);
             }
         }
-        stages.push({
-            kind: 'move', path: [INTERIOR.packageWorkerHome], navigate: true, speed: 1.35,
-            label: `CRATE ${cycle + 1}/10 FULL`,
-            detail: 'Eight company-branded packs are visibly stacked in the crate. NPC 6 is taking over.',
-        });
-        this.sequences.add(new MPPSequence(this, actor, stages, () => this.startColdTransfer(cycle)));
+        this.maxConcurrentPackages = Math.max(this.maxConcurrentPackages, this.conveyorInFlight.length);
+        this.updatePackageHandling(delta);
+        this.checkBulkPackagingComplete();
+    }
+
+    startNextColdTransfer() {
+        if (this.coldTransferBusy || !this.coldTransferQueue.length || this.disposed) return false;
+        this.coldTransferBusy = true;
+        this.startColdTransfer(this.coldTransferQueue.shift());
+        return true;
+    }
+
+    checkBulkPackagingComplete() {
+        if (
+            this.bulkSpawned >= PACKAGES_PER_CRATE * TOTAL_PACKAGING_CRATES &&
+            this.conveyorInFlight.length === 0 && this.conveyorArrivals.length === 0 &&
+            !this.packageHandler && this.cratesFilled >= TOTAL_PACKAGING_CRATES
+        ) this.finishPackaging();
     }
 
     startColdTransfer(cycle) {
@@ -1639,20 +1767,20 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
         this.resetActor(actor, INTERIOR.coldWorkerHome, INTERIOR.coldPickup);
         this.sequences.add(new MPPSequence(this, actor, [
             {
-                kind: 'move', path: [INTERIOR.coldPickup], navigate: true, speed: 1.35, carryRadius: 0.42,
+                kind: 'move', path: [INTERIOR.coldPickup], navigate: true, speed: 2.05, carryRadius: 0.42,
                 label: `NPC 6 • FULL CRATE ${cycle + 1}/10`,
                 detail: 'NPC 6 is coming out of cold storage to collect the eight-pack crate.',
             },
             {
-                kind: 'wait', duration: 0.9, pose: 'Work', faceTarget: this.points.crateLoading,
+                kind: 'wait', duration: 0.45, pose: 'Work', faceTarget: crate.position,
                 onEnd: () => this.attach(actor, crate, new THREE.Vector3(0, 0.72, 0.62)),
             },
             {
-                kind: 'move', path: [dropPoint], navigate: true, speed: 1.25,
+                kind: 'move', path: [dropPoint], navigate: true, speed: 2.15,
                 carrying: true, carryRadius: 0.42,
             },
             {
-                kind: 'wait', duration: 1, pose: 'Work', carrying: true, carryRadius: 0.42, faceTarget: placement,
+                kind: 'wait', duration: 0.5, pose: 'Work', carrying: true, carryRadius: 0.42, faceTarget: placement,
                 label: `COLD ROOM • RACK SLOT ${cycle + 1}/10`,
                 detail: 'The full crate is being seated on the lower rack shelf at the authored shelf height.',
                 onEnd: () => {
@@ -1660,10 +1788,12 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
                     actor.carrying = false;
                 },
             },
-            { kind: 'move', path: [INTERIOR.coldWorkerHome], navigate: true, speed: 1.4 },
+            { kind: 'move', path: [INTERIOR.coldWorkerHome], navigate: true, speed: 2.2 },
         ], () => {
             this.completedCrates += 1;
-            this.runPackagingCycle();
+            this.coldTransferBusy = false;
+            this.startNextColdTransfer();
+            this.checkBulkPackagingComplete();
         }));
     }
 
@@ -1703,14 +1833,23 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
     finishPackaging() {
         if (this.packagingComplete) return;
         this.packagingComplete = true;
+        this.bulkPackagingActive = false;
         for (const id of ['npc1IntakeCourier', 'npc2ReceptionSupervisor']) {
             this.actors.get(id).action = 'Sit';
         }
         this.onPackagingComplete?.();
         this.setStatus(
-            'MPP PACKAGING COMPLETE • 10 CRATES STORED',
-            'Production has stopped after 80 storage packs. Exit the MPP to continue the Distribution Center dispatch.',
+            'MPP PACKAGING COMPLETE • 10 CRATES FILLED',
+            'Production has stopped after 80 storage packs. Cold-room rack transfer can continue while you exit for dispatch.',
         );
+    }
+
+    getObservationTarget(kind = 'intake', target = new THREE.Vector3()) {
+        const local = kind === 'packaging'
+            ? INTERIOR.conveyorPath[Math.floor(INTERIOR.conveyorPath.length / 2)]
+            : INTERIOR.receivingEntry;
+        this.root.updateWorldMatrix(true, false);
+        return this.root.localToWorld(target.copy(local));
     }
 
     update(delta, playerPosition = null) {
@@ -1718,10 +1857,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
         this.setPlayerPosition(playerPosition);
         const dt = Math.min(Math.max(delta, 0), 0.1) * this.timeScale;
         this.updateRuntime(dt);
-        if (this.pumpStarted && this.supervisorCycleComplete && !this.packagingStarted) {
-            this.packagingDelay -= dt;
-            if (this.packagingDelay <= 0) this.startPackaging();
-        }
+        this.updateBulkPackaging(dt);
     }
 
     getDebugState() {
@@ -1732,6 +1868,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             mode: 'interior-process',
             ready: this.ready,
             sampleReady: this.sampleReady,
+            intakeStarted: this.intakeStarted,
             labApproved: this.labApproved,
             pumpStarted: this.pumpStarted,
             npc1Seated: this.npc1Seated,
@@ -1741,9 +1878,17 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             firstPackageQaComplete: this.firstPackageQaComplete,
             completedCrates: this.completedCrates,
             packagesProduced: this.packagesProduced,
+            cratesFilled: this.cratesFilled,
             packagesPerCrate: PACKAGES_PER_CRATE,
             targetCrates: TOTAL_PACKAGING_CRATES,
             conveyorSpeed: CONVEYOR_SPEED,
+            conveyorHeadway: CONVEYOR_HEADWAY,
+            conveyorInFlight: this.conveyorInFlight.length,
+            conveyorArrivalQueue: this.conveyorArrivals.length,
+            maxConcurrentPackages: this.maxConcurrentPackages,
+            coldTransferQueue: this.coldTransferQueue.length,
+            waitingForIntakeTrigger: this.ready && !this.intakeStarted,
+            waitingForPackagingTrigger: this.supervisorCycleComplete && !this.packagingStarted,
             packageTextureUrl: this.packageTextureUrl,
             crateFillCounts: this.crates.map((crate) => crate.children.filter((child) => child.name.startsWith('MPP_RUNTIME_TETRAPACK_')).length),
             staffing: {
@@ -1804,6 +1949,8 @@ export class MPPDispatchDirector {
         propAssetUrl,
         hud = new MPPWorkflowHUD(),
         timeScale = 1,
+        autoDeparture = false,
+        onArrive = null,
         characterFactory = (options) => new RiggedCharacter(options),
     }) {
         this.getEnvironmentRoot = getEnvironmentRoot;
@@ -1812,6 +1959,8 @@ export class MPPDispatchDirector {
         this.propAssetUrl = propAssetUrl;
         this.hud = hud;
         this.timeScale = timeScale;
+        this.autoDeparture = autoDeparture;
+        this.onArrive = onArrive;
         this.characterFactory = characterFactory;
         this.source = null;
         this.truck = null;
@@ -1823,6 +1972,7 @@ export class MPPDispatchDirector {
         this.state = 'idle';
         this.disposed = false;
         this.crateCount = 0;
+        this.arrivalNotified = false;
     }
 
     async arm() {
@@ -1910,8 +2060,15 @@ export class MPPDispatchDirector {
     }
 
     beginDeparture() {
+        if (this.state !== 'waiting-player') return false;
         this.state = 'moving-road';
         this.hud.show('FLATBED DEPARTING MPP', 'Follow the truck along the road to the Distribution Center.');
+        return true;
+    }
+
+    getObservationTarget(target = new THREE.Vector3()) {
+        if (!this.truck?.parent || this.state !== 'waiting-player') return null;
+        return this.truck.getWorldPosition(target);
     }
 
     coldGateTarget(root) {
@@ -1935,6 +2092,10 @@ export class MPPDispatchDirector {
         this.speed = 0;
         this.state = 'arrived';
         this.hud.show('FLATBED ARRIVED AT DC', 'Approach the Distribution Center gate to begin unloading and delivery fulfilment.');
+        if (!this.arrivalNotified) {
+            this.arrivalNotified = true;
+            this.onArrive?.(this.truck);
+        }
     }
 
     update(delta, playerPosition) {
@@ -1954,7 +2115,7 @@ export class MPPDispatchDirector {
         }
         this.truck.getWorldPosition(_world);
         if (this.state === 'waiting-player') {
-            if (_world.distanceTo(playerPosition) <= 12) this.beginDeparture();
+            if (this.autoDeparture && _world.distanceTo(playerPosition) <= 12) this.beginDeparture();
             return;
         }
         if (this.state === 'moving-road') {
@@ -1964,7 +2125,7 @@ export class MPPDispatchDirector {
                 this.speed = 0;
                 return;
             }
-            if (this.moveToward(target, dt, this.routeIndex === this.route.length - 1 ? 3 : 5.4)) this.routeIndex += 1;
+            if (this.moveToward(target, dt, this.routeIndex === this.route.length - 1 ? 4.5 : 7.2)) this.routeIndex += 1;
             return;
         }
         if (this.state === 'waiting-dc-gate') {
@@ -1974,7 +2135,7 @@ export class MPPDispatchDirector {
             this.dcTarget = targetData;
             return;
         }
-        if (this.state === 'moving-dc-access' && this.moveToward(this.dcTarget.targetLocal, dt, 3.2)) {
+        if (this.state === 'moving-dc-access' && this.moveToward(this.dcTarget.targetLocal, dt, 4.5)) {
             this.truck.position.copy(this.dcTarget.targetLocal);
             this.finishAtColdGate(root, this.dcTarget);
         }

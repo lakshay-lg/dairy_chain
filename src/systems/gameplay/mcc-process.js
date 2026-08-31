@@ -671,6 +671,9 @@ export class MCCProcessDirector {
         random = Math.random,
         hud = new MCCProcessHUD(),
         timeScale = 1,
+        paceMultiplier = 1.28,
+        autoStart = false,
+        onCycleComplete = null,
     }) {
         this.root = root;
         this.loader = loader;
@@ -679,6 +682,9 @@ export class MCCProcessDirector {
         this.random = random;
         this.hud = hud;
         this.timeScale = timeScale;
+        this.paceMultiplier = Math.max(0.1, Number(paceMultiplier) || 1.28);
+        this.autoStart = Boolean(autoStart);
+        this.onCycleComplete = onCycleComplete;
         this.group = new THREE.Group();
         this.group.name = 'MCC_PROCESS_RUNTIME';
         this.group.userData.ignoreEditorSelection = true;
@@ -727,7 +733,8 @@ export class MCCProcessDirector {
                 this.workstationSource = workstation.scene;
                 this.buildRuntime();
                 this.ready = true;
-                this.startCycle();
+                this.setStatus('MCC COLLECTION READY', 'Observe the collection lane to begin today’s milk batch.');
+                if (this.autoStart) this.startCycle();
                 return true;
             })
             .catch((error) => {
@@ -1153,7 +1160,7 @@ export class MCCProcessDirector {
     }
 
     startCycle() {
-        if (!this.ready || this.disposed) return;
+        if (!this.ready || this.disposed || this.sequences.size || this.completedCycles > 0) return false;
         this.cycleIndex += 1;
         this.containerCount = 1 + Math.floor(clamp01(this.random()) * 2.999);
         this.activeFarmerGender = this.cycleIndex % 2 === 1 ? 'male' : 'female';
@@ -1257,10 +1264,17 @@ export class MCCProcessDirector {
             this.activeFarmer.setActive(false);
             this.props.trolley.visible = false;
             for (let index = 0; index < 3; index += 1) this.props[`can${index}`].visible = false;
-            this.cycleCooldown = 2.4;
-            this.setStatus('COLLECTION LANE CLEAR', 'The next farmer will enter shortly.');
+            this.cycleCooldown = 0;
+            this.setStatus('MCC BATCH COMPLETE', 'The approved milk is collected. Exit the MCC to continue with tanker dispatch.');
+            this.onCycleComplete?.({ ...this.lastCompletedBatch, completedCycles: this.completedCycles });
         });
         this.sequences.add(sequence);
+        return true;
+    }
+
+    getObservationTarget(target = new THREE.Vector3()) {
+        this.group.updateWorldMatrix(true, false);
+        return this.group.localToWorld(target.copy(PLACEMENTS.scaleTrolley));
     }
 
     resetSamples() {
@@ -1717,7 +1731,7 @@ export class MCCProcessDirector {
 
     update(delta, playerPosition) {
         if (this.disposed) return;
-        const dt = Math.min(Math.max(delta, 0), 0.1) * this.timeScale;
+        const dt = Math.min(Math.max(delta, 0), 0.1) * this.timeScale * this.paceMultiplier;
         this.time += dt;
         this.blockedByPlayer = false;
         _localPlayer.copy(playerPosition);
@@ -1742,10 +1756,7 @@ export class MCCProcessDirector {
             this.blockedSeconds = 0;
         }
 
-        if (!this.sequences.size && this.cycleCooldown > 0) {
-            this.cycleCooldown -= dt;
-            if (this.cycleCooldown <= 0) this.startCycle();
-        }
+        this.cycleCooldown = 0;
     }
 
     getDebugState() {
@@ -1800,6 +1811,8 @@ export class MCCProcessDirector {
             dumpMilkBottomFootprint: [DUMP_TANK.bottomSizeX, DUMP_TANK.bottomSizeZ],
             dumpMilkCapacityCans: DUMP_TANK.capacityCans,
             sequenceCount: this.sequences.size,
+            waitingForTrigger: this.ready && this.completedCycles === 0 && this.sequences.size === 0,
+            oneShot: true,
             dynamicObstacleCount: this.getDynamicObstacles().filter((item) => item.enabled !== false).length,
             actors: actorState,
         };

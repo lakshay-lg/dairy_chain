@@ -117,6 +117,7 @@ try {
             getMccDispatchState: () => ({ state: 'arrived' }),
         });
         await exterior.install();
+        exterior.startSampling(dispatchVehicle);
         for (let frame = 0; frame < 120 && !exterior.sampleCollected; frame += 1) {
             exterior.update(1 / 60, new THREE.Vector3(4, 0, 0));
         }
@@ -139,8 +140,21 @@ try {
             sampleReady: true,
         });
         await interior.init();
+        interior.startLabApproval();
+        let packagingStarted = false;
+        let intakeCompleteFrames = null;
+        let bulkStartedFrames = null;
         let interiorFrames = 0;
         for (; interiorFrames < 8_000 && !interior.packagingComplete; interiorFrames += 1) {
+            interior.update(1 / 60, new THREE.Vector3(1000, 0, 1000));
+            if (!packagingStarted && interior.supervisorCycleComplete) {
+                intakeCompleteFrames = interiorFrames;
+                packagingStarted = interior.startPackaging();
+            }
+            if (bulkStartedFrames == null && interior.bulkPackagingActive) bulkStartedFrames = interiorFrames;
+        }
+        const packagingFrames = interiorFrames;
+        for (; interiorFrames < 8_000 && interior.completedCrates < 10; interiorFrames += 1) {
             interior.update(1 / 60, new THREE.Vector3(1000, 0, 1000));
         }
         const interiorState = interior.getDebugState();
@@ -162,8 +176,17 @@ try {
             sampleReady: true,
         });
         await actualInterior.init();
+        actualInterior.startLabApproval();
+        let actualPackagingStarted = false;
         let actualInteriorFrames = 0;
         for (; actualInteriorFrames < 8_000 && !actualInterior.packagingComplete; actualInteriorFrames += 1) {
+            actualInterior.update(1 / 60, new THREE.Vector3(1000, 0, 1000));
+            if (!actualPackagingStarted && actualInterior.supervisorCycleComplete) {
+                actualPackagingStarted = actualInterior.startPackaging();
+            }
+        }
+        const actualPackagingFrames = actualInteriorFrames;
+        for (; actualInteriorFrames < 8_000 && actualInterior.completedCrates < 10; actualInteriorFrames += 1) {
             actualInterior.update(1 / 60, new THREE.Vector3(1000, 0, 1000));
         }
         const actualDebug = actualInterior.getDebugState();
@@ -216,6 +239,8 @@ try {
             characterFactory,
         });
         await dispatch.arm();
+        dispatch.update(1 / 60, new THREE.Vector3(0, 0, 0));
+        dispatch.beginDeparture();
         let dispatchFrames = 0;
         for (; dispatchFrames < 180 && dispatch.state !== 'arrived'; dispatchFrames += 1) {
             dispatch.update(1 / 60, new THREE.Vector3(0, 0, 0));
@@ -243,9 +268,13 @@ try {
         return {
             exteriorState,
             interiorFrames,
+            packagingFrames,
+            intakeCompleteFrames,
+            bulkStartedFrames,
             interiorState,
             coldCratePositions,
             actualInteriorFrames,
+            actualPackagingFrames,
             actualInteriorState,
             dispatchFrames,
             dispatchState,
@@ -260,9 +289,13 @@ try {
     assert.equal(result.interiorState.labApproved, true, 'the lab should approve the intake sample');
     assert.equal(result.interiorState.pumpStarted, true, 'the raw-receiving motor should start after approval');
     assert.equal(result.interiorState.packagingComplete, true, 'all packaging cycles should complete');
+    assert(result.packagingFrames < 180, `MPP production should reach its checkpoint in under three simulated minutes: ${result.packagingFrames}s`);
     assert.equal(result.interiorState.firstPackageQaComplete, true, 'NPC 4 should perform the first-package QA run once');
     assert.equal(result.interiorState.completedCrates, 10, 'ten filled crates should reach cold storage');
     assert.equal(result.interiorState.packagesProduced, 81, 'one QA pack plus 80 storage packs should be produced');
+    assert.equal(result.interiorState.conveyorSpeed, 2.25, 'the packaging conveyor should use the faster production speed');
+    assert.equal(result.interiorState.conveyorHeadway, 0.75, 'bulk packs should launch at a 0.75-second headway');
+    assert(result.interiorState.maxConcurrentPackages >= 4, 'multiple packs should be moving through the conveyor pipeline together');
     assert.equal(result.interiorState.packagesPerCrate, 8, 'each cold-storage crate should contain eight packs');
     assert.equal(result.interiorState.targetCrates, 10, 'the packaging loop should target ten crates');
     assert.deepEqual(result.interiorState.crateFillCounts, Array(10).fill(8), 'all ten crates should visibly retain eight packs');
@@ -323,6 +356,7 @@ try {
     assert.equal(result.interiorState.navigation.playerAvoidanceEnabled, true, 'interior workers should treat the player as a dynamic obstacle');
     assert.equal(result.actualInteriorState.ready, true, 'the workflow should initialize against the authored MPP core and visual');
     assert.equal(result.actualInteriorState.packagingComplete, true, 'the authored MPP interior should complete all ten crate cycles');
+    assert(result.actualPackagingFrames < 200, `authored MPP production should reach its checkpoint in under 200 simulated seconds: ${result.actualPackagingFrames}s`);
     assert.equal(result.actualInteriorState.completedCrates, 10, 'the authored MPP interior should rack ten filled crates');
     assert.equal(result.actualInteriorState.failedRouteCount, 0, 'the authored MPP geometry should provide a route for every NPC move');
     assert(result.actualInteriorState.minimumActorClearance >= -0.001, 'NPCs should not overlap in the authored MPP interior');
@@ -336,8 +370,12 @@ try {
 
     console.log('MPP workflow test passed:', {
         interiorFrames: result.interiorFrames,
+        packagingFrames: result.packagingFrames,
+        intakeCompleteFrames: result.intakeCompleteFrames,
+        bulkStartedFrames: result.bulkStartedFrames,
         completedCrates: result.interiorState.completedCrates,
         authoredInteriorFrames: result.actualInteriorFrames,
+        authoredPackagingFrames: result.actualPackagingFrames,
         dispatchFrames: result.dispatchFrames,
         route: result.dispatchState.routeNodeIds,
         adoptedIncomingTruck: result.dcState.adoptedIncomingTruck,

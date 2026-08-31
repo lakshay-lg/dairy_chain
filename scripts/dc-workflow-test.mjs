@@ -162,9 +162,11 @@ try {
             characterFactory,
         });
         await interior.init();
+        interior.startReceiving();
         let interiorFrames = 0;
         for (; interiorFrames < 3_000; interiorFrames += 1) {
             interior.update(1 / 60, farPlayer);
+            if (interior.completedWorkerIds.size === 4 && !interior.orderStarted) interior.startOrder();
             if (interior.completedWorkerIds.size === 4 && interior.completedDeliveryCycles >= 1) break;
             if (interiorFrames % 100 === 0) await new Promise((resolve) => setTimeout(resolve, 1));
         }
@@ -230,15 +232,27 @@ try {
                     endpoint: endpoint.toArray(),
                     actorPosition: actorPosition.toArray(),
                 });
-                return cityArrivals.length >= 2;
+                return true;
             },
         });
         await exterior.init();
         const nearGate = gate.getWorldPosition(new THREE.Vector3());
+        let unloadingCompleteFrames = null;
+        let homeArrivalFrames = null;
         let exteriorFrames = 0;
         for (; exteriorFrames < 3_000; exteriorFrames += 1) {
             exterior.update(1 / 60, nearGate);
-            if (exterior.completedCrates === 6 && exterior.deliveryRewardAccepted) break;
+            if (exterior.installed && !exterior.started) exterior.beginUnloading();
+            if (exterior.completedCrates === 6 && !exterior.homeDeliveryReady) {
+                unloadingCompleteFrames = exteriorFrames;
+                exterior.setHomeDeliveryReady(true);
+            }
+            if (exterior.homeDeliveryPrepared && !exterior.deliveryDeparted) exterior.startCityDeparture();
+            if (exterior.deliveryReachedCity && !exterior.homeHandoffStarted) {
+                homeArrivalFrames = exteriorFrames;
+                exterior.startHomeHandoff();
+            }
+            if (exterior.homeHandoffComplete && exterior.deliveryRewardAccepted) break;
             if (exteriorFrames % 100 === 0) await new Promise((resolve) => setTimeout(resolve, 1));
         }
         for (let frame = 0; frame < 30; frame += 1) exterior.update(1 / 60, nearGate);
@@ -258,6 +272,8 @@ try {
             operatorDeskEscapeAllowed,
             hasInteriorCollision,
             exteriorFrames,
+            unloadingCompleteFrames,
+            homeArrivalFrames,
             exteriorState,
             installedTruck,
             truckSlots,
@@ -307,6 +323,7 @@ try {
     assert.equal(result.exteriorState.workerCount, 4, 'the exterior should contain four unloaders, without duplicate teams');
     assert.equal(result.exteriorState.deliveryBoyCount, 1, 'only one city-bound delivery boy should be spawned');
     assert.equal(result.characterProfiles.DC_RUNTIME_cityDeliveryBoy, 'delivery', 'the city courier should use the fitted delivery uniform');
+    assert.equal(result.characterProfiles.DC_RUNTIME_resident, 'resident', 'the recipient should use the fitted casual resident outfit');
     assert.equal(result.exteriorState.deliveryVehicle, 'DC_RUNTIME_DELIVERY_BIKE', 'the courier should ride a delivery bike');
     assert.equal(result.exteriorState.deliveryBackpackAttached, true, 'the city courier should wear the bag on his back');
     assert.equal(result.exteriorState.roadConstrainedDelivery, true, 'the delivery route should come from the authored road graph');
@@ -314,16 +331,18 @@ try {
     assert.equal(result.exteriorState.completedCrates, 6, 'each of the six truck crates should be unloaded exactly once');
     assert.equal(result.exteriorState.remainingCrates, 0, 'no reserved crate should remain in the truck queue');
     assert.equal(result.exteriorState.deliveryReachedCity, true, 'the delivery boy should complete the city route');
-    assert.equal(result.exteriorState.deliveryRewardAccepted, true, 'a successful retry must complete the delivery reward handoff');
-    assert.equal(result.exteriorState.deliveryAttempts, 2, 'a missed first arrival must schedule exactly one tested retry');
-    assert.equal(result.cityArrivals.length, 2, 'the city-arrival callback must retry after the first rejected arrival');
+    assert.equal(result.exteriorState.homeHandoffComplete, true, 'the courier should hand the packed order to the resident');
+    assert.equal(result.exteriorState.deliveryRewardAccepted, true, 'the completed resident handoff should settle the delivery reward');
+    assert.equal(result.exteriorState.deliveryAttempts, 1, 'the user-triggered home route should run exactly once');
+    assert.equal(result.cityArrivals.length, 1, 'the reward callback should run once after the visible handoff');
     assert.deepEqual(result.cityArrivals[0].endpoint, [-93, 0.04, -245], 'the callback must report the city endpoint in world space');
-    for (const arrival of result.cityArrivals) {
-        arrival.actorPosition.forEach((value, index) => assert(
-            Math.abs(value - arrival.endpoint[index]) < 1e-5,
-            'each arrival callback actor position must match the reached city endpoint',
-        ));
-    }
+    assert(
+        Math.hypot(
+            result.cityArrivals[0].actorPosition[0] - result.cityArrivals[0].endpoint[0],
+            result.cityArrivals[0].actorPosition[2] - result.cityArrivals[0].endpoint[2],
+        ) < 4,
+        'the visible handoff must remain at the city endpoint',
+    );
     assert.equal(result.installedTruck, true, 'the flatbed should be attached to the exterior gate workflow');
     assert(result.messageCount > 0, 'workflow stages should produce status updates');
     assert.equal(failures.length, 0, failures.join('\n'));
@@ -338,6 +357,8 @@ try {
         },
         exterior: {
             frames: result.exteriorFrames,
+            unloadingCompleteFrames: result.unloadingCompleteFrames,
+            homeArrivalFrames: result.homeArrivalFrames,
             crates: result.exteriorState.completedCrates,
             reachedCity: result.exteriorState.deliveryReachedCity,
             actors: result.exteriorState.dynamicObstacleCount,

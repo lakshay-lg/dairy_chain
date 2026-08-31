@@ -83,6 +83,8 @@ export class MCCDispatchDirector {
         vehicleNodeName = MCC_DISPATCH_VEHICLE_SOURCE_NAME,
         hud = new MCCProcessHUD(),
         timeScale = 1,
+        autoDeparture = false,
+        onArrive = null,
     }) {
         this.getEnvironmentRoot = getEnvironmentRoot;
         this.loader = loader;
@@ -101,6 +103,9 @@ export class MCCDispatchDirector {
         this.loadedFromVehicleAsset = false;
         this.lastDistanceToPlayer = null;
         this.timeScale = timeScale;
+        this.autoDeparture = Boolean(autoDeparture);
+        this.onArrive = onArrive;
+        this.arrivalNotified = false;
         this.hud.hide();
     }
 
@@ -114,6 +119,7 @@ export class MCCDispatchDirector {
         this.routeIndex = 0;
         this.speed = 0;
         this.loadedFromVehicleAsset = false;
+        this.arrivalNotified = false;
         this.hud.show('NEW OBJECTIVE', 'Preparing the MCC milk tanker for dispatch…');
         return this.loadDispatchVehicle();
     }
@@ -208,11 +214,18 @@ export class MCCDispatchDirector {
     }
 
     beginDeparture() {
+        if (this.state !== 'waiting-player') return false;
         this.state = 'horn';
         this.hornTimer = 1.25;
         this.speed = 0;
         playTruckHorn();
         this.hud.show('TANKER DEPARTING', 'Follow the milk tanker along the road to the Milk Processing Plant.');
+        return true;
+    }
+
+    getObservationTarget(target = new THREE.Vector3()) {
+        if (!this.vehicle?.parent) return null;
+        return this.vehicle.getWorldPosition(target);
     }
 
     update(delta, playerPosition) {
@@ -233,7 +246,7 @@ export class MCCDispatchDirector {
         this.vehicle.getWorldPosition(_world);
         this.lastDistanceToPlayer = _world.distanceTo(playerPosition);
         if (this.state === 'waiting-player') {
-            if (this.lastDistanceToPlayer <= VEHICLE_APPROACH_DISTANCE) this.beginDeparture();
+            if (this.autoDeparture && this.lastDistanceToPlayer <= VEHICLE_APPROACH_DISTANCE) this.beginDeparture();
             return;
         }
         if (this.state === 'horn') {
@@ -271,6 +284,10 @@ export class MCCDispatchDirector {
             this.speed = 0;
             this.arrivalTimer = 6;
             this.hud.show('TANKER ARRIVED AT MPP', 'Objective complete. The milk batch has reached the processing plant.');
+            if (!this.arrivalNotified) {
+                this.arrivalNotified = true;
+                this.onArrive?.();
+            }
             return;
         }
 
@@ -289,12 +306,12 @@ export class MCCDispatchDirector {
 
         this.faceNextRoutePoint(delta);
         this.vehicle.getWorldPosition(_world);
-        let targetSpeed = 5.4;
+        let targetSpeed = 8;
         // Player proximity is only the departure trigger. Once moving, the
         // tanker owns its route and does not slow down when the player falls
         // behind. It eases only for the final MPP approach or a character
         // physically blocking the lane immediately ahead.
-        if (this.routeIndex === ROUTE_TO_MPP.length - 1) targetSpeed = Math.min(targetSpeed, 2.6);
+        if (this.routeIndex === ROUTE_TO_MPP.length - 1) targetSpeed = Math.min(targetSpeed, 4);
 
         const obstacles = this.vehicleObstacles();
         const forwardSafetyZone = obstacles[obstacles.length - 1];

@@ -46,6 +46,10 @@ const contracts = [
         id: 'supervisor', variant: 'female', file: 'planar_female_outfit_supervisor.glb',
         node: 'OUTFIT_SUPERVISOR_FEMALE', material: 'SUPERVISOR_UNIFORM', triangles: 2398,
     },
+    {
+        id: 'resident', variant: 'female', file: 'planar_female_outfit_resident.glb',
+        node: 'OUTFIT_RESIDENT_FEMALE', material: 'RESIDENT_CASUAL', triangles: 2398,
+    },
 ];
 
 for (const contract of contracts) {
@@ -81,4 +85,4 @@ assert.equal(png.readUInt32BE(16), 256, 'body mask width changed');
 assert.equal(png.readUInt32BE(20), 4, 'body mask height changed');
 assert(fs.existsSync(authoringPath), 'combined non-destructive outfit authoring file is missing');
 
-console.log('Avatar outfit assets passed: 5 single-mesh garments, exact variant skeletons, shared mask, and no duplicate animations.');
+console.log('Avatar outfit assets passed: 6 single-mesh garments, exact variant skeletons, shared mask, and no duplicate animations.');

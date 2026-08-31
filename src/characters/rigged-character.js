@@ -36,6 +36,7 @@ export const CHARACTER_PROFILES = Object.freeze({
     mccFarmerFemale: Object.freeze({ variant: 'female', hair: 0x4c2c25, top: 0xa64f73, topSecondary: 0xe0a348, bottom: 0x315c70, footwear: 0x49352e, accent: 0xf0c875 }),
     technician: Object.freeze({ variant: 'male', outfit: 'factory', hair: 0x272b2d, top: 0xe7f0ef, topSecondary: 0xb8d4d4, bottom: 0x24445b, footwear: 0x253139, accent: 0x1aa8a0 }),
     supervisor: Object.freeze({ variant: 'female', outfit: 'supervisor', features: true, hair: 0x55362b, top: 0xe9e3d6, topSecondary: 0x2f6b75, bottom: 0x354554, footwear: 0x29343a, accent: 0xd09c36 }),
+    resident: Object.freeze({ variant: 'female', outfit: 'resident', features: true, hair: 0x3d2926, top: 0x7c304f, topSecondary: 0xdba57f, bottom: 0x133e45, footwear: 0x1b1312, accent: 0xd98334 }),
 });
 
 const loader = new GLTFLoader();
