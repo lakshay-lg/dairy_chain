@@ -122,7 +122,9 @@ try {
             dispose: () => {},
         });
         const farPlayer = new THREE.Vector3(1000, 1, 1000);
-        const characterFactory = ({ name }) => {
+        const characterProfiles = {};
+        const characterFactory = ({ name, profile }) => {
+            characterProfiles[name] = profile;
             const group = new THREE.Group();
             group.name = `${name}_TEST_DOUBLE`;
             return {
@@ -261,6 +263,7 @@ try {
             truckSlots,
             messageCount: messages.length,
             cityArrivals,
+            characterProfiles,
         };
     });
 
@@ -268,6 +271,7 @@ try {
     assert.equal(result.interiorState.workerCount, 4, 'the receiving team should contain four workers');
     assert.deepEqual(result.interiorState.deskOperators, { female: 1, male: 1 }, 'reception should retain its two distinct operators');
     assert.equal(result.interiorState.deliveryBoyCount, 1, 'only one delivery boy should be spawned inside');
+    assert.equal(result.characterProfiles.DC_RUNTIME_deliveryBoy, 'delivery', 'the interior courier should use the fitted delivery uniform');
     assert.equal(result.interiorState.backpackAttached, true, 'the delivery bag should be centred behind the interior courier');
     assert(result.interiorState.completedWorkerTrips >= 4, 'all four workers should reach a cold-room rack and return');
     assert.deepEqual(
@@ -302,6 +306,7 @@ try {
     assert.equal(result.exteriorState.started, true, 'approaching the gate should start unloading');
     assert.equal(result.exteriorState.workerCount, 4, 'the exterior should contain four unloaders, without duplicate teams');
     assert.equal(result.exteriorState.deliveryBoyCount, 1, 'only one city-bound delivery boy should be spawned');
+    assert.equal(result.characterProfiles.DC_RUNTIME_cityDeliveryBoy, 'delivery', 'the city courier should use the fitted delivery uniform');
     assert.equal(result.exteriorState.deliveryVehicle, 'DC_RUNTIME_DELIVERY_BIKE', 'the courier should ride a delivery bike');
     assert.equal(result.exteriorState.deliveryBackpackAttached, true, 'the city courier should wear the bag on his back');
     assert.equal(result.exteriorState.roadConstrainedDelivery, true, 'the delivery route should come from the authored road graph');

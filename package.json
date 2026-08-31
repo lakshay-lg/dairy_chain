@@ -28,10 +28,13 @@
     "test:farm-life": "node scripts/farm-life-test.mjs",
     "test:rewards": "node scripts/rewards-core-test.mjs && node scripts/rewards-ui-test.mjs && node scripts/rewards-main-test.mjs",
     "test:orchard": "node scripts/regional-fruit-orchard-test.mjs",
-    "test:avatar": "node scripts/player-avatar-test.mjs",
+    "test:avatar": "node scripts/avatar-outfit-asset-test.mjs && node scripts/player-avatar-test.mjs",
     "test:vegetation": "node scripts/vegetation-test.mjs"
   },
   "dependencies": {
     "puppeteer": "^25.3.0"
+  },
+  "devDependencies": {
+    "three": "^0.160.0"
   }
 }

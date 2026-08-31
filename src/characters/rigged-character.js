@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { ASSETS } from '../config/assets.js';
+import { AvatarClothing } from './avatar-clothing.js';
 
 const VARIANT_URLS = Object.freeze({
     male: ASSETS.models.characters.humanoidMale,
@@ -24,15 +25,17 @@ export const DEFAULT_CHARACTER_PALETTE = Object.freeze({
 });
 
 export const CHARACTER_PROFILES = Object.freeze({
-    worker: Object.freeze({ variant: 'male', hair: 0x3a2a20, top: 0xf2f3f5, topSecondary: 0x2e5fa8, bottom: 0x27476e, footwear: 0x343942, accent: 0x3a6fc4 }),
+    worker: Object.freeze({ variant: 'male', outfit: 'factory', hair: 0x3a2a20, top: 0xf2f3f5, topSecondary: 0x2e5fa8, bottom: 0x27476e, footwear: 0x343942, accent: 0x3a6fc4 }),
+    factoryStaffFemale: Object.freeze({ variant: 'female', outfit: 'factory', features: true, hair: 0x3f302a, top: 0xd5dfdc, topSecondary: 0x0f4050, bottom: 0x061725, footwear: 0x030608, accent: 0x05ac9e }),
+    delivery: Object.freeze({ variant: 'male', outfit: 'delivery', features: true, hair: 0x2c211c, top: 0xed5d0e, topSecondary: 0x0a283c, bottom: 0x0d1318, footwear: 0x030609, accent: 0xf6b01b }),
     buddy: Object.freeze({ variant: 'male', hair: 0x2c211c, top: 0xf3a847, topSecondary: 0x3f7f72, bottom: 0x27584f, footwear: 0x3c332e, accent: 0xd65b45 }),
     explorer: Object.freeze({ variant: 'female', hair: 0x3d3a48, top: 0xf2bf43, topSecondary: 0xb84d4d, bottom: 0x91423f, footwear: 0x3d3a48, accent: 0x64635f }),
     caretaker: Object.freeze({ variant: 'female', hair: 0x4f2f25, top: 0x7f4b9c, topSecondary: 0xd49a3e, bottom: 0x315d68, footwear: 0x49382d, accent: 0xe3bd63 }),
     farmer: Object.freeze({ variant: 'male', hair: 0x3b2a22, top: 0x4d7b42, topSecondary: 0xd8aa42, bottom: 0x315d8c, footwear: 0x49382d, accent: 0xf2c75c }),
     mccFarmerMale: Object.freeze({ variant: 'male', hair: 0x35271f, top: 0x4f813f, topSecondary: 0xd6a43c, bottom: 0x2f5d87, footwear: 0x44352c, accent: 0xe9c662 }),
     mccFarmerFemale: Object.freeze({ variant: 'female', hair: 0x4c2c25, top: 0xa64f73, topSecondary: 0xe0a348, bottom: 0x315c70, footwear: 0x49352e, accent: 0xf0c875 }),
-    technician: Object.freeze({ variant: 'male', hair: 0x272b2d, top: 0xe7f0ef, topSecondary: 0xb8d4d4, bottom: 0x24445b, footwear: 0x253139, accent: 0x1aa8a0 }),
-    supervisor: Object.freeze({ variant: 'female', hair: 0x55362b, top: 0xe9e3d6, topSecondary: 0x2f6b75, bottom: 0x354554, footwear: 0x29343a, accent: 0xd09c36 }),
+    technician: Object.freeze({ variant: 'male', outfit: 'factory', hair: 0x272b2d, top: 0xe7f0ef, topSecondary: 0xb8d4d4, bottom: 0x24445b, footwear: 0x253139, accent: 0x1aa8a0 }),
+    supervisor: Object.freeze({ variant: 'female', outfit: 'supervisor', features: true, hair: 0x55362b, top: 0xe9e3d6, topSecondary: 0x2f6b75, bottom: 0x354554, footwear: 0x29343a, accent: 0xd09c36 }),
 });
 
 const loader = new GLTFLoader();
@@ -153,7 +156,7 @@ const HEAD_FEATURE_LAYOUTS = Object.freeze({
 });
 
 function addHeadFeatures(character) {
-    const head = character.getBone('Head');
+    const head = character.getBone('head') ?? character.getBone('Head');
     if (!head) return;
     const settings = character.features === true
         ? { hair: true, eyes: true }
@@ -222,7 +225,9 @@ export class RiggedCharacter {
         widthScale = 1,
         depthScale = 1,
         initialAnimation = 'Idle',
-        features = false,
+        features = null,
+        outfit = null,
+        outfitAssets = undefined,
         castShadow = true,
         receiveShadow = true,
     } = {}) {
@@ -248,7 +253,10 @@ export class RiggedCharacter {
         this.ready = false;
         this.disposed = false;
         this.requestedAnimation = initialAnimation;
-        this.features = features;
+        this.features = features ?? selectedProfile?.features ?? false;
+        this.outfit = outfit ?? selectedProfile?.outfit ?? null;
+        this.outfitAssets = outfitAssets;
+        this.clothing = null;
         this.castShadow = castShadow;
         this.receiveShadow = receiveShadow;
         this.currentAnimation = null;
@@ -286,6 +294,15 @@ export class RiggedCharacter {
             }
             this.ready = true;
             this.setAnimation(this.requestedAnimation, { fade: 0 });
+            if (this.outfit) {
+                this.clothing = new AvatarClothing({
+                    rig: this,
+                    ...(this.outfitAssets ? { assets: this.outfitAssets } : {}),
+                    castShadow: this.castShadow,
+                    receiveShadow: this.receiveShadow,
+                });
+                await this.clothing.setOutfit(this.outfit);
+            }
             this.group.userData.riggedCharacter = this;
             this.group.dispatchEvent({ type: 'character-ready', character: this });
             return this;
@@ -305,6 +322,21 @@ export class RiggedCharacter {
         for (const material of this.materials) updatePaletteMaterial(material, this.palette);
         this.featureMaterials?.hair?.color.setHex(this.palette.hair);
         return { ...this.palette };
+    }
+
+    async setOutfit(outfit = 'base') {
+        this.outfit = outfit;
+        if (!this.ready) await this.whenReady();
+        if (!this.ready || this.disposed) return false;
+        if (!this.clothing) {
+            this.clothing = new AvatarClothing({
+                rig: this,
+                ...(this.outfitAssets ? { assets: this.outfitAssets } : {}),
+                castShadow: this.castShadow,
+                receiveShadow: this.receiveShadow,
+            });
+        }
+        return this.clothing.setOutfit(outfit);
     }
 
     setAnimation(name, { fade = 0.16, progress = null, timeScale = 1 } = {}) {
@@ -364,6 +396,7 @@ export class RiggedCharacter {
             materialCount: this.materials.size,
             animationCount: this.actions.size,
             animation: this.currentAnimation?.getClip().name ?? this.requestedAnimation,
+            clothing: this.clothing?.getDebugState() ?? null,
         };
     }
 
@@ -371,6 +404,7 @@ export class RiggedCharacter {
         if (this.disposed) return;
         this.disposed = true;
         this.mixer?.stopAllAction();
+        this.clothing?.dispose();
         this.scene?.traverse(disposeObjectMaterial);
         this.group.removeFromParent();
         this.actions.clear();

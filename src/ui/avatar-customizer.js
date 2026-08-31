@@ -252,6 +252,10 @@ const CUSTOMIZER_STYLES = `
     background: #1c4650;
     box-shadow: inset 0 0 0 1px rgba(114, 223, 206, 0.28);
 }
+.avatar-customizer[data-loading='true'] .avatar-customizer__card[aria-pressed='true'] {
+    cursor: progress;
+    opacity: 0.68;
+}
 .avatar-customizer__footer {
     display: grid;
     grid-template-columns: 1fr 1fr 1.3fr;
@@ -382,6 +386,17 @@ export class AvatarCustomizer {
         this.onOpenChange = onOpenChange;
         this.isOpen = false;
         this.appearance = normalizeAvatarAppearance(initialAppearance);
+        this.handleAvatarLoading = () => {
+            if (this.root) this.root.dataset.loading = 'true';
+        };
+        this.handleAvatarSettled = (event) => {
+            this.appearance = normalizeAvatarAppearance(event.appearance);
+            saveAvatarAppearance(this.appearance, this.storage);
+            if (this.root) this.refresh();
+        };
+        this.avatar.group.addEventListener('appearance-loading', this.handleAvatarLoading);
+        this.avatar.group.addEventListener('appearance-settled', this.handleAvatarSettled);
+        this.avatar.group.addEventListener('appearance-error', this.handleAvatarSettled);
         this.avatar.applyAppearance(this.appearance);
         this.build();
         this.toggle.hidden = !this.available;
@@ -420,9 +435,9 @@ export class AvatarCustomizer {
                             <div class="avatar-preview__hair"></div>
                             <div class="avatar-preview__eyes"></div>
                         </div>
-                        <div><strong data-avatar-summary>Dairy Explorer</strong><p>Choose a lightweight clothing palette. The fitted character and rig stay unchanged.</p></div>
+                        <div><strong data-avatar-summary>Dairy Field Uniform</strong><p>Choose a fitted role uniform. Supervisor switches to the cached female character while movement and collision stay unchanged.</p></div>
                     </div>
-                    ${section('Outfit', '5 lightweight sets', `<div class="avatar-customizer__cards">${cardButtons('outfit', OUTFIT_PRESETS, (option) => hexCss(option.accent))}</div>`)}
+                    ${section('Outfit', '4 fitted choices', `<div class="avatar-customizer__cards">${cardButtons('outfit', OUTFIT_PRESETS, (option) => hexCss(option.accent))}</div>`)}
                 </div>
                 <footer class="avatar-customizer__footer">
                     <button type="button" data-avatar-action="reset">Reset</button>
@@ -511,12 +526,13 @@ export class AvatarCustomizer {
             button.setAttribute('aria-pressed', String(active));
         }
         const outfit = OUTFIT_PRESETS[this.appearance.outfit];
+        this.root.dataset.loading = String(this.avatar.transitionState === 'loading');
         this.summary.textContent = outfit.label;
-        this.preview.style.setProperty('--avatar-skin', '#dca47c');
-        this.preview.style.setProperty('--avatar-hair', '#241914');
+        this.preview.style.setProperty('--avatar-skin', hexCss(outfit.skin));
+        this.preview.style.setProperty('--avatar-hair', hexCss(outfit.hair));
         this.preview.style.setProperty('--avatar-top', hexCss(outfit.top));
         this.preview.style.setProperty('--avatar-accent', hexCss(outfit.accent));
-        this.toggle.style.setProperty('--avatar-toggle-skin', '#dca47c');
+        this.toggle.style.setProperty('--avatar-toggle-skin', hexCss(outfit.skin));
         this.toggle.style.setProperty('--avatar-toggle-top', hexCss(outfit.top));
         this.toggle.style.setProperty('--avatar-toggle-accent', hexCss(outfit.accent));
     }
@@ -534,6 +550,9 @@ export class AvatarCustomizer {
         this.toggle.removeEventListener('click', this.handleToggle);
         this.root.removeEventListener('click', this.handleClick);
         window.removeEventListener('keydown', this.handleKey);
+        this.avatar.group.removeEventListener('appearance-loading', this.handleAvatarLoading);
+        this.avatar.group.removeEventListener('appearance-settled', this.handleAvatarSettled);
+        this.avatar.group.removeEventListener('appearance-error', this.handleAvatarSettled);
         document.body.classList.remove('avatar-customizer-open');
         this.toggle.remove();
         this.root.remove();

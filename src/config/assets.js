@@ -16,6 +16,32 @@ export const ASSETS = Object.freeze({
             // Neither file adds character geometry, materials, or draw calls.
             humanoidMaleSpecialistAnimations: `${ASSET_ROOT}/models/characters/planar_specialist_animations.glb`,
             humanoidFemaleSpecialistAnimations: `${ASSET_ROOT}/models/characters/planar_female_specialist_animations.glb`,
+            outfits: Object.freeze({
+                male: Object.freeze({
+                    dairy: Object.freeze({
+                        model: `${ASSET_ROOT}/models/characters/planar_male_outfit_dairy.glb`,
+                        bodyMask: `${ASSET_ROOT}/textures/characters/planar_full_uniform_body_mask.png`,
+                    }),
+                    factory: Object.freeze({
+                        model: `${ASSET_ROOT}/models/characters/planar_male_outfit_factory_staff.glb`,
+                        bodyMask: `${ASSET_ROOT}/textures/characters/planar_full_uniform_body_mask.png`,
+                    }),
+                    delivery: Object.freeze({
+                        model: `${ASSET_ROOT}/models/characters/planar_male_outfit_delivery.glb`,
+                        bodyMask: `${ASSET_ROOT}/textures/characters/planar_full_uniform_body_mask.png`,
+                    }),
+                }),
+                female: Object.freeze({
+                    factory: Object.freeze({
+                        model: `${ASSET_ROOT}/models/characters/planar_female_outfit_factory_staff.glb`,
+                        bodyMask: `${ASSET_ROOT}/textures/characters/planar_full_uniform_body_mask.png`,
+                    }),
+                    supervisor: Object.freeze({
+                        model: `${ASSET_ROOT}/models/characters/planar_female_outfit_supervisor.glb`,
+                        bodyMask: `${ASSET_ROOT}/textures/characters/planar_full_uniform_body_mask.png`,
+                    }),
+                }),
+            }),
             previousHumanoidMale: `${ASSET_ROOT}/models/characters/character_male_rigged.glb`,
             previousHumanoidFemale: `${ASSET_ROOT}/models/characters/character_female_rigged.glb`,
             // Modular articulated MCC cast and process props authored in

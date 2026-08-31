@@ -784,10 +784,9 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
         operator2.action = 'Sit';
 
         const delivery = this.createActor('deliveryBoy', {
-            profile: 'buddy',
+            profile: 'delivery',
             position: INTERIOR.gate.clone().add(new THREE.Vector3(0.65, 0, 0.6)),
             radius: 0.4,
-            palette: { top: 0xf19a35, topSecondary: 0x24596d, accent: 0xf0c64f },
         });
         delivery.setActive(false);
 
@@ -1213,10 +1212,9 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
             actor.root.rotation.y = 0;
         }
         const delivery = this.createActor('cityDeliveryBoy', {
-            profile: 'buddy',
+            profile: 'delivery',
             position: exteriorPoint(0, 0),
             radius: 0.82,
-            palette: { top: 0xf19a35, topSecondary: 0x24596d, accent: 0xf0c64f },
         });
         delivery.setActive(false);
         const bag = this.addProp('cityDeliveryBag', PROP_NAMES.bag);

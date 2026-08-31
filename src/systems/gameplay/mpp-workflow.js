@@ -1301,39 +1301,39 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
         this.points.crateDrop = point(this.points.crateLoading.x + 1.35, this.points.crateLoading.z);
 
         const npc1 = this.createActor('npc1IntakeCourier', {
-            profile: { variant: 'male', top: 0xe7f0ef, topSecondary: 0x286d86, bottom: 0x24445b, accent: 0x1aa8a0 },
+            profile: 'delivery',
             position: INTERIOR.receivingOutside,
         });
         npc1.faceInstant(INTERIOR.receivingEntry);
         const npc2 = this.createActor('npc2ReceptionSupervisor', {
-            profile: { variant: 'male', top: 0xe9e3d6, topSecondary: 0x2f6b75, bottom: 0x354554, accent: 0xd09c36 },
+            profile: 'technician',
             position: this.points.chair1,
         });
         npc2.faceInstant(this.points.keyboard);
         npc2.action = 'Sit';
         npc2.root.position.copy(this.points.chair1);
         const npc3 = this.createActor('npc3LabAssistant', {
-            profile: { variant: 'female', top: 0xf3f6f4, topSecondary: 0x267f8b, bottom: 0x304d5e, accent: 0x35b9a9 },
+            profile: 'factoryStaffFemale',
             position: INTERIOR.labReceiver,
         });
         npc3.faceInstant(INTERIOR.labDoor);
         const npc4 = this.createActor('npc4FirstPackCourier', {
-            profile: { variant: 'male', top: 0xe8eef0, topSecondary: 0x3b7692, bottom: 0x2f4657, accent: 0xe0a33c },
+            profile: 'delivery',
             position: INTERIOR.qaCourierHome,
         });
         npc4.faceInstant(INTERIOR.packagePickup);
         const npc5 = this.createActor('npc5PackagingWorker', {
-            profile: { variant: 'male', top: 0xe9edf2, topSecondary: 0x2b7891, bottom: 0x29465a, accent: 0xe4a43c },
+            profile: 'worker',
             position: INTERIOR.packageWorkerHome,
         });
         npc5.faceInstant(INTERIOR.packagePickup);
         const npc6 = this.createActor('npc6ColdStorageWorker', {
-            profile: { variant: 'male', top: 0xe7edf1, topSecondary: 0x315e9b, bottom: 0x27476e, accent: 0x68b9d2 },
+            profile: 'worker',
             position: INTERIOR.coldWorkerHome,
         });
         npc6.faceInstant(INTERIOR.coldPickup);
         const npc7 = this.createActor('npc7ProcessSupervisor', {
-            profile: { variant: 'female', top: 0xe9e3d6, topSecondary: 0x7a4d91, bottom: 0x354554, accent: 0xd09c36 },
+            profile: 'supervisor',
             position: this.points.processChair,
         });
         npc7.faceInstant(INTERIOR.packagePickup);
@@ -1872,7 +1872,7 @@ export class MPPDispatchDirector {
         this.truck = truck;
         this.driver = this.characterFactory({
             name: 'MPP_RUNTIME_TRANSPORT_DRIVER',
-            profile: 'worker',
+            profile: 'delivery',
             scale: 0.82,
             features: true,
         });

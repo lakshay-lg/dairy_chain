@@ -60,21 +60,34 @@ To open the scene on a phone, run `npm run dev` and browse to `http://<your-comp
 
 ## Player appearance
 
-The main player is a modular low-poly avatar with selectable skin tone, outfit,
-hair style, hair color, and headwear. Open **CUSTOMIZE** in the top-right corner
-or press `C`; every change previews immediately and is saved in local storage.
-The mobile Character Studio becomes a large bottom sheet and suspends the touch
-joystick while it is open.
+Open **OUTFITS** in the top-right corner or press `C` to choose the untouched
+male **Base Template**, **Dairy Field Uniform**, **Factory Staff**, or female
+**Factory Supervisor**. The selection previews in place and persists in local
+storage; older palette-only outfit IDs migrate to the nearest fitted outfit.
 
-Customization reuses one hierarchy, seven geometries, twelve materials, and no
-textures or skinned meshes. Hidden outfit parts do not render, and a normal
-configuration stays around 1.2k visible triangles and 34 draw calls. Appearance
-changes therefore do not load models, rebuild geometry, or add per-frame skinning
-work on Android. Runtime helpers are available for integration and testing:
+Each uniform is a separate vertex-coloured skinned mesh bound to its matching
+33-bone PLANAR skeleton. Dairy and Factory Staff use the 2,426-triangle male
+garment; Factory Supervisor uses a separately fitted 2,398-triangle female
+garment plus the existing lightweight hair and eye features. The male and female
+rigs are loaded only when first requested, cached afterward, and only the visible
+rig's animation mixer is updated.
+
+Outfits reuse the existing locomotion and specialist animations and do not
+change the player collider. A reversible secondary-UV mask hides the body only
+beneath the active garment, while both source body meshes and their production
+GLBs remain unchanged. Factory `worker` and `technician` NPC profiles use the
+male Factory Staff garment, female laboratory staff use the separately fitted
+female version, and `supervisor` uses the female Supervisor garment. Couriers
+and transport drivers use a high-visibility orange-and-navy Delivery uniform.
+All seven MPP interior actors now select named fitted roles instead of anonymous
+body-colour palettes. Runtime helpers remain available:
 
 ```js
 openCharacterCustomizer();
-setPlayerAppearance({ outfit: 'technician', headwear: 'helmet' });
+setPlayerAppearance({ outfit: 'dairy' });
+setPlayerAppearance({ outfit: 'factory' });
+setPlayerAppearance({ outfit: 'supervisor' });
+setPlayerAppearance({ outfit: 'base' });
 getPlayerAppearance();
 ```
 

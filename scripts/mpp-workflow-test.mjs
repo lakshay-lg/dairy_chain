@@ -84,7 +84,9 @@ try {
         const { DCExteriorWorkflowDirector } = await import('/src/systems/gameplay/dc-workflow.js');
 
         const hud = () => ({ show: () => {}, hide: () => {}, dispose: () => {} });
-        const characterFactory = ({ name }) => {
+        const characterProfiles = {};
+        const characterFactory = ({ name, profile }) => {
+            characterProfiles[name] = profile;
             const group = new THREE.Group();
             group.name = `${name}_TEST_DOUBLE`;
             return {
@@ -250,6 +252,7 @@ try {
             dcState,
             sameTruck,
             adoptedCrates,
+            characterProfiles,
         };
     });
 
@@ -277,6 +280,25 @@ try {
             npc7: 'female process supervisor',
         },
     }, 'MPP staffing should match the seven requested roles');
+    assert.deepEqual({
+        npc1: result.characterProfiles.MPP_RUNTIME_npc1IntakeCourier,
+        npc2: result.characterProfiles.MPP_RUNTIME_npc2ReceptionSupervisor,
+        npc3: result.characterProfiles.MPP_RUNTIME_npc3LabAssistant,
+        npc4: result.characterProfiles.MPP_RUNTIME_npc4FirstPackCourier,
+        npc5: result.characterProfiles.MPP_RUNTIME_npc5PackagingWorker,
+        npc6: result.characterProfiles.MPP_RUNTIME_npc6ColdStorageWorker,
+        npc7: result.characterProfiles.MPP_RUNTIME_npc7ProcessSupervisor,
+        driver: result.characterProfiles.MPP_RUNTIME_TRANSPORT_DRIVER,
+    }, {
+        npc1: 'delivery',
+        npc2: 'technician',
+        npc3: 'factoryStaffFemale',
+        npc4: 'delivery',
+        npc5: 'worker',
+        npc6: 'worker',
+        npc7: 'supervisor',
+        driver: 'delivery',
+    }, 'every MPP actor should resolve to a fitted role outfit');
     assert.deepEqual(result.coldCratePositions.map(([x, y, z]) => [
         Number(x.toFixed(3)),
         Number(y.toFixed(3)),

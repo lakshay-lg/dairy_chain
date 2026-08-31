@@ -255,8 +255,8 @@ const mouse = new THREE.Vector2();
 const playerMesh = new THREE.Group();
 playerMesh.userData = {};
 // The logical movement root and capsule stay unchanged. Appearance swaps only
-// touch this compact modular child, so changing clothes never rebuilds physics,
-// animation mixers, or environment collision.
+// touch this visual child. Separately skinned garments never rebuild physics or
+// environment collision; each lazily loaded body keeps and reuses its own mixer.
 const playerAvatar = new PlayerAvatar({ appearance: loadAvatarAppearance() });
 const originalPlayerVisual = playerAvatar.group;
 playerMesh.userData.avatar = playerAvatar;
