@@ -478,6 +478,13 @@ try {
             `MCC ${label} must keep its roof visible: ${JSON.stringify(mcc.debug.hiddenVisualNames)}`,
         );
         check(mcc.visualCollidable === 2, `MCC ${label} must use both moved temperature-station primitives, got ${mcc.visualCollidable}`);
+        check(
+            mcc.spawnPosition
+                && Math.abs(mcc.spawnPosition[0] + 2.3) < 1e-4
+                && Math.abs(mcc.spawnPosition[1] - 1.6) < 1e-4
+                && Math.abs(mcc.spawnPosition[2] + 2.1) < 1e-4,
+            `MCC ${label} must use the exact testing-counter spawn: ${JSON.stringify(mcc.spawnPosition)}`,
+        );
         check(mcc.disposed === true, `MCC ${label} must release and detach cleanly`);
     }
 
@@ -554,9 +561,9 @@ try {
         );
         check(
             cold.spawnPosition
-                && Math.abs(cold.spawnPosition[0] - 12.25) < 1e-4
-                && Math.abs(cold.spawnPosition[1] - 1.22) < 1e-4
-                && Math.abs(cold.spawnPosition[2] - 4.25) < 1e-4,
+                && Math.abs(cold.spawnPosition[0] - 11.5) < 1e-4
+                && Math.abs(cold.spawnPosition[1] - 2.2) < 1e-4
+                && Math.abs(cold.spawnPosition[2] + 2.4) < 1e-4,
             `Cold Storage/DC ${label} spawn transform is incorrect: ${JSON.stringify(cold.spawnPosition)}`,
         );
         check(
@@ -612,9 +619,9 @@ try {
         );
         check(
             mpp.spawnPosition
-                && Math.abs(mpp.spawnPosition[0] - 71.25) < 1e-4
-                && Math.abs(mpp.spawnPosition[1] - 0.0625) < 1e-4
-                && Math.abs(mpp.spawnPosition[2] - 26.875) < 1e-4,
+                && Math.abs(mpp.spawnPosition[0] - 59.7) < 1e-4
+                && Math.abs(mpp.spawnPosition[1] - 1) < 1e-4
+                && Math.abs(mpp.spawnPosition[2] - 16.7) < 1e-4,
             `MPP ${label} spawn transform is incorrect: ${JSON.stringify(mpp.spawnPosition)}`,
         );
         check(
@@ -922,17 +929,18 @@ try {
     check(lifecycle.childrenDuring.length === 1 && lifecycle.childrenDuring[0] === 'mppInterior_INTERIOR', `exterior must not remain behind the MPP interior: ${JSON.stringify(lifecycle.childrenDuring)}`);
     check(
         lifecycle.placedAt
-            && Math.abs(lifecycle.placedAt[0] - 71.25) < 1e-4
-            && Math.abs(lifecycle.placedAt[1] - 0.0625) < 1e-4
-            && Math.abs(lifecycle.placedAt[2] - 26.875) < 1e-4,
+            && Math.abs(lifecycle.placedAt[0] - 59.7) < 1e-4
+            && Math.abs(lifecycle.placedAt[1] - 1) < 1e-4
+            && Math.abs(lifecycle.placedAt[2] - 16.7) < 1e-4,
         `transition must place the player at the MPP raw-receiving entry, got ${JSON.stringify(lifecycle.placedAt)}`,
     );
     check(lifecycle.returnedState?.anchorName === 'MPP_EXTERIOR_RETURN_MAIN', `MPP exit must retain its own return-anchor contract: ${JSON.stringify(lifecycle.returnedState)}`);
     check(
         lifecycle.returnedState?.worldPosition
-            && Math.abs(lifecycle.returnedState.worldPosition.x - 118) < 1e-6
-            && Math.abs(lifecycle.returnedState.worldPosition.z + 19.7) < 1e-6,
-        `MPP return transform must be captured before exterior cleanup: ${JSON.stringify(lifecycle.returnedState?.worldPosition)}`,
+            && Math.abs(lifecycle.returnedState.worldPosition.x + 134.1) < 1e-6
+            && Math.abs(lifecycle.returnedState.worldPosition.y - 1) < 1e-6
+            && Math.abs(lifecycle.returnedState.worldPosition.z + 15.4) < 1e-6,
+        `MPP must use its exact configured exterior exit: ${JSON.stringify(lifecycle.returnedState?.worldPosition)}`,
     );
     check(lifecycle.after.transitionState === 'exterior' && lifecycle.after.interior === null, `MPP exit must restore exterior state: ${JSON.stringify(lifecycle.after)}`);
     check(lifecycle.childrenAfter.length === 0, `MPP interior group must detach on exit: ${JSON.stringify(lifecycle.childrenAfter)}`);
@@ -1055,9 +1063,9 @@ try {
     );
     check(
         coldLifecycle.placedAt
-            && Math.abs(coldLifecycle.placedAt[0] - 12.25) < 1e-4
-            && Math.abs(coldLifecycle.placedAt[1] - 1.22) < 1e-4
-            && Math.abs(coldLifecycle.placedAt[2] - 4.25) < 1e-4,
+            && Math.abs(coldLifecycle.placedAt[0] - 11.5) < 1e-4
+            && Math.abs(coldLifecycle.placedAt[1] - 2.2) < 1e-4
+            && Math.abs(coldLifecycle.placedAt[2] + 2.4) < 1e-4,
         `transition must place the player at DC_INTERIOR_SPAWN_MAIN, got ${JSON.stringify(coldLifecycle.placedAt)}`,
     );
     check(
@@ -1078,9 +1086,10 @@ try {
     );
     check(
         coldLifecycle.returnedState?.worldPosition
-            && Math.abs(coldLifecycle.returnedState.worldPosition.x - 32.8) < 1e-6
-            && Math.abs(coldLifecycle.returnedState.worldPosition.z - 61.7) < 1e-6,
-        `Cold Storage/DC return transform must be captured before exterior cleanup: ${JSON.stringify(coldLifecycle.returnedState?.worldPosition)}`,
+            && Math.abs(coldLifecycle.returnedState.worldPosition.x + 226.3) < 1e-6
+            && Math.abs(coldLifecycle.returnedState.worldPosition.y - 1.1) < 1e-6
+            && Math.abs(coldLifecycle.returnedState.worldPosition.z + 152.1) < 1e-6,
+        `Cold Storage/DC must use its exact configured exterior exit: ${JSON.stringify(coldLifecycle.returnedState?.worldPosition)}`,
     );
     check(
         coldLifecycle.after.transitionState === 'exterior' && coldLifecycle.after.interior === null,

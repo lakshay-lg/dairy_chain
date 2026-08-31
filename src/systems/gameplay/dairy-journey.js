@@ -239,7 +239,7 @@ export class DairyJourneyDirector {
         const saved = loadSavedState(this.storage, this.dayKey);
         this.phase = saved.phase;
         this.completed = new Set(saved.completed);
-        this.observation = { id: null, elapsed: 0, available: false };
+        this.observation = { id: null, elapsed: 0, available: false, required: this.dwellSeconds };
         this.observationTriggered = false;
         this.observationSignature = '';
         this.resetAfterCheckpoint = false;
@@ -282,7 +282,7 @@ export class DairyJourneyDirector {
         if (!PHASES.has(phase)) throw new Error(`Unknown dairy journey phase: ${phase}`);
         if (completeChapter) this.completed.add(completeChapter);
         this.phase = phase;
-        this.observation = { id: null, elapsed: 0, available: false };
+        this.observation = { id: null, elapsed: 0, available: false, required: this.dwellSeconds };
         this.observationTriggered = false;
         this.observationSignature = '';
         if (this.resetAfterCheckpoint && !RUNNING_PHASES.has(phase)) {
@@ -298,7 +298,7 @@ export class DairyJourneyDirector {
         this.dayKey = dayKey;
         this.phase = P.MCC_OBSERVE;
         this.completed.clear();
-        this.observation = { id: null, elapsed: 0, available: false };
+        this.observation = { id: null, elapsed: 0, available: false, required: this.dwellSeconds };
         this.observationTriggered = false;
         this.observationSignature = '';
         this.resetAfterCheckpoint = false;
@@ -331,11 +331,15 @@ export class DairyJourneyDirector {
             typeof gate.onTrigger === 'function',
         );
         const gateId = gateReady ? String(gate.id ?? this.phase) : null;
+        const required = gateReady
+            ? Math.max(0.1, Number(gate.dwellSeconds) || this.dwellSeconds)
+            : this.dwellSeconds;
         if (gateId !== this.observation.id) {
-            this.observation = { id: gateId, elapsed: 0, available: gateReady };
+            this.observation = { id: gateId, elapsed: 0, available: gateReady, required };
             this.observationTriggered = false;
         }
         this.observation.available = gateReady;
+        this.observation.required = required;
         if (!gateReady || this.observationTriggered) {
             this.notifyObservation();
             return;
@@ -345,13 +349,13 @@ export class DairyJourneyDirector {
         const dz = Number(playerPosition.z) - Number(gate.position.z);
         if (dx * dx + dz * dz <= radius * radius) {
             this.observation.elapsed = Math.min(
-                this.dwellSeconds,
+                required,
                 this.observation.elapsed + Math.max(0, Number(delta) || 0),
             );
         } else {
             this.observation.elapsed = 0;
         }
-        if (this.observation.elapsed >= this.dwellSeconds) {
+        if (this.observation.elapsed >= required) {
             this.observationTriggered = true;
             if (gate.onTrigger() === false) {
                 this.observationTriggered = false;
@@ -374,8 +378,11 @@ export class DairyJourneyDirector {
                 id: this.observation.id,
                 available: this.observation.available,
                 elapsed: Number(this.observation.elapsed.toFixed(3)),
-                required: this.dwellSeconds,
-                progress: Math.min(1, this.observation.elapsed / this.dwellSeconds),
+                required: this.observation.required ?? this.dwellSeconds,
+                progress: Math.min(
+                    1,
+                    this.observation.elapsed / (this.observation.required ?? this.dwellSeconds),
+                ),
             },
         };
     }

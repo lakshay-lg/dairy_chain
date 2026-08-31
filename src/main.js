@@ -1953,9 +1953,9 @@ function syncExteriorJourneyDirectors() {
     }
 }
 
-function journeyGate(phase, id, position, radius, trigger) {
+function journeyGate(phase, id, position, radius, trigger, options = {}) {
     if (!position) return null;
-    return { phase, id, position, radius, onTrigger: trigger };
+    return { phase, id, position, radius, onTrigger: trigger, ...options };
 }
 
 function resolveDairyJourneyObservationGate() {
@@ -1975,11 +1975,11 @@ function resolveDairyJourneyObservationGate() {
         });
     }
     if (phase === JOURNEY.MPP_RECEIVING_OBSERVE) {
-        return journeyGate(phase, 'mpp-tanker-receiving', mppExteriorWorkflowDirector?.getObservationTarget(journeyObservationTarget), 12, () => {
+        return journeyGate(phase, 'mpp-tanker-receiving', mppExteriorWorkflowDirector?.getObservationTarget(journeyObservationTarget), 3, () => {
             if (!mppExteriorWorkflowDirector?.startSampling()) return false;
             dairyJourneyDirector.setPhase(JOURNEY.MPP_SAMPLING);
             return true;
-        });
+        }, { dwellSeconds: 1 });
     }
     if (phase === JOURNEY.MPP_INTAKE_OBSERVE) {
         return journeyGate(phase, 'mpp-intake', mppInteriorWorkflowDirector?.getObservationTarget('intake', journeyObservationTarget), 9, () => {
@@ -2003,11 +2003,11 @@ function resolveDairyJourneyObservationGate() {
         });
     }
     if (phase === JOURNEY.DC_UNLOAD_OBSERVE) {
-        return journeyGate(phase, 'dc-unloading', dcExteriorWorkflowDirector?.getObservationTarget('unload', journeyObservationTarget), 13, () => {
+        return journeyGate(phase, 'dc-unloading', dcExteriorWorkflowDirector?.getObservationTarget('unload', journeyObservationTarget), 3, () => {
             if (!dcExteriorWorkflowDirector?.beginUnloading()) return false;
             dairyJourneyDirector.setPhase(JOURNEY.DC_UNLOADING);
             return true;
-        });
+        }, { dwellSeconds: 1 });
     }
     if (phase === JOURNEY.DC_RECEIVING_OBSERVE) {
         return journeyGate(phase, 'dc-receiving', dcInteriorWorkflowDirector?.getObservationTarget('receiving', journeyObservationTarget), 10, () => {
@@ -2513,10 +2513,23 @@ function resetMountainRiverRuntime() {
 
 // Same camera/controller bookkeeping as the mountain-river spawn, for any
 // arbitrary world position (interior spawn, exterior return anchor).
-function placePlayerAtWorldPosition(position, cameraOffset = null) {
+function placePlayerAtWorldPosition(position, cameraOffset = null, lookAt = null) {
     const sceneDelta = position.clone().sub(playerMesh.position);
     playerMesh.position.copy(position);
     playerCollider.position.copy(position);
+    let facingTarget = null;
+    if (lookAt) {
+        const target = Array.isArray(lookAt)
+            ? new THREE.Vector3().fromArray(lookAt)
+            : new THREE.Vector3(Number(lookAt.x), Number(lookAt.y), Number(lookAt.z));
+        if (Number.isFinite(target.x + target.y + target.z)) {
+            facingTarget = target;
+            playerMesh.rotation.y = Math.atan2(
+                target.x - position.x,
+                target.z - position.z,
+            );
+        }
+    }
     controller.reset();
     if (Array.isArray(cameraOffset) && cameraOffset.length >= 3) {
         camera.position.copy(position).add(new THREE.Vector3(
@@ -2526,6 +2539,15 @@ function placePlayerAtWorldPosition(position, cameraOffset = null) {
         ));
         controls.target.copy(position);
         controls.target.y += cameraSettings.targetHeight;
+    } else if (facingTarget) {
+        const forward = facingTarget.clone().sub(position).setY(0);
+        if (forward.lengthSq() < 1e-6) forward.set(0, 0, 1);
+        else forward.normalize();
+        controls.target.copy(position);
+        controls.target.y += cameraSettings.targetHeight;
+        camera.position.copy(controls.target)
+            .addScaledVector(forward, -cameraSettings.distance);
+        camera.position.y += 1.25;
     } else {
         camera.position.add(sceneDelta);
         controls.target.add(sceneDelta);
@@ -2533,6 +2555,26 @@ function placePlayerAtWorldPosition(position, cameraOffset = null) {
     playerMotion.reset();
     followCamera.syncFromCurrent();
     buddyController.relocateNearTarget();
+}
+
+// The pedestrian gate remains deliberately non-collidable. This narrow floor
+// support only bridges the authored terrain gap under the Cold Storage exit so
+// a returning capsule cannot fall before it reaches the outdoor walkable mesh.
+function installColdStorageExitThreshold(root) {
+    if (!root || root.getObjectByName('COLLIDER_COLD_EXIT_THRESHOLD_RUNTIME')) return null;
+    const support = new THREE.Mesh(
+        new THREE.BoxGeometry(7.5, 0.3, 8.5),
+        new THREE.MeshBasicMaterial({ visible: false }),
+    );
+    support.name = 'COLLIDER_COLD_EXIT_THRESHOLD_RUNTIME';
+    support.userData.assetRole = 'collision';
+    support.userData.ignoreCollision = false;
+    support.userData.ignoreEditorSelection = true;
+    const [exitX, exitY, exitZ] = facilityAssets.coldStorageInterior.contract.exteriorExitPosition;
+    const localPosition = root.worldToLocal(new THREE.Vector3(exitX, exitY - 1.15, exitZ));
+    support.position.copy(localPosition);
+    root.add(support);
+    return support;
 }
 
 function placePlayerAtMountainRiverSpawn() {
@@ -2681,6 +2723,7 @@ function loadScene(filename) {
             }
 
             scene.add(currentBgScene);
+            if (isFarmMainScene(filename)) installColdStorageExitThreshold(currentBgScene);
             clearFacilityExteriorInteractions();
             if (isFarmMainScene(filename)) {
                 farmLifeDirector = new FarmLifeDirector({
@@ -3196,7 +3239,7 @@ interiorTransition = new FacilityInteriorTransition({
                 : root?.getObjectByName(returnState?.anchorName ?? 'MCC_EXTERIOR_RETURN_MAIN')
                     ?.getWorldPosition(new THREE.Vector3());
             if (anchor) {
-                placePlayerAtWorldPosition(anchor);
+                placePlayerAtWorldPosition(anchor, null, returnState?.lookAt);
                 rebuildActiveWorldCollider();
                 if (controller.recoverToSurface(playerCollider, worldCollider, { onlyIfBelow: true })) {
                     playerMesh.position.copy(playerCollider.position);
@@ -3209,8 +3252,8 @@ interiorTransition = new FacilityInteriorTransition({
         envSettings.sceneFile = exteriorSceneFile;
         loadScene(exteriorSceneFile);
     }),
-    placePlayer: (position, { cameraOffset = null } = {}) => {
-        placePlayerAtWorldPosition(position, cameraOffset);
+    placePlayer: (position, { cameraOffset = null, lookAt = null } = {}) => {
+        placePlayerAtWorldPosition(position, cameraOffset, lookAt);
         // The interior's COLLIDER_* volumes are the only walkable surface here.
         rebuildActiveWorldCollider();
         controller.reset();
@@ -3265,6 +3308,22 @@ interiorTransition = new FacilityInteriorTransition({
                 if (recoverableDcPhase && orderFinished) {
                     dairyJourneyDirector.setPhase(JOURNEY.HOME_DELIVERY_OBSERVE, { completeChapter: 'dc' });
                 }
+            }
+            const returnState = interiorTransition?.returnState;
+            const completedFlow = activeId === 'mccInterior'
+                ? (
+                    dairyJourneyDirector.phase === JOURNEY.TANKER_OBSERVE
+                    || Number(mccState?.completedCycles) >= 1
+                )
+                : true;
+            if (
+                returnState?.configuredWorldPosition
+                && (!returnState.configuredExitRequiresCompletedFlow || completedFlow)
+            ) {
+                returnState.worldPosition = { ...returnState.configuredWorldPosition };
+                returnState.lookAt = returnState.configuredLookAt
+                    ? { ...returnState.configuredLookAt }
+                    : null;
             }
             mccProcessDirector?.dispose();
             mccProcessDirector = null;

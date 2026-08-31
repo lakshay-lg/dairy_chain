@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import { resolveCircleMovementXZ } from '../../core/dynamic-obstacles.js';
 import { RiggedCharacter } from '../../characters/rigged-character.js';
 import { buildRoadVehicleRoute } from './road-vehicle-route.js';
+import { ActionAreaMarker } from './action-area-marker.js';
 
 const PLAYER_RADIUS = 0.42;
 const INTERIOR_FLOOR_Y = 1.22;
 const EXTERIOR_START_DISTANCE = 28;
 const CITY_POSITION = Object.freeze([-105, 0.04, -237]);
+const DC_UNLOAD_TRIGGER_WORLD = new THREE.Vector3(-241, 1.2, -136.1);
 const EXTERIOR_RETURN_ANCHOR = 'COLD_STORAGE_EXTERIOR_RETURN_MAIN';
 const BACKPACK_POSITION = Object.freeze([0, 0.78, -0.34]);
 const BACKPACK_ROTATION = Object.freeze([0, Math.PI, 0]);
@@ -1138,6 +1140,14 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         this.deliveryRouteNodeIds = [];
         this.deliveryRoute = [];
         this.deliveryRouteMetadata = null;
+        this.unloadMarker = new ActionAreaMarker({
+            root: this.root,
+            name: 'DC_UNLOAD_TRIGGER_MARKER_RUNTIME',
+            worldPosition: DC_UNLOAD_TRIGGER_WORLD,
+            radius: 3,
+            dwellSeconds: 1,
+            color: 0x78d8ff,
+        });
         this.hud.hide();
     }
 
@@ -1238,7 +1248,7 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
             for (let index = 0; index < 4; index += 1) {
                 const actor = this.createActor(`unloader${index + 1}`, {
                     profile: 'worker',
-                    position: exteriorPoint((index - 1.5) * 0.45, -1.4),
+                    position: exteriorPoint((index - 1.5) * 0.45, -3.2),
                     palette: { accent: index % 2 ? 0xf0aa35 : 0x35b8c8 },
                 });
                 actor.root.rotation.y = 0;
@@ -1296,6 +1306,7 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         if (!this.deliveryRoute.at(-1)?.equals(endpoint)) this.deliveryRoute.push(endpoint);
         const actor = this.actors.get('cityDeliveryBoy');
         actor.reset(this.deliveryRoute[0], 0);
+        actor.faceInstant(this.cityLocalPosition());
         actor.riding = true;
         actor.carrying = true;
         this.homeDeliveryPrepared = true;
@@ -1409,8 +1420,13 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
             const actor = this.actors.get('cityDeliveryBoy');
             return actor?.active ? actor.root.getWorldPosition(target) : null;
         }
-        if (!this.props.truck?.visible) return null;
-        return this.props.truck.getWorldPosition(target);
+        if (
+            this.started
+            || !this.enableReceiving
+            || !this.installed
+            || !this.props.truck?.visible
+        ) return null;
+        return this.unloadMarker.getWorldPosition(target);
     }
 
     startUnloader(index, delay = 0) {
@@ -1419,11 +1435,12 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         // Reserve the crate now so several returning workers cannot claim the
         // same final queue entry before any of them reaches the truck.
         const reservedCrate = this.crateQueue.shift();
-        actor.reset(exteriorPoint((index - 1.5) * 0.45, -1.4), 0);
+        const gateX = (index - 1.5) * 0.45;
+        actor.reset(exteriorPoint(gateX, -3.2), 0);
         const truckSide = exteriorPoint(index % 2 ? 1.65 : -1.65, 4.1 - Math.floor(index / 2) * 1.0);
         const sequence = new DCSequence(this, actor, [
             { kind: 'wait', duration: delay },
-            { kind: 'move', path: [exteriorPoint((index - 1.5) * 0.45, 0), truckSide], speed: 1.25 },
+            { kind: 'move', path: [exteriorPoint(gateX, 0.45), truckSide], speed: 1.25 },
             {
                 kind: 'wait', duration: 0.8, pose: 'Work', faceTarget: exteriorPoint(0, 4.5),
                 onEnd: () => {
@@ -1431,7 +1448,12 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
                     actor.carrying = true;
                 },
             },
-            { kind: 'move', path: [exteriorPoint((index - 1.5) * 0.45, 0), exteriorPoint((index - 1.5) * 0.45, -3.4)], speed: 1.16, carrying: true },
+            {
+                kind: 'move',
+                path: [exteriorPoint(gateX, 0.45), exteriorPoint(gateX, -4.15)],
+                speed: 1.16,
+                carrying: true,
+            },
             {
                 kind: 'wait', duration: 0.7, carrying: true,
                 onEnd: () => {
@@ -1464,8 +1486,14 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         if (this.disposed) return;
         if (!this.installed && !this.installAtGate()) return;
         if (this.homeDeliveryReady && !this.homeDeliveryPrepared) this.prepareCityDelivery();
-        const dt = Math.min(Math.max(delta, 0), 0.1) * this.timeScale;
+        const frameDelta = Math.min(Math.max(delta, 0), 0.1);
+        const dt = frameDelta * this.timeScale;
         this.updatePlayerLocal(playerPosition);
+        this.unloadMarker.update(
+            frameDelta,
+            playerPosition,
+            this.enableReceiving && this.installed && !this.started,
+        );
         if (this.autoStart && !this.started && this.localPlayer.length() <= EXTERIOR_START_DISTANCE) this.beginUnloading();
         this.updateSequences(dt);
         this.updateActors(dt);
@@ -1521,6 +1549,7 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
             crateCapacity: 6,
             remainingCrates: this.crateQueue.length,
             completedCrates: this.completedCrates,
+            unloadMarker: this.unloadMarker.getDebugState(),
             deliveryDeparted: this.deliveryDeparted,
             deliveryReachedCity: this.deliveryReachedCity,
             homeDeliveryReady: this.homeDeliveryReady,
@@ -1541,8 +1570,10 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
     }
 
     dispose() {
+        if (this.disposed) return;
         const vehicleSource = this.vehicleSource;
         this.vehicleSource = null;
+        this.unloadMarker.dispose();
         super.dispose();
         disposeObject(vehicleSource);
     }

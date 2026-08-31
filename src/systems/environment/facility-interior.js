@@ -29,8 +29,13 @@ const DEFAULT_CONTRACT = Object.freeze({
     interactionPrefixes: Object.freeze(['MCC_']),
     focusPrefixes: Object.freeze([]),
     screenPrefixes: Object.freeze(['DISPLAY_']),
+    spawnPosition: null,
+    spawnLookAt: null,
     spawnOffset: Object.freeze([0, 0, 0]),
     entryCameraOffset: null,
+    exteriorExitPosition: null,
+    exteriorExitLookAt: null,
+    exteriorExitRequiresCompletedFlow: false,
     exitTriggerPosition: null,
     openPassages: Object.freeze([]),
     hiddenVisualNames: Object.freeze([]),
@@ -543,6 +548,10 @@ export class FacilityInterior {
 
     /** World-space spawn position, or null if the anchor is missing. */
     spawnPosition(target = new THREE.Vector3()) {
+        const exactPosition = this.contract.spawnPosition;
+        if (Array.isArray(exactPosition) && exactPosition.length >= 3) {
+            return target.fromArray(exactPosition);
+        }
         if (!this.spawn) return null;
         this.spawn.updateWorldMatrix(true, false);
         this.spawn.getWorldPosition(target);
@@ -868,6 +877,7 @@ export class FacilityInteriorTransition {
             this.placePlayer(spawn, {
                 id,
                 cameraOffset: interior.contract.entryCameraOffset,
+                lookAt: interior.contract.spawnLookAt,
             });
         }
         else console.warn(`[interior] ${id}: no spawn anchor, player left at current position`);
@@ -903,8 +913,27 @@ export class FacilityInteriorTransition {
             interiorId: id,
             anchorName,
             worldPosition: null,
+            lookAt: null,
+            configuredWorldPosition: null,
+            configuredLookAt: null,
+            configuredExitRequiresCompletedFlow: false,
             capturedAt: Date.now(),
         };
+        const contract = {
+            ...DEFAULT_CONTRACT,
+            ...(this.interiors?.[id]?.contract ?? {}),
+        };
+        if (Array.isArray(contract.exteriorExitPosition) && contract.exteriorExitPosition.length >= 3) {
+            const [x, y, z] = contract.exteriorExitPosition;
+            state.configuredWorldPosition = { x: Number(x), y: Number(y), z: Number(z) };
+            state.configuredExitRequiresCompletedFlow = Boolean(
+                contract.exteriorExitRequiresCompletedFlow,
+            );
+        }
+        if (Array.isArray(contract.exteriorExitLookAt) && contract.exteriorExitLookAt.length >= 3) {
+            const [x, y, z] = contract.exteriorExitLookAt;
+            state.configuredLookAt = { x: Number(x), y: Number(y), z: Number(z) };
+        }
         if (entry?.returnAnchor) {
             entry.returnAnchor.updateWorldMatrix(true, false);
             const position = entry.returnAnchor.getWorldPosition(new THREE.Vector3());
@@ -919,6 +948,10 @@ export class FacilityInteriorTransition {
             };
             state.fallback = 'player-position';
             console.warn(`[interior] ${anchorName} was not available; using the door position for return`);
+        }
+        if (state.configuredWorldPosition && !state.configuredExitRequiresCompletedFlow) {
+            state.worldPosition = { ...state.configuredWorldPosition };
+            state.lookAt = state.configuredLookAt ? { ...state.configuredLookAt } : null;
         }
         return state;
     }

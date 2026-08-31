@@ -13,7 +13,12 @@ const INTERIOR_WORKFLOW_BY_ID = Object.freeze({
 
 const TRANSIT_STATES = Object.freeze({
     mccDispatch: new Set(['horn', 'moving']),
-    mppDispatch: new Set(['moving-road', 'waiting-dc-gate', 'moving-dc-access']),
+    mppDispatch: new Set([
+        'moving-road',
+        'waiting-dc-gate',
+        'moving-dc-forward',
+        'moving-dc-reverse',
+    ]),
 });
 
 export function distanceSquaredXZ(left, right) {

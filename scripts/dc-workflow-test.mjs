@@ -333,6 +333,7 @@ try {
     assert.equal(result.exteriorState.deliveryCurvedLaneRoute, true, 'the courier should follow sampled road curvature');
     assert.equal(result.exteriorState.deliveryLaneOffset, 2.625, 'the courier should stay centred in one left-hand lane');
     assert.equal(result.exteriorState.temperatureControlledTruck, true, 'the DC receiving truck should be a closed reefer');
+    assert.deepEqual(result.exteriorState.unloadMarker.position, [-241, 1.2, -136.1], 'unloading should use the requested three-metre exterior trigger marker');
     assert.equal(result.exteriorState.completedCrates, 6, 'each of the six truck crates should be unloaded exactly once');
     assert.equal(result.exteriorState.remainingCrates, 0, 'no reserved crate should remain in the truck queue');
     assert.equal(result.exteriorState.deliveryReachedCity, true, 'the delivery boy should complete the city route');

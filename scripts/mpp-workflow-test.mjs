@@ -118,7 +118,7 @@ try {
         });
         await exterior.install();
         exterior.startSampling(dispatchVehicle);
-        for (let frame = 0; frame < 120 && !exterior.sampleCollected; frame += 1) {
+        for (let frame = 0; frame < 400 && !exterior.sampleCollected; frame += 1) {
             exterior.update(1 / 60, new THREE.Vector3(4, 0, 0));
         }
         const exteriorState = exterior.getDebugState();
@@ -290,6 +290,9 @@ try {
     });
 
     assert.equal(result.exteriorState.sampleCollected, true, 'the outside technician should collect the tanker sample');
+    assert.equal(result.exteriorState.parking, false, 'sampling should wait for the tanker to finish its curved yard parking route');
+    assert.deepEqual(result.exteriorState.parkingBay, [-151.7, 0.025, 8.5], 'the tanker should use the screenshot-derived wall bay');
+    assert.deepEqual(result.exteriorState.marker.position, [-142.1, 1.2, -5.7], 'MPP receiving should expose the requested three-metre trigger marker');
     assert.equal(result.interiorState.labApproved, true, 'the lab should approve the intake sample');
     assert.equal(result.interiorState.pumpStarted, true, 'the raw-receiving motor should start after approval');
     assert.equal(result.interiorState.packagingComplete, true, 'all packaging cycles should complete');
@@ -369,6 +372,7 @@ try {
     assert.equal(result.dispatchState.vehicleSourceName, 'COLD_REEFER_TRUCK_01_RUNTIME_ROOT');
     assert.equal(result.dispatchState.transportType, 'closed-refrigerated');
     assert.equal(result.dispatchState.temperatureControlled, true);
+    assert.equal(result.dispatchState.parkingManeuver, 'forward-then-reverse', 'the DC approach should stage forward before reversing into the bay');
     assert.equal(result.dispatchState.parkingInsideFacility, true, 'the reefer should start in its authored MPP yard bay');
     assert.equal(result.dispatchState.curvedLaneRoute, true, 'the reefer should follow dense curved samples');
     assert.equal(result.dispatchState.laneOffset, 2.625, 'the reefer should remain in one left-hand lane');

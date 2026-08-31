@@ -93,6 +93,12 @@ export const ASSETS = Object.freeze({
                         'DISPLAY_DC_',
                         'DC_LOGISTICS_COMPUTER_SCREEN',
                     ]),
+                    spawnPosition: Object.freeze([11.5, 2.2, -2.4]),
+                    // Frame the receiving door and the insulated cold-room
+                    // door together instead of looking into a nearby wall.
+                    spawnLookAt: Object.freeze([5.2, 1.6, 1.7]),
+                    exteriorExitPosition: Object.freeze([-226.3, 1.1, -152.1]),
+                    exteriorExitLookAt: Object.freeze([-105, 1.1, -237]),
                     // Keep the player clear of the overlapping exit trigger and
                     // start with the camera looking into the reception hall.
                     spawnOffset: Object.freeze([0, 0, -1]),
@@ -276,6 +282,13 @@ export const ASSETS = Object.freeze({
                     visualColliderNames: Object.freeze([
                         'MCC_LOD0_TEMPERATURE_STATIC',
                     ]),
+                    spawnPosition: Object.freeze([-2.3, 1.6, -2.1]),
+                    spawnLookAt: Object.freeze([4.72, 1.87, -0.18]),
+                    exteriorExitPosition: Object.freeze([37, 1.1, -107]),
+                    exteriorExitLookAt: Object.freeze([24.94, 1.1, -97.11]),
+                    // An early exit still returns to the entry anchor. The
+                    // dispatch-side spawn is reserved for the completed flow.
+                    exteriorExitRequiresCompletedFlow: true,
                     // The authored marker sits only ~1 m inside the front wall.
                     // Step into the room before framing the third-person camera,
                     // otherwise some exterior camera headings start inside it.
@@ -388,6 +401,10 @@ export const ASSETS = Object.freeze({
                     interactionPrefixes: Object.freeze(['INTERACT_MPP_']),
                     focusPrefixes: Object.freeze(['FOCUS_MPP_']),
                     screenPrefixes: Object.freeze(['SCREEN_MPP_']),
+                    spawnPosition: Object.freeze([59.7, 1, 16.7]),
+                    spawnLookAt: Object.freeze([71.25, 1, 30.5]),
+                    exteriorExitPosition: Object.freeze([-134.1, 1, -15.4]),
+                    exteriorExitLookAt: Object.freeze([-217.44, 1, -169.06]),
                     // The old reception proxy is one solid rectangle around an
                     // L-shaped counter. Use the named visible batches below so
                     // collision follows the actual counter and equipment.

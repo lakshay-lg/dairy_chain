@@ -372,14 +372,13 @@ try {
         result.pathValidation.technician2MaxFacingError < 0.08,
         `Technician 2 faced away from the analyzer by ${result.pathValidation.technician2MaxFacingError} radians`,
     );
-    assert.equal(result.processState.dumpMilkLevel, 0.167, 'the approved two-can batch should visibly add one sixth of tank capacity');
-    assert(result.processState.dumpMilkY > 1.3, `dump-tank milk surface did not rise above the tank floor: ${result.processState.dumpMilkY}`);
-    assert.equal(result.processState.dumpMilkVisible, true, 'the filled tank must retain both its milk surface and volume');
+    assert.equal(result.processState.dumpMilkLevel, 0, 'the dump tank should empty immediately after the scripted farmer finishes pouring');
+    assert.equal(result.processState.dumpMilkY, 1.22, 'the emptied dump tank surface should return to its authored floor');
+    assert.equal(result.processState.dumpMilkVisible, false, 'the dump-tank liquid should no longer remain after transfer');
     assert.equal(result.processState.dumpMilkIntegratedVolume, true, 'milk must be one closed 3D volume with an integrated top face');
-    assert(result.processState.dumpMilkVolumeHeight > 0.15, `the filled milk volume is too shallow: ${result.processState.dumpMilkVolumeHeight}`);
     assert.deepEqual(result.processState.dumpMilkFootprint, [5.03, 3.09], 'the milk surface must fit the measured tank opening');
     assert.deepEqual(result.processState.dumpMilkBottomFootprint, [3.59, 2.1], 'the milk volume must taper to the dump-tank floor');
-    assert.equal(result.processState.dumpMilkCapacityCans, 12, 'the tank fill threshold should represent twelve milk cans');
+    assert.equal(result.processState.dumpMilkCapacityCans, 3, 'the scripted farmer’s three cans should reach the transfer threshold');
     assert.equal(result.processState.dumpMilkRippleCount, 3, 'the pour should provide three animated surface ripples');
     assert(
         result.pathValidation.dumpMilkIntermediateSteps >= 4,
@@ -387,16 +386,23 @@ try {
     );
     assert.deepEqual(
         result.pathValidation.completedCycleLevels,
-        [0.167],
-        'the one-shot batch should preserve its final tank level without starting another farmer',
+        [0],
+        'the one-shot batch should complete only after the dump-to-silo transfer has drained the tank',
     );
+    assert.equal(result.processState.collectionTankLevel, 0, 'the dispatch motor should drain the collection tank to the exterior tanker');
+    assert.equal(result.processState.collectionGaugeMounted, true, 'the collection tank should carry an illuminated level gauge');
+    assert.equal(result.processState.collectionTransferComplete, true, 'the chilled dump-to-collection transfer should complete');
+    assert.equal(result.processState.outboundTransferComplete, true, 'MCC completion should require outbound tanker transfer');
+    assert.equal(result.processState.transferStage, 'outbound-complete');
     assert.deepEqual(result.processState.lastCompletedBatch, {
         cycle: 1,
         farmerGender: 'male',
-        containerCount: 2,
+        containerCount: 3,
         sensoryPassed: true,
         analyzerPassed: true,
         approved: true,
+        collectionTransferComplete: true,
+        outboundTransferred: true,
     });
     assert(result.processObstacleCount >= 4, 'staff, supervisor, and chair should expose dynamic blockers');
     assert.equal(result.collision.hit, true, 'swept player collision should detect an NPC blocker');

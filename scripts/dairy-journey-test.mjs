@@ -49,6 +49,19 @@ journey.update(1, player, gate);
 assert.equal(triggers, 1, 'continuous dwell should trigger a major handoff exactly once');
 assert.equal(journey.phase, P.MCC_RUNNING);
 
+const shortGateJourney = new DairyJourneyDirector({ storage: new MemoryStorage(), clock: () => now });
+let shortGateTriggers = 0;
+shortGateJourney.update(1, player, {
+    phase: P.MCC_OBSERVE,
+    id: 'one-second-marker',
+    position: player,
+    radius: 3,
+    dwellSeconds: 1,
+    onTrigger: () => { shortGateTriggers += 1; },
+});
+assert.equal(shortGateTriggers, 1, 'an exterior action marker should override the default dwell with one second');
+assert.equal(shortGateJourney.getState().observation.required, 1);
+
 const restoredDuringRun = new DairyJourneyDirector({ storage, clock: () => now });
 assert.equal(restoredDuringRun.phase, P.MCC_OBSERVE, 'a reload during a running stage should return to its observation gate');
 

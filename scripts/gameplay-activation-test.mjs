@@ -18,7 +18,8 @@ assert.equal(isWithinActivityRadius({ x: 10, z: 10 }, { x: 0, z: 0 }, 15), true)
 assert.equal(isWithinActivityRadius({ x: 16, z: 0 }, { x: 0, z: 0 }, 15), false);
 assert.equal(isTransitWorkflowState('mccDispatch', 'moving'), true);
 assert.equal(isTransitWorkflowState('mccDispatch', 'waiting-player'), false);
-assert.equal(isTransitWorkflowState('mppDispatch', 'moving-dc-access'), true);
+assert.equal(isTransitWorkflowState('mppDispatch', 'moving-dc-forward'), true);
+assert.equal(isTransitWorkflowState('mppDispatch', 'moving-dc-reverse'), true);
 assert.equal(isTransitWorkflowState('mppDispatch', 'arrived'), false);
 assert(GAMEPLAY_ACTIVITY_RADIUS.MPP < 150);
 assert(GAMEPLAY_ACTIVITY_RADIUS.COLD_STORAGE < 150);

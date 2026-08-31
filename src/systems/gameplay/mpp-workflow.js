@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { resolveCircleMovementXZ } from '../../core/dynamic-obstacles.js';
 import { RiggedCharacter } from '../../characters/rigged-character.js';
 import { MCC_DISPATCH_VEHICLE_RUNTIME_NAME } from './mcc-dispatch.js';
+import { ActionAreaMarker } from './action-area-marker.js';
 import {
     buildRoadVehicleRoute,
     sampleCurvedVehicleConnector,
@@ -17,14 +18,13 @@ const DC_GATE = 'COLD_STORAGE_GATE_ENTRY_TRIGGER';
 const DC_RETURN = 'COLD_STORAGE_EXTERIOR_RETURN_MAIN';
 const REEFER_SOURCE_NAME = 'COLD_REEFER_TRUCK_01_RUNTIME_ROOT';
 const INBOUND_TRUCK_NAME = 'MPP_TO_DC_REEFER_RUNTIME';
+const MPP_TANKER_TRIGGER_WORLD = new THREE.Vector3(-142.1, 1.2, -5.7);
+const MPP_TANKER_PARK_WORLD = new THREE.Vector3(-151.7, 0.025, 8.5);
 const _world = new THREE.Vector3();
 const _local = new THREE.Vector3();
 const _target = new THREE.Vector3();
 const _start = new THREE.Vector3();
 const _end = new THREE.Vector3();
-const _parentQuaternion = new THREE.Quaternion();
-const _worldQuaternion = new THREE.Quaternion();
-const _up = new THREE.Vector3(0, 1, 0);
 const NAV_MIN_Y = 0.16;
 const NAV_MAX_Y = 1.9;
 const NAV_SPATIAL_CELL = 2.5;
@@ -1078,6 +1078,18 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
         this.started = false;
         this.sampleCollected = false;
         this.gatePosition = null;
+        this.parkingRoute = [];
+        this.parkingRouteIndex = 0;
+        this.parkingSpeed = 0;
+        this.parking = false;
+        this.marker = new ActionAreaMarker({
+            root: this.root,
+            name: 'MPP_TANKER_TRIGGER_MARKER_RUNTIME',
+            worldPosition: MPP_TANKER_TRIGGER_WORLD,
+            radius: 3,
+            dwellSeconds: 1,
+            color: 0x55e7ce,
+        });
         this.hud.hide();
     }
 
@@ -1109,6 +1121,29 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
     startSampling(vehicle = this.root.getObjectByName(MCC_DISPATCH_VEHICLE_RUNTIME_NAME)) {
         if (this.started || !vehicle?.parent || !this.ready) return false;
         this.started = true;
+        this.parking = true;
+        vehicle.getWorldPosition(_world);
+        const y = _world.y;
+        const worldRoute = sampleCurvedVehicleConnector([
+            _world.clone(),
+            new THREE.Vector3(-138.4, y, -10.1),
+            new THREE.Vector3(-140.5, y, -4.8),
+            new THREE.Vector3(-145.8, y, 0.8),
+            new THREE.Vector3(MPP_TANKER_PARK_WORLD.x, y, MPP_TANKER_PARK_WORLD.z),
+        ]);
+        this.parkingRoute = worldRoute.map((pointOnRoute) => this.root.worldToLocal(pointOnRoute.clone()));
+        this.parkingRouteIndex = Math.min(1, Math.max(0, this.parkingRoute.length - 1));
+        this.parkingSpeed = 0;
+        vehicle.userData.mppParkingBay = 'screenshot-reference-wall-bay';
+        this.setStatus(
+            'MPP TANKER PARKING',
+            'The temperature-controlled tanker is turning through the gate and parking beside the receiving wall.',
+        );
+        return true;
+    }
+
+    startTechnicianSampling(vehicle) {
+        if (!vehicle?.parent || !this.ready) return false;
         vehicle.getWorldPosition(_world);
         const vehiclePosition = this.root.worldToLocal(_world.clone());
         const actor = this.actors.get('outsideLabTechnician');
@@ -1140,23 +1175,77 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
         return true;
     }
 
+    moveParkingVehicle(vehicle, target, delta) {
+        const dx = target.x - vehicle.position.x;
+        const dz = target.z - vehicle.position.z;
+        const distance = Math.hypot(dx, dz);
+        if (distance <= 0.28) return true;
+        const heading = Math.atan2(dx, dz);
+        vehicle.rotation.y = dampAngle(vehicle.rotation.y, heading, 4.8, delta);
+        this.parkingSpeed += (3.5 - this.parkingSpeed) * (1 - Math.exp(-1.8 * delta));
+        const step = Math.min(distance, this.parkingSpeed * delta);
+        vehicle.position.x += dx / distance * step;
+        vehicle.position.y += (target.y - vehicle.position.y) * Math.min(1, delta * 4);
+        vehicle.position.z += dz / distance * step;
+        return distance <= step + 0.28;
+    }
+
+    updateParking(delta, vehicle) {
+        const target = this.parkingRoute[this.parkingRouteIndex];
+        if (!target) {
+            this.parking = false;
+            this.parkingSpeed = 0;
+            this.startTechnicianSampling(vehicle);
+            return;
+        }
+        if (this.moveParkingVehicle(vehicle, target, delta)) {
+            vehicle.position.copy(target);
+            this.parkingRouteIndex += 1;
+        }
+    }
+
+    hideAuthoredTankers() {
+        this.root.traverse((object) => {
+            if (
+                object !== this.root.getObjectByName(MCC_DISPATCH_VEHICLE_RUNTIME_NAME)
+                && object.name === 'MPP_TANKER_01'
+            ) {
+                object.visible = false;
+                object.userData.replacedByJourneyDispatch = true;
+            }
+        });
+    }
+
     getObservationTarget(target = new THREE.Vector3()) {
-        const vehicle = this.root.getObjectByName(MCC_DISPATCH_VEHICLE_RUNTIME_NAME);
-        if (vehicle?.parent) return vehicle.getWorldPosition(target);
-        if (!this.gatePosition) return null;
-        this.root.updateWorldMatrix(true, false);
-        return this.root.localToWorld(target.copy(this.gatePosition));
+        if (
+            this.started
+            || !this.ready
+            || this.getMccDispatchState?.()?.state !== 'arrived'
+            || !this.root.getObjectByName(MCC_DISPATCH_VEHICLE_RUNTIME_NAME)?.parent
+        ) return null;
+        return this.marker.getWorldPosition(target);
     }
 
     update(delta, playerPosition) {
         if (this.disposed) return;
-        const dt = Math.min(Math.max(delta, 0), 0.1) * this.timeScale;
+        const frameDelta = Math.min(Math.max(delta, 0), 0.1);
+        const dt = frameDelta * this.timeScale;
         if (!this.installed) {
             void this.install();
             return;
         }
+        const vehicle = this.root.getObjectByName(MCC_DISPATCH_VEHICLE_RUNTIME_NAME);
+        const readyForTrigger = Boolean(
+            !this.started
+            && vehicle?.parent
+            && this.getMccDispatchState?.()?.state === 'arrived',
+        );
+        this.marker.update(frameDelta, playerPosition, readyForTrigger);
+        this.hideAuthoredTankers();
+        if (this.parking && vehicle?.parent) {
+            this.updateParking(dt, vehicle);
+        }
         if (this.autoStart && !this.started && this.getMccDispatchState?.()?.state === 'arrived') {
-            const vehicle = this.root.getObjectByName(MCC_DISPATCH_VEHICLE_RUNTIME_NAME);
             if (vehicle) {
                 vehicle.getWorldPosition(_world);
                 if (_world.distanceTo(playerPosition) <= EXTERIOR_START_DISTANCE) this.startSampling(vehicle);
@@ -1173,9 +1262,20 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
             installed: this.installed,
             started: this.started,
             sampleCollected: this.sampleCollected,
+            parking: this.parking,
+            parkingRoutePointCount: this.parkingRoute.length,
+            parkingRouteIndex: this.parkingRouteIndex,
+            parkingBay: MPP_TANKER_PARK_WORLD.toArray(),
+            marker: this.marker.getDebugState(),
             status: { ...this.status },
             actors: this.actorDebug(),
         };
+    }
+
+    dispose() {
+        if (this.disposed) return;
+        this.marker.dispose();
+        super.dispose();
     }
 }
 
@@ -2038,18 +2138,22 @@ export class MPPDispatchDirector {
         this.hiddenAuthoredReefer = authored;
     }
 
-    faceTarget(target, delta) {
+    faceTarget(target, delta, reverse = false) {
         if (!this.truck) return;
-        const heading = Math.atan2(target.x - this.truck.position.x, target.z - this.truck.position.z);
+        const direction = reverse ? -1 : 1;
+        const heading = Math.atan2(
+            (target.x - this.truck.position.x) * direction,
+            (target.z - this.truck.position.z) * direction,
+        );
         this.truck.rotation.y = dampAngle(this.truck.rotation.y, heading, 4.5, delta);
     }
 
-    moveToward(target, delta, maxSpeed = 5.2) {
+    moveToward(target, delta, maxSpeed = 5.2, { reverse = false } = {}) {
         const dx = target.x - this.truck.position.x;
         const dz = target.z - this.truck.position.z;
         const distance = Math.hypot(dx, dz);
         if (distance < 0.8) return true;
-        this.faceTarget(target, delta);
+        this.faceTarget(target, delta, reverse);
         this.speed += (maxSpeed - this.speed) * (1 - Math.exp(-1.3 * delta));
         const step = Math.min(distance, this.speed * delta);
         const amount = step / distance;
@@ -2080,15 +2184,16 @@ export class MPPDispatchDirector {
         const outward = _end.clone().sub(_start).setY(0).normalize();
         const targetWorld = _start.clone().addScaledVector(outward, 5);
         const targetLocal = root.worldToLocal(targetWorld);
-        return { targetLocal, outward };
+        // Stage farther outside the facility. At this point the cab faces away
+        // from the gate; reverse travel then brings the rear doors toward the
+        // receiving bay without ever flipping the chassis quaternion.
+        const forwardWorld = targetWorld.clone().addScaledVector(outward, 7);
+        const forwardTargetLocal = root.worldToLocal(forwardWorld);
+        return { targetLocal, forwardTargetLocal, outward };
     }
 
-    finishAtColdGate(root, targetData) {
+    finishAtColdGate() {
         this.truck.name = INBOUND_TRUCK_NAME;
-        const heading = Math.atan2(targetData.outward.x, targetData.outward.z);
-        _worldQuaternion.setFromAxisAngle(_up, heading);
-        root.getWorldQuaternion(_parentQuaternion).invert();
-        this.truck.quaternion.copy(_parentQuaternion.multiply(_worldQuaternion));
         this.speed = 0;
         this.state = 'arrived';
         this.hud.show('REEFER ARRIVED AT DC', 'Approach the Distribution Center gate to begin unloading and delivery fulfilment.');
@@ -2132,13 +2237,33 @@ export class MPPDispatchDirector {
         if (this.state === 'waiting-dc-gate') {
             const targetData = this.coldGateTarget(root);
             if (!targetData) return;
-            this.state = 'moving-dc-access';
+            this.state = 'moving-dc-forward';
             this.dcTarget = targetData;
+            this.hud.show(
+                'DC DOCKING MANEUVER',
+                'The reefer is pulling forward to align its rear doors with the receiving bay.',
+            );
             return;
         }
-        if (this.state === 'moving-dc-access' && this.moveToward(this.dcTarget.targetLocal, dt, 4.5)) {
+        if (
+            this.state === 'moving-dc-forward'
+            && this.moveToward(this.dcTarget.forwardTargetLocal, dt, 3.8)
+        ) {
+            this.truck.position.copy(this.dcTarget.forwardTargetLocal);
+            this.speed = 0;
+            this.state = 'moving-dc-reverse';
+            this.hud.show(
+                'REEFER REVERSING',
+                'The truck is reversing cleanly into the existing Cold Storage dock position.',
+            );
+            return;
+        }
+        if (
+            this.state === 'moving-dc-reverse'
+            && this.moveToward(this.dcTarget.targetLocal, dt, 2.3, { reverse: true })
+        ) {
             this.truck.position.copy(this.dcTarget.targetLocal);
-            this.finishAtColdGate(root, this.dcTarget);
+            this.finishAtColdGate();
         }
     }
 
@@ -2189,6 +2314,8 @@ export class MPPDispatchDirector {
             laneOffset: Number((this.routeMetadata?.laneOffset ?? 0).toFixed(3)),
             bridgeSampleCount: this.routeMetadata?.bridgeSampleCount ?? 0,
             maximumRouteElevation: Number((this.routeMetadata?.maximumElevation ?? 0).toFixed(3)),
+            parkingManeuver: 'forward-then-reverse',
+            reverseGearActive: this.state === 'moving-dc-reverse',
         };
     }
 
