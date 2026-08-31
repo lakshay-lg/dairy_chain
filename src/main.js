@@ -1890,10 +1890,43 @@ function createDcJourneyExterior({ enableReceiving, incomingTruckName = null } =
 function syncExteriorJourneyDirectors() {
     if (!currentBgScene || interiorTransition?.state !== 'exterior') return;
     let phase = dairyJourneyDirector.restoreCheckpoint();
-    if (phase === JOURNEY.MCC_COMPLETE) {
-        phase = dairyJourneyDirector.setPhase(JOURNEY.TANKER_OBSERVE);
+    const completed = new Set(dairyJourneyDirector.getState().completed);
+    const recoverableMccPhase = [
+        JOURNEY.MCC_OBSERVE,
+        JOURNEY.MCC_RUNNING,
+        JOURNEY.MCC_COMPLETE,
+    ].includes(phase);
+    if (phase === JOURNEY.MCC_COMPLETE || (recoverableMccPhase && completed.has('mcc'))) {
+        phase = dairyJourneyDirector.setPhase(JOURNEY.TANKER_OBSERVE, { completeChapter: 'mcc' });
+    }
+    // A facility reload can roll a transient interior phase back to its entry
+    // checkpoint. Completed chapters are stronger evidence than that rollback:
+    // recover the next exterior handoff instead of asking the player to repeat
+    // an already-finished production run.
+    const recoverableMppPhase = [
+        JOURNEY.MPP_RECEIVING_OBSERVE,
+        JOURNEY.MPP_SAMPLING,
+        JOURNEY.MPP_ENTRY_READY,
+        JOURNEY.MPP_INTAKE_OBSERVE,
+        JOURNEY.MPP_INTAKE_RUNNING,
+        JOURNEY.MPP_PACKAGING_OBSERVE,
+        JOURNEY.MPP_PACKAGING_RUNNING,
+        JOURNEY.MPP_COMPLETE,
+    ].includes(phase);
+    if (recoverableMppPhase && (mppPackagingComplete || completed.has('mpp'))) {
+        phase = dairyJourneyDirector.setPhase(JOURNEY.FLATBED_OBSERVE, { completeChapter: 'mpp' });
     } else if (phase === JOURNEY.MPP_COMPLETE) {
-        phase = dairyJourneyDirector.setPhase(JOURNEY.FLATBED_OBSERVE);
+        phase = dairyJourneyDirector.setPhase(JOURNEY.FLATBED_OBSERVE, { completeChapter: 'mpp' });
+    }
+    const recoverableDcPhase = [
+        JOURNEY.DC_ENTRY_READY,
+        JOURNEY.DC_RECEIVING_OBSERVE,
+        JOURNEY.DC_RECEIVING,
+        JOURNEY.DC_ORDER_OBSERVE,
+        JOURNEY.DC_ORDER,
+    ].includes(phase);
+    if (recoverableDcPhase && completed.has('dc')) {
+        phase = dairyJourneyDirector.setPhase(JOURNEY.HOME_DELIVERY_OBSERVE, { completeChapter: 'dc' });
     }
     if (phase === JOURNEY.TANKER_OBSERVE || phase === JOURNEY.TANKER_TRANSIT) {
         createMccJourneyDispatch();
@@ -3194,15 +3227,43 @@ interiorTransition = new FacilityInteriorTransition({
                 rewardExperience?.handleFacilityExit(activeId, completionEvidence);
             }
             if (activeId === 'mccInterior') {
-                if (Number(mccState?.completedCycles) >= 1 && dairyJourneyDirector.phase === JOURNEY.MCC_COMPLETE) {
-                    dairyJourneyDirector.setPhase(JOURNEY.TANKER_OBSERVE);
+                const recoverableMccPhase = [
+                    JOURNEY.MCC_OBSERVE,
+                    JOURNEY.MCC_RUNNING,
+                    JOURNEY.MCC_COMPLETE,
+                ].includes(dairyJourneyDirector.phase);
+                if (
+                    recoverableMccPhase && (
+                        dairyJourneyDirector.phase === JOURNEY.MCC_COMPLETE ||
+                        Number(mccState?.completedCycles) >= 1
+                    )
+                ) {
+                    dairyJourneyDirector.setPhase(JOURNEY.TANKER_OBSERVE, { completeChapter: 'mcc' });
                 }
             }
             if (activeId === 'mppInterior') {
-                mppPackagingComplete = mppPackagingComplete
-                    || Boolean(mppState?.packagingComplete);
-                if (mppPackagingComplete && dairyJourneyDirector.phase === JOURNEY.MPP_COMPLETE) {
-                    dairyJourneyDirector.setPhase(JOURNEY.FLATBED_OBSERVE);
+                const targetCrates = Math.max(1, Number(mppState?.targetCrates) || 10);
+                const processingFinished =
+                    dairyJourneyDirector.phase === JOURNEY.MPP_COMPLETE ||
+                    Boolean(mppState?.packagingComplete) ||
+                    Number(mppState?.cratesFilled) >= targetCrates;
+                mppPackagingComplete = mppPackagingComplete || processingFinished;
+                if (processingFinished) {
+                    dairyJourneyDirector.setPhase(JOURNEY.FLATBED_OBSERVE, { completeChapter: 'mpp' });
+                }
+            }
+            if (activeId === 'coldStorageInterior') {
+                const recoverableDcPhase = [
+                    JOURNEY.DC_ENTRY_READY,
+                    JOURNEY.DC_RECEIVING_OBSERVE,
+                    JOURNEY.DC_RECEIVING,
+                    JOURNEY.DC_ORDER_OBSERVE,
+                    JOURNEY.DC_ORDER,
+                ].includes(dairyJourneyDirector.phase);
+                const orderFinished =
+                    Number(dcState?.completedDeliveryCycles) >= 1;
+                if (recoverableDcPhase && orderFinished) {
+                    dairyJourneyDirector.setPhase(JOURNEY.HOME_DELIVERY_OBSERVE, { completeChapter: 'dc' });
                 }
             }
             mccProcessDirector?.dispose();
