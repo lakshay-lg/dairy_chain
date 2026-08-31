@@ -292,8 +292,27 @@ try {
         );
 
         const environment = new THREE.Group();
+        const roadNetwork = {
+            opts: { width: 10.5, lanes: 2, bridgeH: 3.5 },
+            graph: {
+                nodes: [
+                    [4, 24.94, -97.11],
+                    [5, 5.74, -61.66],
+                    [6, -33.15, -26.08],
+                    [7, -87.08, -15.32],
+                    [8, -159.11, -35.75],
+                ].map(([id, x, z]) => ({ id, pos: new THREE.Vector3(x, 0.025, z) })),
+                edges: [
+                    { a: 4, b: 5, style: 'curved', bridge: false },
+                    { a: 5, b: 6, style: 'curved', bridge: false },
+                    { a: 6, b: 7, style: 'curved', bridge: false },
+                    { a: 7, b: 8, style: 'curved', bridge: false },
+                ],
+            },
+        };
         const dispatch = new MCCDispatchDirector({
             getEnvironmentRoot: () => environment,
+            getRoadNetwork: () => roadNetwork,
             loader: new GLTFLoader(),
             vehicleAssetUrl: '/public/assets/models/facilities/mpp_exterior_vehicles.glb',
             hud: hud(),
@@ -389,7 +408,10 @@ try {
     assert.equal(result.parkedState.loadedFromVehicleAsset, true, 'MCC dispatch must load the tanker independently from the vehicle GLB');
     assert.equal(result.parkedState.state, 'waiting-player', 'proximity alone must not dispatch the parked tanker');
     assert.equal(result.departureStarted, true, 'the explicit journey handoff should dispatch the parked tanker');
-    assert.deepEqual(result.parkedState.position, [24.94, 0.03, -97.11], 'the tanker must already be parked on the road when MCC dispatch arms');
+    assert.equal(result.parkedState.curvedLaneRoute, true, 'the tanker should use dense curved road samples');
+    assert.equal(result.parkedState.laneOffset, 2.625, 'the tanker should be centred in one left-hand lane');
+    assert.equal(result.parkedState.temperatureControlled, true, 'the MCC tanker should be marked as temperature controlled');
+    assert(result.parkedState.routePointCount > 20, 'the tanker route should not be a handful of straight node-to-node segments');
     assert.equal(result.parkedState.routeIndex, 1, 'departure should skip the old inside-to-road waypoint');
     assert.equal(result.dispatchState.state, 'arrived', 'the tanker should complete its route to the MPP');
     assert.equal(result.dispatchState.routeIndex, result.dispatchState.routePointCount, 'the complete dispatch route should be consumed');

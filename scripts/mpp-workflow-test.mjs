@@ -204,6 +204,8 @@ try {
         const dcReturn = namedGroup('COLD_STORAGE_EXTERIOR_RETURN_MAIN', [-220, 0, -165]);
         exteriorRoot.add(dcGate, dcReturn);
         const propSource = new THREE.Group();
+        const reeferSource = namedGroup('COLD_REEFER_TRUCK_01_RUNTIME_ROOT', [28.521, 0, -10.037]);
+        propSource.add(reeferSource);
         const truckSource = namedGroup('DC_PROP_FLATBED_TRUCK__ROOT');
         for (let row = 1; row <= 3; row += 1) {
             for (let side = 1; side <= 2; side += 1) {
@@ -215,6 +217,7 @@ try {
         propSource.add(namedGroup('DC_PROP_DELIVERY_BAG__ROOT'));
         const fakeLoader = { loadAsync: async () => ({ scene: propSource }) };
         const roadNetwork = {
+            opts: { width: 10.5, lanes: 2, bridgeH: 3.5 },
             graph: {
                 nodes: [
                     { id: 7, pos: new THREE.Vector3(0, 0, 0) },
@@ -225,7 +228,7 @@ try {
                 edges: [
                     { a: 7, b: 8 },
                     { a: 8, b: 9 },
-                    { a: 9, b: 12 },
+                    { a: 9, b: 12, style: 'curved', bridge: true },
                 ],
             },
         };
@@ -234,6 +237,7 @@ try {
             getRoadNetwork: () => roadNetwork,
             loader: fakeLoader,
             propAssetUrl: 'test://dc-props',
+            vehicleAssetUrl: 'test://mpp-vehicles',
             hud: hud(),
             timeScale: 60,
             characterFactory,
@@ -242,7 +246,7 @@ try {
         dispatch.update(1 / 60, new THREE.Vector3(0, 0, 0));
         dispatch.beginDeparture();
         let dispatchFrames = 0;
-        for (; dispatchFrames < 180 && dispatch.state !== 'arrived'; dispatchFrames += 1) {
+        for (; dispatchFrames < 800 && dispatch.state !== 'arrived'; dispatchFrames += 1) {
             dispatch.update(1 / 60, new THREE.Vector3(0, 0, 0));
         }
         const dispatchState = dispatch.getDebugState();
@@ -360,13 +364,21 @@ try {
     assert.equal(result.actualInteriorState.completedCrates, 10, 'the authored MPP interior should rack ten filled crates');
     assert.equal(result.actualInteriorState.failedRouteCount, 0, 'the authored MPP geometry should provide a route for every NPC move');
     assert(result.actualInteriorState.minimumActorClearance >= -0.001, 'NPCs should not overlap in the authored MPP interior');
-    assert.equal(result.dispatchState.state, 'arrived', 'the flatbed should reach the DC gate');
-    assert.equal(result.dispatchState.roadConstrained, true, 'the flatbed should use the road graph');
-    assert.equal(result.dispatchState.crateCount, 6, 'the flatbed should carry six crates');
-    assert.equal(result.dispatchState.transportationWorkerCount, 1, 'the flatbed should have one transport driver');
-    assert.equal(result.dcState.adoptedIncomingTruck, true, 'DC should adopt the incoming MPP flatbed');
-    assert.equal(result.sameTruck, true, 'DC must not replace the MPP flatbed with a duplicate');
-    assert.equal(result.adoptedCrates, 6, 'DC should inherit all six crates from the same flatbed');
+    assert.equal(result.dispatchState.state, 'arrived', 'the refrigerated truck should reach the DC gate');
+    assert.equal(result.dispatchState.roadConstrained, true, 'the reefer should use the road graph');
+    assert.equal(result.dispatchState.vehicleSourceName, 'COLD_REEFER_TRUCK_01_RUNTIME_ROOT');
+    assert.equal(result.dispatchState.transportType, 'closed-refrigerated');
+    assert.equal(result.dispatchState.temperatureControlled, true);
+    assert.equal(result.dispatchState.parkingInsideFacility, true, 'the reefer should start in its authored MPP yard bay');
+    assert.equal(result.dispatchState.curvedLaneRoute, true, 'the reefer should follow dense curved samples');
+    assert.equal(result.dispatchState.laneOffset, 2.625, 'the reefer should remain in one left-hand lane');
+    assert(result.dispatchState.bridgeSampleCount > 0, 'the reefer route should rise over the authored bridge');
+    assert(result.dispatchState.maximumRouteElevation >= 3.5, 'the reefer should reach the bridge deck elevation');
+    assert.equal(result.dispatchState.crateCount, 6, 'the reefer should carry six sealed containers');
+    assert.equal(result.dispatchState.transportationWorkerCount, 1, 'the reefer should have one transport driver');
+    assert.equal(result.dcState.adoptedIncomingTruck, true, 'DC should adopt the incoming MPP reefer');
+    assert.equal(result.sameTruck, true, 'DC must not replace the MPP reefer with a duplicate');
+    assert.equal(result.adoptedCrates, 6, 'DC should inherit all six sealed containers from the same reefer');
 
     console.log('MPP workflow test passed:', {
         interiorFrames: result.interiorFrames,

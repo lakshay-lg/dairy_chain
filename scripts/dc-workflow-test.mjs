@@ -210,6 +210,7 @@ try {
             { id: 102, pos: new THREE.Vector3(-105, 0.04, -237) },
         ];
         const roadNetwork = {
+            opts: { width: 10.5, lanes: 2, bridgeH: 3.5 },
             graph: {
                 nodes: roadNodes,
                 edges: [
@@ -223,6 +224,7 @@ try {
             root: exteriorRoot,
             loader: new GLTFLoader(),
             propAssetUrl: '/public/assets/models/props/dc_workflow_props.glb',
+            vehicleAssetUrl: '/public/assets/models/facilities/mpp_exterior_vehicles.glb',
             hud: hud(),
             timeScale: 60,
             getRoadNetwork: () => roadNetwork,
@@ -328,6 +330,9 @@ try {
     assert.equal(result.exteriorState.deliveryBackpackAttached, true, 'the city courier should wear the bag on his back');
     assert.equal(result.exteriorState.roadConstrainedDelivery, true, 'the delivery route should come from the authored road graph');
     assert.deepEqual(result.exteriorState.deliveryRouteNodeIds, [100, 101, 102], 'the courier should follow the connected road nodes in order');
+    assert.equal(result.exteriorState.deliveryCurvedLaneRoute, true, 'the courier should follow sampled road curvature');
+    assert.equal(result.exteriorState.deliveryLaneOffset, 2.625, 'the courier should stay centred in one left-hand lane');
+    assert.equal(result.exteriorState.temperatureControlledTruck, true, 'the DC receiving truck should be a closed reefer');
     assert.equal(result.exteriorState.completedCrates, 6, 'each of the six truck crates should be unloaded exactly once');
     assert.equal(result.exteriorState.remainingCrates, 0, 'no reserved crate should remain in the truck queue');
     assert.equal(result.exteriorState.deliveryReachedCity, true, 'the delivery boy should complete the city route');
@@ -343,7 +348,7 @@ try {
         ) < 4,
         'the visible handoff must remain at the city endpoint',
     );
-    assert.equal(result.installedTruck, true, 'the flatbed should be attached to the exterior gate workflow');
+    assert.equal(result.installedTruck, true, 'the refrigerated truck should be attached to the exterior gate workflow');
     assert(result.messageCount > 0, 'workflow stages should produce status updates');
     assert.equal(failures.length, 0, failures.join('\n'));
 

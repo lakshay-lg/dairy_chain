@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { resolveCircleMovementXZ } from '../../core/dynamic-obstacles.js';
 import { RiggedCharacter } from '../../characters/rigged-character.js';
+import { buildRoadVehicleRoute } from './road-vehicle-route.js';
 
 const PLAYER_RADIUS = 0.42;
 const INTERIOR_FLOOR_Y = 1.22;
@@ -11,6 +12,7 @@ const BACKPACK_POSITION = Object.freeze([0, 0.78, -0.34]);
 const BACKPACK_ROTATION = Object.freeze([0, Math.PI, 0]);
 const STORAGE_BOX_SCALE = Object.freeze([0.93, 0.92, 0.94]);
 const INTERIOR_STORAGE_BOX_TEMPLATE = 'DC_INVENTORY_CRATE_01';
+const REFRIGERATED_TRUCK_TEMPLATE = 'COLD_REEFER_TRUCK_01_RUNTIME_ROOT';
 const INTERIOR_COLLIDER_NAMES = Object.freeze([
     'COLLIDER_DC_LOGISTICS_DESK_BACK',
     'COLLIDER_DC_LOGISTICS_DESK_RETURN',
@@ -190,73 +192,6 @@ function segmentIntersectsExpandedBoxXZ(start, end, box, radius) {
         far >= 0 && near <= 1;
 }
 
-function nearestRoadNode(graph, position) {
-    let nearest = null;
-    let nearestDistance = Infinity;
-    for (const node of graph?.nodes ?? []) {
-        const dx = node.pos.x - position.x;
-        const dz = node.pos.z - position.z;
-        const distance = dx * dx + dz * dz;
-        if (distance >= nearestDistance) continue;
-        nearest = node;
-        nearestDistance = distance;
-    }
-    return nearest;
-}
-
-function shortestRoadNodePath(network, start, end) {
-    const graph = network?.graph ?? network;
-    if (!graph?.nodes?.length || !graph?.edges?.length) return null;
-    const source = nearestRoadNode(graph, start);
-    const destination = nearestRoadNode(graph, end);
-    if (!source || !destination) return null;
-
-    const adjacency = new Map(graph.nodes.map((node) => [node.id, []]));
-    for (const edge of graph.edges) {
-        const a = graph.nodes.find((node) => node.id === edge.a);
-        const b = graph.nodes.find((node) => node.id === edge.b);
-        if (!a || !b) continue;
-        const weight = Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z);
-        adjacency.get(a.id)?.push({ id: b.id, weight });
-        adjacency.get(b.id)?.push({ id: a.id, weight });
-    }
-
-    const distance = new Map(graph.nodes.map((node) => [node.id, Infinity]));
-    const previous = new Map();
-    const remaining = new Set(graph.nodes.map((node) => node.id));
-    distance.set(source.id, 0);
-    while (remaining.size) {
-        let current = null;
-        let best = Infinity;
-        for (const id of remaining) {
-            const value = distance.get(id) ?? Infinity;
-            if (value < best) {
-                current = id;
-                best = value;
-            }
-        }
-        if (current == null || best === Infinity) break;
-        remaining.delete(current);
-        if (current === destination.id) break;
-        for (const neighbour of adjacency.get(current) ?? []) {
-            if (!remaining.has(neighbour.id)) continue;
-            const candidate = best + neighbour.weight;
-            if (candidate >= (distance.get(neighbour.id) ?? Infinity)) continue;
-            distance.set(neighbour.id, candidate);
-            previous.set(neighbour.id, current);
-        }
-    }
-    if (source.id !== destination.id && !previous.has(destination.id)) return null;
-
-    const ids = [destination.id];
-    while (ids[0] !== source.id) ids.unshift(previous.get(ids[0]));
-    const byId = new Map(graph.nodes.map((node) => [node.id, node]));
-    return {
-        ids,
-        points: ids.map((id) => byId.get(id).pos.clone()),
-    };
-}
-
 function cylinderBetween(start, end, radius, material, radialSegments = 8) {
     const direction = end.clone().sub(start);
     const length = direction.length();
@@ -424,9 +359,10 @@ class DCActor {
         }
         this.faceTowards(target, delta);
         const step = Math.min(distance, speed * delta);
+        const amount = step / distance;
         _target.set(
             this.root.position.x + dx / distance * step,
-            target.y,
+            this.root.position.y + (target.y - this.root.position.y) * amount,
             this.root.position.z + dz / distance * step,
         );
         if (!this.director.canActorMove(this, _target)) {
@@ -1165,6 +1101,7 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         onHomeArrival = null,
         onHomeHandoffComplete = null,
         getRoadNetwork = null,
+        vehicleAssetUrl = null,
         incomingTruckName = null,
         autoStart = false,
         enableReceiving = true,
@@ -1177,6 +1114,8 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         this.onHomeArrival = onHomeArrival;
         this.onHomeHandoffComplete = onHomeHandoffComplete;
         this.getRoadNetwork = getRoadNetwork;
+        this.vehicleAssetUrl = vehicleAssetUrl;
+        this.vehicleSource = null;
         this.incomingTruckName = incomingTruckName;
         this.autoStart = autoStart;
         this.enableReceiving = enableReceiving;
@@ -1198,14 +1137,19 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         this.gate = null;
         this.deliveryRouteNodeIds = [];
         this.deliveryRoute = [];
+        this.deliveryRouteMetadata = null;
         this.hud.hide();
     }
 
     async init() {
         try {
-            const gltf = await this.loader.loadAsync(this.propAssetUrl);
+            const [gltf, vehicleGltf] = await Promise.all([
+                this.loader.loadAsync(this.propAssetUrl),
+                this.vehicleAssetUrl ? this.loader.loadAsync(this.vehicleAssetUrl) : Promise.resolve(null),
+            ]);
             if (this.disposed) return false;
             this.source = gltf.scene;
+            this.vehicleSource = vehicleGltf?.scene ?? null;
             return true;
         } catch (error) {
             console.error('[dc-workflow] failed to load exterior workflow props', error);
@@ -1256,16 +1200,37 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
                 this.adoptedIncomingTruck = true;
                 this.crateQueue.push(...incomingCrates);
             } else {
-                truck = this.addProp('truck', PROP_NAMES.truck, exteriorPoint(0, 5.0));
+                const refrigeratedTemplate = this.vehicleSource?.getObjectByName(REFRIGERATED_TRUCK_TEMPLATE);
+                if (refrigeratedTemplate) {
+                    truck = cloneProp(
+                        this.vehicleSource,
+                        REFRIGERATED_TRUCK_TEMPLATE,
+                        'DC_RUNTIME_refrigeratedTruck',
+                    );
+                    truck.position.copy(exteriorPoint(0, 5.0));
+                    this.group.add(truck);
+                    this.props.truck = truck;
+                } else {
+                    truck = this.addProp('truck', PROP_NAMES.truck, exteriorPoint(0, 5.0));
+                }
+                truck.userData.transportType = refrigeratedTemplate ? 'closed-refrigerated' : 'legacy-fallback';
+                truck.userData.temperatureControlled = Boolean(refrigeratedTemplate);
                 for (let index = 0; index < 6; index += 1) {
                     const crate = this.addProp(`truckCrate${index + 1}`, PROP_NAMES.crate);
                     const row = Math.floor(index / 2) + 1;
                     const side = index % 2 + 1;
-                    const slot = truck.getObjectByName(`DC_TRUCK_CRATE_SLOT_${row}_${side}`);
-                    if (!slot) throw new Error(`[dc-workflow] truck slot ${row}_${side} is missing`);
+                    let slot = truck.getObjectByName(`DC_TRUCK_CRATE_SLOT_${row}_${side}`);
+                    if (!slot && refrigeratedTemplate) {
+                        slot = new THREE.Group();
+                        slot.name = `DC_TRUCK_CRATE_SLOT_${row}_${side}`;
+                        slot.position.set(side === 1 ? -0.62 : 0.62, 1.05, -0.75 - row * 0.92);
+                        truck.add(slot);
+                    }
+                    if (!slot) throw new Error(`[dc-workflow] truck cargo slot ${row}_${side} is missing`);
                     slot.add(crate);
                     crate.position.set(0, 0, 0);
                     crate.rotation.set(0, 0, 0);
+                    if (refrigeratedTemplate) crate.visible = false;
                     this.crateQueue.push(crate);
                 }
             }
@@ -1317,10 +1282,11 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         this.gate.getWorldPosition(_start);
         this.root.worldToLocal(_start);
         _end.fromArray(CITY_POSITION);
-        const roadPath = shortestRoadNodePath(network, _start, _end);
+        const roadPath = buildRoadVehicleRoute(network, _start, _end);
         if (!roadPath?.points?.length) return false;
 
         this.deliveryRouteNodeIds = [...roadPath.ids];
+        this.deliveryRouteMetadata = roadPath;
         this.deliveryRoute = roadPath.points.map((roadPoint) => {
             _world.copy(roadPoint);
             this.root.localToWorld(_world);
@@ -1479,7 +1445,7 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
             if (this.crateQueue.length) this.startUnloader(index, 1.2);
             else if (this.completedCrates >= 6 && !this.unloadingNotified) {
                 this.unloadingNotified = true;
-                this.setStatus('DC UNLOADING COMPLETE', 'All six filled crates have moved from the flatbed into cold storage.');
+                this.setStatus('DC UNLOADING COMPLETE', 'All six sealed containers have moved from the refrigerated truck into cold storage.');
                 this.onUnloadingComplete?.();
             }
         });
@@ -1489,7 +1455,7 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
     beginUnloading() {
         if (!this.enableReceiving || !this.installed || this.started) return false;
         this.started = true;
-        this.setStatus('DC OUTSIDE • UNLOADING', 'Four workers are collecting filled crates from the flatbed one by one.');
+        this.setStatus('DC OUTSIDE • UNLOADING', 'Four workers are collecting sealed dairy containers from the refrigerated truck.');
         for (let index = 0; index < 4; index += 1) this.startUnloader(index, index * 1.35);
         return true;
     }
@@ -1509,7 +1475,7 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         const obstacles = super.getDynamicObstacles();
         if (this.installed && this.props.truck?.visible) {
             this.props.truck.getWorldPosition(_world);
-            obstacles.push({ id: 'dc-flatbed-truck', x: _world.x, z: _world.z, radius: 3.2 });
+            obstacles.push({ id: 'dc-refrigerated-truck', x: _world.x, z: _world.z, radius: 3.2 });
         }
         return obstacles;
     }
@@ -1548,6 +1514,10 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
             roadConstrainedDelivery: this.deliveryRouteNodeIds.length > 1,
             deliveryRouteNodeIds: [...this.deliveryRouteNodeIds],
             deliveryRoutePointCount: this.deliveryRoute.length,
+            deliveryCurvedLaneRoute: Boolean(this.deliveryRouteMetadata?.curved),
+            deliveryLaneOffset: Number((this.deliveryRouteMetadata?.laneOffset ?? 0).toFixed(3)),
+            deliveryBridgeSampleCount: this.deliveryRouteMetadata?.bridgeSampleCount ?? 0,
+            temperatureControlledTruck: Boolean(this.props.truck?.userData.temperatureControlled),
             crateCapacity: 6,
             remainingCrates: this.crateQueue.length,
             completedCrates: this.completedCrates,
@@ -1568,5 +1538,12 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
             dynamicObstacleCount: this.getDynamicObstacles().length,
             oneShot: true,
         };
+    }
+
+    dispose() {
+        const vehicleSource = this.vehicleSource;
+        this.vehicleSource = null;
+        super.dispose();
+        disposeObject(vehicleSource);
     }
 }

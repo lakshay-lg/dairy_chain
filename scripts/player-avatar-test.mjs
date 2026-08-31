@@ -205,6 +205,10 @@ try {
     assert(result.factoryBodyGeometryStable, 'Factory Staff rebuilt the male body mask geometry');
     assert.equal(result.factory.activeVariant, 'male');
     assert.equal(result.factory.clothing.activeOutfit, 'factory');
+    assert.equal(result.factory.clothing.garmentOpaque, true);
+    assert.equal(result.factory.clothing.garmentDoubleSided, true);
+    assert.equal(result.factory.clothing.garmentDepthWrite, true);
+    assert.equal(result.factory.clothing.garmentFrustumCulled, false);
     assert(result.factory.clothing.cachedOutfits.includes('dairy'));
     assert(result.factory.clothing.cachedOutfits.includes('factory'));
     assert(result.factoryClipsFinite, 'Factory Staff has invalid garment transforms');
@@ -212,6 +216,9 @@ try {
     assert.equal(result.supervisor.activeVariant, 'female');
     assert.equal(result.supervisor.clothing.activeOutfit, 'supervisor');
     assert(result.supervisor.clothing.sharesActiveSkeleton);
+    assert.equal(result.supervisor.clothing.garmentOpaque, true);
+    assert.equal(result.supervisor.clothing.garmentDoubleSided, true);
+    assert.equal(result.supervisor.clothing.garmentFrustumCulled, false);
     assert(result.supervisorHasFeatures, 'Supervisor is missing procedural hair or eyes');
     assert(result.supervisor.visibleSkinnedMeshCount === 2);
     assert(result.supervisor.visibleTriangleCount <= 7500);

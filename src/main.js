@@ -1818,6 +1818,7 @@ function createMccJourneyDispatch() {
     if (mccDispatchDirector || !currentBgScene) return mccDispatchDirector;
     mccDispatchDirector = new MCCDispatchDirector({
         getEnvironmentRoot: () => currentBgScene,
+        getRoadNetwork: () => sceneEditor?.roadEditor?.network ?? null,
         loader,
         vehicleAssetUrl: facilityAssets.mppExterior.vehicles,
         onArrive: () => dairyJourneyDirector.setPhase(JOURNEY.MPP_RECEIVING_OBSERVE),
@@ -1833,6 +1834,7 @@ function createMppJourneyDispatch() {
         getRoadNetwork: () => sceneEditor?.roadEditor?.network ?? null,
         loader,
         propAssetUrl: ASSETS.models.props.dcWorkflow,
+        vehicleAssetUrl: facilityAssets.mppExterior.vehicles,
         onArrive: () => {
             dairyJourneyDirector.setPhase(JOURNEY.DC_UNLOAD_OBSERVE, { completeChapter: 'flatbed' });
             createDcJourneyExterior({ enableReceiving: true, incomingTruckName: MPP_TO_DC_TRUCK_NAME });
@@ -1853,6 +1855,7 @@ function createDcJourneyExterior({ enableReceiving, incomingTruckName = null } =
         root: currentBgScene,
         loader,
         propAssetUrl: ASSETS.models.props.dcWorkflow,
+        vehicleAssetUrl: facilityAssets.mppExterior.vehicles,
         getRoadNetwork: () => sceneEditor?.roadEditor?.network ?? null,
         incomingTruckName,
         enableReceiving: Boolean(enableReceiving),

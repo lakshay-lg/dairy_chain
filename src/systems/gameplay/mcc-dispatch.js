@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { resolveCircleMovementXZ } from '../../core/dynamic-obstacles.js';
 import { MCCProcessHUD } from './mcc-process.js';
+import {
+    buildRoadVehicleRoute,
+    sampleCurvedVehicleConnector,
+} from './road-vehicle-route.js';
 
 const PLAYER_RADIUS = 0.42;
 const VEHICLE_APPROACH_DISTANCE = 11;
@@ -13,16 +17,8 @@ const _parentWorldQuaternion = new THREE.Quaternion();
 const _desiredWorldQuaternion = new THREE.Quaternion();
 const _worldUp = new THREE.Vector3(0, 1, 0);
 
-// The authored road graph's asphalt chain from the MCC access road to the MPP
-// entrance. The first and last points join the two facility vehicle gates.
-const ROUTE_TO_MPP = Object.freeze([
-    new THREE.Vector3(24.94, 0.03, -97.11),
-    new THREE.Vector3(5.74, 0.03, -61.66),
-    new THREE.Vector3(-33.15, 0.03, -26.08),
-    new THREE.Vector3(-87.08, 0.03, -15.32),
-    new THREE.Vector3(-118.0, 0.03, -15.0),
-    new THREE.Vector3(-139.1, 0.03, -14.8),
-]);
+const MCC_ROAD_START = new THREE.Vector3(24.94, 0.025, -97.11);
+const MPP_GATE_APPROACH = new THREE.Vector3(-139.1, 0.025, -14.8);
 
 function playTruckHorn() {
     const AudioContext = window.AudioContext || window.webkitAudioContext;
@@ -78,6 +74,7 @@ function disposeObjectResources(root) {
 export class MCCDispatchDirector {
     constructor({
         getEnvironmentRoot,
+        getRoadNetwork,
         loader,
         vehicleAssetUrl,
         vehicleNodeName = MCC_DISPATCH_VEHICLE_SOURCE_NAME,
@@ -87,6 +84,7 @@ export class MCCDispatchDirector {
         onArrive = null,
     }) {
         this.getEnvironmentRoot = getEnvironmentRoot;
+        this.getRoadNetwork = getRoadNetwork;
         this.loader = loader;
         this.vehicleAssetUrl = vehicleAssetUrl;
         this.vehicleNodeName = vehicleNodeName;
@@ -96,6 +94,9 @@ export class MCCDispatchDirector {
         this.vehicleLoadPromise = null;
         this.loadGeneration = 0;
         this.routeIndex = 0;
+        this.route = [];
+        this.routeNodeIds = [];
+        this.routeMetadata = null;
         this.speed = 0;
         this.hornTimer = 0;
         this.arrivalTimer = 0;
@@ -117,6 +118,9 @@ export class MCCDispatchDirector {
         this.vehicle = null;
         this.vehicleLoadPromise = null;
         this.routeIndex = 0;
+        this.route = [];
+        this.routeNodeIds = [];
+        this.routeMetadata = null;
         this.speed = 0;
         this.loadedFromVehicleAsset = false;
         this.arrivalNotified = false;
@@ -167,7 +171,11 @@ export class MCCDispatchDirector {
                 });
                 activeEnvironment.add(vehicle);
                 this.vehicle = vehicle;
-                this.parkVehicleOnRoad();
+                if (!this.prepareRoadRoute()) {
+                    this.state = 'waiting-road';
+                    this.hud.show('DISPATCH PREPARING', 'Waiting for the authored road route to become available…');
+                    return true;
+                }
                 this.loadedFromVehicleAsset = true;
                 this.state = 'waiting-player';
                 this.hud.show(
@@ -189,10 +197,24 @@ export class MCCDispatchDirector {
         return this.vehicleLoadPromise;
     }
 
-    parkVehicleOnRoad() {
-        if (!this.vehicle?.parent) return;
-        const parked = ROUTE_TO_MPP[0];
-        const departureTarget = ROUTE_TO_MPP[1];
+    prepareRoadRoute() {
+        if (!this.vehicle?.parent) return false;
+        const roadRoute = buildRoadVehicleRoute(
+            this.getRoadNetwork?.(),
+            MCC_ROAD_START,
+            MPP_GATE_APPROACH,
+        );
+        if (!roadRoute?.points?.length) return false;
+        const connector = sampleCurvedVehicleConnector([
+            roadRoute.points.at(-1),
+            new THREE.Vector3(-126.5, roadRoute.points.at(-1).y, -14.9),
+            MPP_GATE_APPROACH,
+        ]);
+        this.route = [...roadRoute.points, ...connector.slice(1)];
+        this.routeNodeIds = [...roadRoute.ids];
+        this.routeMetadata = roadRoute;
+        const parked = this.route[0];
+        const departureTarget = this.route[1];
         this.vehicle.parent.updateMatrixWorld(true);
         _parkedLocal.copy(parked);
         this.vehicle.parent.worldToLocal(_parkedLocal);
@@ -211,6 +233,9 @@ export class MCCDispatchDirector {
         // Waypoint zero is now the parking bay, so departure must continue to
         // the next road point rather than driving back through the MCC gate.
         this.routeIndex = 1;
+        this.vehicle.userData.temperatureControlled = true;
+        this.vehicle.userData.routeLane = 'left';
+        return true;
     }
 
     beginDeparture() {
@@ -233,6 +258,17 @@ export class MCCDispatchDirector {
         const dt = Math.min(Math.max(delta, 0), 0.1) * this.timeScale;
         if (this.state === 'waiting-asset') {
             void this.loadDispatchVehicle();
+            return;
+        }
+        if (this.state === 'waiting-road') {
+            if (this.prepareRoadRoute()) {
+                this.loadedFromVehicleAsset = true;
+                this.state = 'waiting-player';
+                this.hud.show(
+                    'FOLLOW THE INSULATED MILK TANKER',
+                    'Approach the parked tanker when you are ready to leave for the MPP.',
+                );
+            }
             return;
         }
         if (!this.vehicle?.parent) {
@@ -266,7 +302,7 @@ export class MCCDispatchDirector {
     }
 
     faceNextRoutePoint(delta, responsiveness = 4.5) {
-        const target = ROUTE_TO_MPP[this.routeIndex];
+        const target = this.route[this.routeIndex];
         if (!target || !this.vehicle) return;
         this.vehicle.getWorldPosition(_world);
         const heading = Math.atan2(target.x - _world.x, target.z - _world.z);
@@ -278,7 +314,7 @@ export class MCCDispatchDirector {
     }
 
     updateMovement(delta, playerPosition) {
-        let target = ROUTE_TO_MPP[this.routeIndex];
+        let target = this.route[this.routeIndex];
         if (!target) {
             this.state = 'arrived';
             this.speed = 0;
@@ -297,7 +333,7 @@ export class MCCDispatchDirector {
         const distance = Math.hypot(dx, dz);
         if (distance < 1.1) {
             this.routeIndex += 1;
-            target = ROUTE_TO_MPP[this.routeIndex];
+            target = this.route[this.routeIndex];
             if (!target) {
                 this.updateMovement(delta, playerPosition);
                 return;
@@ -311,7 +347,7 @@ export class MCCDispatchDirector {
         // tanker owns its route and does not slow down when the player falls
         // behind. It eases only for the final MPP approach or a character
         // physically blocking the lane immediately ahead.
-        if (this.routeIndex === ROUTE_TO_MPP.length - 1) targetSpeed = Math.min(targetSpeed, 4);
+        if (this.routeIndex === this.route.length - 1) targetSpeed = Math.min(targetSpeed, 4);
 
         const obstacles = this.vehicleObstacles();
         const forwardSafetyZone = obstacles[obstacles.length - 1];
@@ -323,13 +359,16 @@ export class MCCDispatchDirector {
 
         const rate = targetSpeed > this.speed ? 1.15 : 3.5;
         this.speed += (targetSpeed - this.speed) * (1 - Math.exp(-rate * delta));
-        const next = ROUTE_TO_MPP[this.routeIndex];
+        const next = this.route[this.routeIndex];
         const ndx = next.x - this.vehicle.position.x;
+        const ndy = next.y - this.vehicle.position.y;
         const ndz = next.z - this.vehicle.position.z;
         const remaining = Math.hypot(ndx, ndz);
         if (remaining > 0.001) {
             const step = Math.min(remaining, this.speed * delta);
+            const amount = step / remaining;
             this.vehicle.position.x += ndx / remaining * step;
+            this.vehicle.position.y += ndy * amount;
             this.vehicle.position.z += ndz / remaining * step;
         }
     }
@@ -373,7 +412,13 @@ export class MCCDispatchDirector {
             sourceVehicleName: this.vehicle?.userData.dispatchSourceName ?? null,
             loadedFromVehicleAsset: this.loadedFromVehicleAsset,
             routeIndex: this.routeIndex,
-            routePointCount: ROUTE_TO_MPP.length,
+            routePointCount: this.route.length,
+            routeNodeIds: [...this.routeNodeIds],
+            curvedLaneRoute: Boolean(this.routeMetadata?.curved),
+            laneOffset: Number((this.routeMetadata?.laneOffset ?? 0).toFixed(3)),
+            bridgeSampleCount: this.routeMetadata?.bridgeSampleCount ?? 0,
+            maximumRouteElevation: Number((this.routeMetadata?.maximumElevation ?? 0).toFixed(3)),
+            temperatureControlled: Boolean(this.vehicle?.userData.temperatureControlled),
             speed: Number(this.speed.toFixed(3)),
             distanceToPlayer: this.lastDistanceToPlayer == null ? null : Number(this.lastDistanceToPlayer.toFixed(2)),
             timeScale: this.timeScale,

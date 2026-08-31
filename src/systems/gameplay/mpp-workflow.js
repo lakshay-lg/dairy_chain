@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { resolveCircleMovementXZ } from '../../core/dynamic-obstacles.js';
 import { RiggedCharacter } from '../../characters/rigged-character.js';
 import { MCC_DISPATCH_VEHICLE_RUNTIME_NAME } from './mcc-dispatch.js';
+import {
+    buildRoadVehicleRoute,
+    sampleCurvedVehicleConnector,
+} from './road-vehicle-route.js';
 
 const PLAYER_RADIUS = 0.42;
 const FLOOR_Y = 0.08;
@@ -11,7 +15,8 @@ const MPP_GATE = 'MPP_GATE_ENTRY_TRIGGER';
 const MPP_RETURN = 'MPP_EXTERIOR_RETURN_MAIN';
 const DC_GATE = 'COLD_STORAGE_GATE_ENTRY_TRIGGER';
 const DC_RETURN = 'COLD_STORAGE_EXTERIOR_RETURN_MAIN';
-const INBOUND_TRUCK_NAME = 'MPP_TO_DC_FLATBED_RUNTIME';
+const REEFER_SOURCE_NAME = 'COLD_REEFER_TRUCK_01_RUNTIME_ROOT';
+const INBOUND_TRUCK_NAME = 'MPP_TO_DC_REEFER_RUNTIME';
 const _world = new THREE.Vector3();
 const _local = new THREE.Vector3();
 const _target = new THREE.Vector3();
@@ -594,64 +599,6 @@ class InteriorNavigation {
         }
         return simplified;
     }
-}
-
-function nearestRoadNode(graph, position) {
-    let nearest = null;
-    let distance = Infinity;
-    for (const node of graph?.nodes ?? []) {
-        const value = (node.pos.x - position.x) ** 2 + (node.pos.z - position.z) ** 2;
-        if (value >= distance) continue;
-        nearest = node;
-        distance = value;
-    }
-    return nearest;
-}
-
-function shortestRoadNodePath(network, start, end) {
-    const graph = network?.graph ?? network;
-    if (!graph?.nodes?.length || !graph?.edges?.length) return null;
-    const source = nearestRoadNode(graph, start);
-    const destination = nearestRoadNode(graph, end);
-    if (!source || !destination) return null;
-    const byId = new Map(graph.nodes.map((node) => [node.id, node]));
-    const adjacency = new Map(graph.nodes.map((node) => [node.id, []]));
-    for (const edge of graph.edges) {
-        const a = byId.get(edge.a);
-        const b = byId.get(edge.b);
-        if (!a || !b) continue;
-        const weight = Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z);
-        adjacency.get(a.id).push({ id: b.id, weight });
-        adjacency.get(b.id).push({ id: a.id, weight });
-    }
-    const distances = new Map(graph.nodes.map((node) => [node.id, Infinity]));
-    const previous = new Map();
-    const remaining = new Set(graph.nodes.map((node) => node.id));
-    distances.set(source.id, 0);
-    while (remaining.size) {
-        let current = null;
-        let best = Infinity;
-        for (const id of remaining) {
-            const value = distances.get(id);
-            if (value < best) {
-                current = id;
-                best = value;
-            }
-        }
-        if (current == null || best === Infinity) break;
-        remaining.delete(current);
-        if (current === destination.id) break;
-        for (const neighbour of adjacency.get(current) ?? []) {
-            const candidate = best + neighbour.weight;
-            if (!remaining.has(neighbour.id) || candidate >= distances.get(neighbour.id)) continue;
-            distances.set(neighbour.id, candidate);
-            previous.set(neighbour.id, current);
-        }
-    }
-    if (source.id !== destination.id && !previous.has(destination.id)) return null;
-    const ids = [destination.id];
-    while (ids[0] !== source.id) ids.unshift(previous.get(ids[0]));
-    return { ids, points: ids.map((id) => byId.get(id).pos.clone()) };
 }
 
 export class MPPWorkflowHUD {
@@ -1947,6 +1894,7 @@ export class MPPDispatchDirector {
         getRoadNetwork,
         loader,
         propAssetUrl,
+        vehicleAssetUrl = propAssetUrl,
         hud = new MPPWorkflowHUD(),
         timeScale = 1,
         autoDeparture = false,
@@ -1957,32 +1905,41 @@ export class MPPDispatchDirector {
         this.getRoadNetwork = getRoadNetwork;
         this.loader = loader;
         this.propAssetUrl = propAssetUrl;
+        this.vehicleAssetUrl = vehicleAssetUrl;
         this.hud = hud;
         this.timeScale = timeScale;
         this.autoDeparture = autoDeparture;
         this.onArrive = onArrive;
         this.characterFactory = characterFactory;
         this.source = null;
+        this.vehicleSource = null;
         this.truck = null;
         this.driver = null;
         this.route = [];
         this.routeNodeIds = [];
         this.routeIndex = 0;
+        this.routeMetadata = null;
         this.speed = 0;
         this.state = 'idle';
         this.disposed = false;
         this.crateCount = 0;
         this.arrivalNotified = false;
+        this.parkingInsideFacility = false;
+        this.hiddenAuthoredReefer = null;
     }
 
     async arm() {
         this.state = 'loading';
         try {
-            const gltf = await this.loader.loadAsync(this.propAssetUrl);
+            const [propsGltf, vehicleGltf] = await Promise.all([
+                this.loader.loadAsync(this.propAssetUrl),
+                this.loader.loadAsync(this.vehicleAssetUrl),
+            ]);
             if (this.disposed) return false;
-            this.source = gltf.scene;
+            this.source = propsGltf.scene;
+            this.vehicleSource = vehicleGltf.scene;
             this.state = 'waiting-environment';
-            this.hud.show('MPP DISPATCH PREPARING', 'The packaged flatbed is being prepared outside the plant.');
+            this.hud.show('MPP DISPATCH PREPARING', 'The closed refrigerated truck is being prepared in the plant yard.');
             return true;
         } catch (error) {
             console.error('[mpp-workflow] failed to load MPP dispatch props', error);
@@ -2000,23 +1957,51 @@ export class MPPDispatchDirector {
         const root = this.getEnvironmentRoot?.();
         const gate = root?.getObjectByName(MPP_GATE);
         const network = this.getRoadNetwork?.();
-        if (!root || !gate || !network || !this.source) return false;
+        if (!root || !gate || !network || !this.source || !this.vehicleSource) return false;
         gate.getWorldPosition(_world);
         const start = root.worldToLocal(_world.clone());
-        const path = shortestRoadNodePath(network, start, DC_ROAD_APPROACH);
-        if (!path?.points?.length) return false;
+        const roadRoute = buildRoadVehicleRoute(network, start, DC_ROAD_APPROACH);
+        if (!roadRoute?.points?.length) return false;
 
-        const truck = cloneDispatchProp(this.source, 'DC_PROP_FLATBED_TRUCK__ROOT', 'MPP_TO_DC_FLATBED_TRANSIT');
+        const authoredTruck = this.vehicleSource.getObjectByName(REEFER_SOURCE_NAME);
+        if (!authoredTruck || !gate.parent) return false;
+        const authoredToRoot = (position) => {
+            const world = gate.parent.localToWorld(position.clone());
+            return root.worldToLocal(world);
+        };
+        const parked = authoredToRoot(authoredTruck.position);
+        const yardApproach = authoredToRoot(new THREE.Vector3(27, 0.025, 12));
+        const yardGate = authoredToRoot(new THREE.Vector3(20.5, 0.025, 23.5));
+        const connector = sampleCurvedVehicleConnector([
+            parked,
+            yardApproach,
+            yardGate,
+            start,
+            roadRoute.points[0],
+        ]);
+        this.route = [...connector, ...roadRoute.points.slice(1)];
+        this.routeMetadata = roadRoute;
+
+        const truck = cloneDispatchProp(this.vehicleSource, REEFER_SOURCE_NAME, 'MPP_TO_DC_REEFER_TRANSIT');
         root.add(truck);
-        truck.position.copy(start);
+        truck.position.copy(this.route[0]);
+        truck.userData.transportType = 'closed-refrigerated';
+        truck.userData.temperatureControlled = true;
+        truck.userData.routeLane = 'left';
         for (let index = 0; index < 6; index += 1) {
             const crate = cloneDispatchProp(this.source, 'DC_PROP_FILLED_CRATE__ROOT', `MPP_TO_DC_CRATE_${index + 1}`);
             const row = Math.floor(index / 2) + 1;
             const side = index % 2 + 1;
-            const slot = truck.getObjectByName(`DC_TRUCK_CRATE_SLOT_${row}_${side}`);
+            const slot = new THREE.Group();
+            slot.name = `DC_TRUCK_CRATE_SLOT_${row}_${side}`;
+            slot.position.set(side === 1 ? -0.62 : 0.62, 1.05, -0.75 - row * 0.92);
+            truck.add(slot);
             slot.add(crate);
             crate.position.set(0, 0, 0);
             crate.rotation.set(0, 0, 0);
+            // Cargo is enclosed by the reefer body. It becomes visible only as
+            // each sealed container is removed at the cold-storage dock.
+            crate.visible = false;
             this.crateCount += 1;
         }
         this.truck = truck;
@@ -2026,17 +2011,31 @@ export class MPPDispatchDirector {
             scale: 0.82,
             features: true,
         });
-        this.driver.group.position.set(-0.42, 0.38, 1.28);
+        this.driver.group.position.set(-0.42, 1.05, 4.25);
         this.driver.group.rotation.y = Math.PI;
         this.driver.group.userData.ignoreCollision = true;
         truck.add(this.driver.group);
         this.driver.setAnimation('Sit');
-        this.routeNodeIds = [...path.ids];
-        this.route = [start, ...path.points];
+        this.routeNodeIds = [...roadRoute.ids];
         this.routeIndex = 1;
+        this.parkingInsideFacility = true;
+        const initialTarget = this.route[1];
+        truck.rotation.y = Math.atan2(
+            initialTarget.x - truck.position.x,
+            initialTarget.z - truck.position.z,
+        );
+        this.hideAuthoredParkedReefer(root);
         this.state = 'waiting-player';
-        this.hud.show('FOLLOW THE PACKAGED FLATBED', 'Approach the MPP flatbed. It will follow the defined road toward the Distribution Center.');
+        this.hud.show('REFRIGERATED DISPATCH READY', 'Approach the closed reefer truck parked inside the MPP yard to dispatch it.');
         return true;
+    }
+
+    hideAuthoredParkedReefer(root) {
+        const authored = root?.getObjectByName(REEFER_SOURCE_NAME);
+        if (!authored || authored === this.truck) return;
+        authored.visible = false;
+        authored.userData.replacedByJourneyDispatch = true;
+        this.hiddenAuthoredReefer = authored;
     }
 
     faceTarget(target, delta) {
@@ -2053,16 +2052,17 @@ export class MPPDispatchDirector {
         this.faceTarget(target, delta);
         this.speed += (maxSpeed - this.speed) * (1 - Math.exp(-1.3 * delta));
         const step = Math.min(distance, this.speed * delta);
+        const amount = step / distance;
         this.truck.position.x += dx / distance * step;
+        this.truck.position.y += (target.y - this.truck.position.y) * amount;
         this.truck.position.z += dz / distance * step;
-        this.truck.position.y = target.y;
         return distance <= step + 0.8;
     }
 
     beginDeparture() {
         if (this.state !== 'waiting-player') return false;
         this.state = 'moving-road';
-        this.hud.show('FLATBED DEPARTING MPP', 'Follow the truck along the road to the Distribution Center.');
+        this.hud.show('REEFER DEPARTING MPP', 'Follow the temperature-controlled truck along its lane to the Distribution Center.');
         return true;
     }
 
@@ -2091,7 +2091,7 @@ export class MPPDispatchDirector {
         this.truck.quaternion.copy(_parentQuaternion.multiply(_worldQuaternion));
         this.speed = 0;
         this.state = 'arrived';
-        this.hud.show('FLATBED ARRIVED AT DC', 'Approach the Distribution Center gate to begin unloading and delivery fulfilment.');
+        this.hud.show('REEFER ARRIVED AT DC', 'Approach the Distribution Center gate to begin unloading and delivery fulfilment.');
         if (!this.arrivalNotified) {
             this.arrivalNotified = true;
             this.onArrive?.(this.truck);
@@ -2104,6 +2104,7 @@ export class MPPDispatchDirector {
         this.driver?.update(dt);
         const root = this.getEnvironmentRoot?.();
         if (!root) return;
+        this.hideAuthoredParkedReefer(root);
         if (this.state === 'waiting-environment') {
             this.installTruck();
             return;
@@ -2146,7 +2147,7 @@ export class MPPDispatchDirector {
         this.truck.getWorldPosition(_world);
         this.truck.getWorldDirection(_target).setY(0).normalize();
         return [-2.6, 0, 2.6].map((offset, index) => ({
-            id: `mpp-flatbed-${index}`,
+            id: `mpp-reefer-${index}`,
             x: _world.x + _target.x * offset,
             z: _world.z + _target.z * offset,
             radius: 1.65,
@@ -2177,8 +2178,17 @@ export class MPPDispatchDirector {
             transportationWorkerCount: this.driver ? 1 : 0,
             roadConstrained: this.routeNodeIds.length > 1,
             routeNodeIds: [...this.routeNodeIds],
+            routePointCount: this.route.length,
             routeIndex: this.routeIndex,
             speed: Number(this.speed.toFixed(3)),
+            vehicleSourceName: REEFER_SOURCE_NAME,
+            transportType: this.truck?.userData.transportType ?? null,
+            temperatureControlled: Boolean(this.truck?.userData.temperatureControlled),
+            parkingInsideFacility: this.parkingInsideFacility,
+            curvedLaneRoute: Boolean(this.routeMetadata?.curved),
+            laneOffset: Number((this.routeMetadata?.laneOffset ?? 0).toFixed(3)),
+            bridgeSampleCount: this.routeMetadata?.bridgeSampleCount ?? 0,
+            maximumRouteElevation: Number((this.routeMetadata?.maximumElevation ?? 0).toFixed(3)),
         };
     }
 
@@ -2190,8 +2200,12 @@ export class MPPDispatchDirector {
         this.driver?.dispose();
         this.driver = null;
         this.truck = null;
-        disposeObject(this.source);
+        const propSource = this.source;
+        const vehicleSource = this.vehicleSource;
+        disposeObject(propSource);
         this.source = null;
+        if (vehicleSource && vehicleSource !== propSource) disposeObject(vehicleSource);
+        this.vehicleSource = null;
     }
 }
 

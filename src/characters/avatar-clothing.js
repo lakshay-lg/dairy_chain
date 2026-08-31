@@ -221,15 +221,37 @@ export class AvatarClothing {
             sourceSkeleton.boneInverses.map((matrix) => matrix.clone()),
         ), garment.bindMatrix.clone());
         garment.normalizeSkinWeights();
+        const sourceMaterials = meshMaterials(garment);
+        const garmentMaterials = sourceMaterials.map((sourceMaterial) => {
+            const material = sourceMaterial.clone();
+            // The fitted garments are closed visual layers over an alpha-masked
+            // base body. Force a fully opaque, two-sided depth-writing surface
+            // so close MPP cameras cannot reveal back-face holes or shared GLTF
+            // alpha state at oblique angles.
+            material.transparent = false;
+            material.opacity = 1;
+            material.alphaMap = null;
+            material.alphaTest = 0;
+            material.depthTest = true;
+            material.depthWrite = true;
+            material.side = THREE.DoubleSide;
+            material.needsUpdate = true;
+            return material;
+        });
+        garment.material = Array.isArray(garment.material)
+            ? garmentMaterials
+            : garmentMaterials[0];
         garment.castShadow = this.castShadow;
         garment.receiveShadow = this.receiveShadow;
-        garment.frustumCulled = true;
+        // Skinned bounds can lag behind animated vertices, particularly for
+        // the seven moving MPP workers. Avoid angle-dependent garment culling.
+        garment.frustumCulled = false;
         garment.visible = false;
         garment.userData.ignoreCollision = true;
         garment.userData.ignoreEditorSelection = true;
 
         this.prepareBodyMeshes();
-        const instance = { outfit, garment, maskTexture };
+        const instance = { outfit, garment, maskTexture, garmentMaterials };
         this.instances.set(outfit, instance);
         return instance;
     }
@@ -294,6 +316,13 @@ export class AvatarClothing {
                 this.bodyStates.every(({ geometry }) => Boolean(geometry.attributes.uv1)),
             rebindStatus: active ? 'bound' : 'not-required',
             sharesActiveSkeleton,
+            garmentOpaque: Boolean(active) && active.garmentMaterials.every((material) =>
+                !material.transparent && material.opacity === 1 && material.alphaTest === 0),
+            garmentDoubleSided: Boolean(active) && active.garmentMaterials.every((material) =>
+                material.side === THREE.DoubleSide),
+            garmentDepthWrite: Boolean(active) && active.garmentMaterials.every((material) =>
+                material.depthWrite),
+            garmentFrustumCulled: active?.garment.frustumCulled ?? null,
             ownedTextureCount: new Set(
                 [...this.instances.values()].map(({ maskTexture }) => maskTexture),
             ).size,
@@ -309,7 +338,10 @@ export class AvatarClothing {
             if (state.mesh.geometry === state.geometry) state.mesh.geometry = state.sourceGeometry;
         }
         this.bodyStates.length = 0;
-        for (const instance of this.instances.values()) instance.garment.removeFromParent();
+        for (const instance of this.instances.values()) {
+            instance.garment.removeFromParent();
+            for (const material of instance.garmentMaterials) material.dispose();
+        }
         this.instances.clear();
         this.loadPromises.clear();
         this.group.removeFromParent();
