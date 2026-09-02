@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { raycastWorldCollider } from './collision.js';
 
 function damp(current, target, sharpness, delta) {
     return THREE.MathUtils.lerp(current, target, 1 - Math.exp(-Math.max(0, sharpness) * delta));
@@ -20,6 +21,7 @@ export class FollowCamera {
         controls,
         target,
         settings,
+        getWorldCollider = () => null,
         getCollisionRoots = () => [],
         isBlockingHit = () => true,
     }) {
@@ -27,6 +29,7 @@ export class FollowCamera {
         this.controls = controls;
         this.target = target;
         this.settings = settings;
+        this.getWorldCollider = getWorldCollider;
         this.getCollisionRoots = getCollisionRoots;
         this.isBlockingHit = isBlockingHit;
         this.raycaster = new THREE.Raycaster();
@@ -108,8 +111,24 @@ export class FollowCamera {
 
         const desiredDistance = Math.max(settings.minDistance ?? 1.2, settings.distance ?? 5);
         let unobstructedDistance = desiredDistance;
-        const roots = this.getCollisionRoots();
-        if (roots?.length) {
+        const collider = this.getWorldCollider();
+        const colliderDistance = raycastWorldCollider(
+            collider,
+            this.controls.target,
+            this.direction,
+            desiredDistance,
+        );
+        if (colliderDistance != null) {
+            unobstructedDistance = Math.max(
+                settings.minDistance ?? 1.2,
+                colliderDistance - (settings.collisionMargin ?? 0.25),
+            );
+        } else if (!collider) {
+            // Retain the legacy root path for isolated consumers that do not
+            // provide the indexed world collider. The main scene never enters
+            // this branch once its environment is ready.
+            const roots = this.getCollisionRoots();
+            if (!roots?.length) return this.finishUpdate(dt, unobstructedDistance);
             this.raycaster.set(this.controls.target, this.direction);
             this.raycaster.far = desiredDistance;
             const hits = this.raycaster.intersectObjects(roots, true);
@@ -122,6 +141,11 @@ export class FollowCamera {
             }
         }
 
+        this.finishUpdate(dt, unobstructedDistance);
+    }
+
+    finishUpdate(dt, unobstructedDistance) {
+        const settings = this.settings;
         const sharpness = unobstructedDistance < this.currentDistance
             ? (settings.collisionInSharpness ?? 24)
             : (settings.collisionOutSharpness ?? 4);

@@ -253,6 +253,10 @@ export class MCCDispatchDirector {
         return this.vehicle.getWorldPosition(target);
     }
 
+    getVehicle() {
+        return this.vehicle?.parent ? this.vehicle : null;
+    }
+
     update(delta, playerPosition) {
         if (this.disposed || this.state === 'idle') return;
         const dt = Math.min(Math.max(delta, 0), 0.1) * this.timeScale;

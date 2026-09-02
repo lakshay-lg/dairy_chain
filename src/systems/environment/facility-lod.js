@@ -476,6 +476,10 @@ export class MainMapFacilitySystem {
         for (const site of this.sites) site.setMinimumLOD(this.minimumLOD);
     }
 
+    getVehicleRoot(siteId) {
+        return this.sites.find((site) => site.config.id === siteId)?.vehicles ?? null;
+    }
+
     getDebugState() {
         return {
             minimumLOD: this.minimumLOD,

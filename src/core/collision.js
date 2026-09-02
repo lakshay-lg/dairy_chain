@@ -202,6 +202,73 @@ export function buildColliderFromTriangles(tris, cellSize = 2.5) {
 }
 
 /**
+ * Return the closest hit distance for a finite world-space ray segment.
+ * The world collider's uniform grid limits triangle tests to cells touched by
+ * the short camera segment, avoiding recursive raycasts through visual meshes.
+ */
+export function raycastWorldCollider(collider, origin, direction, maxDistance) {
+  if (!collider?.query || !collider?.tris || !origin || !direction) return null;
+  const limit = Math.max(0, Number(maxDistance) || 0);
+  const directionLength = Math.hypot(direction.x, direction.y, direction.z);
+  if (limit <= EPS || directionLength <= EPS) return null;
+
+  const dx = direction.x / directionLength;
+  const dy = direction.y / directionLength;
+  const dz = direction.z / directionLength;
+  const endX = origin.x + dx * limit;
+  const endY = origin.y + dy * limit;
+  const endZ = origin.z + dz * limit;
+  const padding = 1e-5;
+  let closest = Infinity;
+
+  collider.query(
+    Math.min(origin.x, endX) - padding,
+    Math.min(origin.y, endY) - padding,
+    Math.min(origin.z, endZ) - padding,
+    Math.max(origin.x, endX) + padding,
+    Math.max(origin.y, endY) + padding,
+    Math.max(origin.z, endZ) + padding,
+    (triangleIndex) => {
+      const offset = triangleIndex * 9;
+      const triangles = collider.tris;
+      const ax = triangles[offset];
+      const ay = triangles[offset + 1];
+      const az = triangles[offset + 2];
+      const edge1X = triangles[offset + 3] - ax;
+      const edge1Y = triangles[offset + 4] - ay;
+      const edge1Z = triangles[offset + 5] - az;
+      const edge2X = triangles[offset + 6] - ax;
+      const edge2Y = triangles[offset + 7] - ay;
+      const edge2Z = triangles[offset + 8] - az;
+
+      const pX = dy * edge2Z - dz * edge2Y;
+      const pY = dz * edge2X - dx * edge2Z;
+      const pZ = dx * edge2Y - dy * edge2X;
+      const determinant = edge1X * pX + edge1Y * pY + edge1Z * pZ;
+      if (Math.abs(determinant) <= EPS) return;
+
+      const inverseDeterminant = 1 / determinant;
+      const tX = origin.x - ax;
+      const tY = origin.y - ay;
+      const tZ = origin.z - az;
+      const u = (tX * pX + tY * pY + tZ * pZ) * inverseDeterminant;
+      if (u < 0 || u > 1) return;
+
+      const qX = tY * edge1Z - tZ * edge1Y;
+      const qY = tZ * edge1X - tX * edge1Z;
+      const qZ = tX * edge1Y - tY * edge1X;
+      const v = (dx * qX + dy * qY + dz * qZ) * inverseDeterminant;
+      if (v < 0 || u + v > 1) return;
+
+      const distance = (edge2X * qX + edge2Y * qY + edge2Z * qZ) * inverseDeterminant;
+      if (distance > padding && distance <= limit && distance < closest) closest = distance;
+    },
+  );
+
+  return Number.isFinite(closest) ? closest : null;
+}
+
+/**
  * Returns whether a standing capsule fits at a world-space ground point.
  * Ground contact itself is allowed; walls, props, and low ceilings are not.
  */

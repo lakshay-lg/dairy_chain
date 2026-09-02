@@ -2462,10 +2462,9 @@ window.setCelOutlines = (choice) => setOutlines(choice);
 window.getGraphicsState = () => getGraphicsState();
 
 // The environment the player currently occupies: a facility interior when one
-// is active, otherwise the loaded background scene. Both the world collider and
-// the follow camera's obstacle raycast read this, so any interior gets player
-// collision AND camera avoidance for free — which is what the MPP and Cold
-// Storage interiors will need too.
+// is active, otherwise the loaded background scene. The indexed world collider
+// is shared by player movement and camera avoidance, so detailed visual meshes
+// are never recursively raycast every frame.
 //
 // Interiors deliberately do NOT use `scene`: the player's own body meshes, the
 // worker, the river character and the editor gizmo are all children of it, and
@@ -2482,24 +2481,12 @@ function rebuildActiveWorldCollider() {
     return worldCollider;
 }
 
-function isCameraBlockingHit(hit) {
-    const object = hit.object;
-    return object.visible &&
-        (!object.isInstancedMesh || object.userData.includeWorldCollision) &&
-        !object.userData.ignoreCollision &&
-        !object.name.toLowerCase().includes('sky');
-}
-
 const followCamera = new FollowCamera({
     camera,
     controls,
     target: playerMesh,
     settings: cameraSettings,
-    getCollisionRoots: () => {
-        const root = getActiveEnvironmentRoot();
-        return root ? [root] : [];
-    },
-    isBlockingHit: isCameraBlockingHit,
+    getWorldCollider: () => worldCollider,
 });
 
 function resetMountainRiverRuntime() {
@@ -3039,6 +3026,8 @@ function loadScene(filename) {
                 mppExteriorWorkflowDirector = new MPPExteriorWorkflowDirector({
                     root: facilityRoot,
                     getMccDispatchState: () => mccDispatchDirector?.getDebugState() ?? null,
+                    getMccDispatchVehicle: () => mccDispatchDirector?.getVehicle() ?? null,
+                    getAuthoredVehicleRoot: () => facilitySystem?.getVehicleRoot('MPP') ?? null,
                     onSampleCollected: () => {
                         mppSampleReady = true;
                         dairyJourneyDirector.setPhase(JOURNEY.MPP_ENTRY_READY, { completeChapter: 'tanker' });

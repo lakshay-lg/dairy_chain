@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { resolveCircleMovementXZ } from '../../core/dynamic-obstacles.js';
 import { RiggedCharacter } from '../../characters/rigged-character.js';
-import { MCC_DISPATCH_VEHICLE_RUNTIME_NAME } from './mcc-dispatch.js';
+import { MCC_DISPATCH_VEHICLE_SOURCE_NAME } from './mcc-dispatch.js';
 import { ActionAreaMarker } from './action-area-marker.js';
 import {
     buildRoadVehicleRoute,
@@ -1068,11 +1068,23 @@ class MPPBaseDirector {
 }
 
 export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
-    constructor({ getMccDispatchState = null, onSampleCollected = null, autoStart = false, ...options }) {
+    constructor({
+        getMccDispatchState = null,
+        getMccDispatchVehicle = null,
+        getAuthoredVehicleRoot = null,
+        onSampleCollected = null,
+        autoStart = false,
+        ...options
+    }) {
         super({ ...options, groupName: 'MPP_EXTERIOR_WORKFLOW_RUNTIME' });
         this.getMccDispatchState = getMccDispatchState;
+        this.getMccDispatchVehicle = getMccDispatchVehicle;
+        this.getAuthoredVehicleRoot = getAuthoredVehicleRoot;
         this.onSampleCollected = onSampleCollected;
         this.autoStart = Boolean(autoStart);
+        this.dispatchVehicle = null;
+        this.authoredVehicleRoot = null;
+        this.authoredTankers = [];
         this.installed = false;
         this.installing = false;
         this.started = false;
@@ -1118,8 +1130,31 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
         return true;
     }
 
-    startSampling(vehicle = this.root.getObjectByName(MCC_DISPATCH_VEHICLE_RUNTIME_NAME)) {
+    resolveDispatchVehicle() {
+        if (this.dispatchVehicle?.parent) return this.dispatchVehicle;
+        const vehicle = this.getMccDispatchVehicle?.() ?? null;
+        this.dispatchVehicle = vehicle?.parent ? vehicle : null;
+        return this.dispatchVehicle;
+    }
+
+    syncAuthoredTankers() {
+        const vehicleRoot = this.getAuthoredVehicleRoot?.() ?? null;
+        if (vehicleRoot === this.authoredVehicleRoot) return;
+        this.authoredVehicleRoot = vehicleRoot;
+        this.authoredTankers.length = 0;
+        if (!vehicleRoot) return;
+        vehicleRoot.traverse((object) => {
+            if (object.name === MCC_DISPATCH_VEHICLE_SOURCE_NAME) {
+                object.visible = false;
+                object.userData.replacedByJourneyDispatch = true;
+                this.authoredTankers.push(object);
+            }
+        });
+    }
+
+    startSampling(vehicle = this.resolveDispatchVehicle()) {
         if (this.started || !vehicle?.parent || !this.ready) return false;
+        this.dispatchVehicle = vehicle;
         this.started = true;
         this.parking = true;
         vehicle.getWorldPosition(_world);
@@ -1204,24 +1239,12 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
         }
     }
 
-    hideAuthoredTankers() {
-        this.root.traverse((object) => {
-            if (
-                object !== this.root.getObjectByName(MCC_DISPATCH_VEHICLE_RUNTIME_NAME)
-                && object.name === 'MPP_TANKER_01'
-            ) {
-                object.visible = false;
-                object.userData.replacedByJourneyDispatch = true;
-            }
-        });
-    }
-
     getObservationTarget(target = new THREE.Vector3()) {
         if (
             this.started
             || !this.ready
             || this.getMccDispatchState?.()?.state !== 'arrived'
-            || !this.root.getObjectByName(MCC_DISPATCH_VEHICLE_RUNTIME_NAME)?.parent
+            || !this.resolveDispatchVehicle()?.parent
         ) return null;
         return this.marker.getWorldPosition(target);
     }
@@ -1234,14 +1257,14 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
             void this.install();
             return;
         }
-        const vehicle = this.root.getObjectByName(MCC_DISPATCH_VEHICLE_RUNTIME_NAME);
+        this.syncAuthoredTankers();
+        const vehicle = this.resolveDispatchVehicle();
         const readyForTrigger = Boolean(
             !this.started
             && vehicle?.parent
             && this.getMccDispatchState?.()?.state === 'arrived',
         );
         this.marker.update(frameDelta, playerPosition, readyForTrigger);
-        this.hideAuthoredTankers();
         if (this.parking && vehicle?.parent) {
             this.updateParking(dt, vehicle);
         }
@@ -1266,6 +1289,8 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
             parkingRoutePointCount: this.parkingRoute.length,
             parkingRouteIndex: this.parkingRouteIndex,
             parkingBay: MPP_TANKER_PARK_WORLD.toArray(),
+            dispatchVehicleCached: Boolean(this.dispatchVehicle?.parent),
+            authoredTankersHidden: this.authoredTankers.length,
             marker: this.marker.getDebugState(),
             status: { ...this.status },
             actors: this.actorDebug(),

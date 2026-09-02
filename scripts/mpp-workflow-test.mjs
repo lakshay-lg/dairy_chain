@@ -108,13 +108,24 @@ try {
         const mppGate = namedGroup('MPP_GATE_ENTRY_TRIGGER', [0, 0, 0]);
         const mppReturn = namedGroup('MPP_EXTERIOR_RETURN_MAIN', [0, 0, 4]);
         const dispatchVehicle = namedGroup('MCC_DISPATCH_VEHICLE_RUNTIME', [4, 0, 0]);
-        exteriorRoot.add(mppGate, mppReturn, dispatchVehicle);
+        const authoredVehicleRoot = namedGroup('MPP_RUNTIME_VEHICLES');
+        const authoredTanker = namedGroup('MPP_TANKER_01');
+        authoredVehicleRoot.add(authoredTanker);
+        let authoredVehicleTraverseCount = 0;
+        const authoredVehicleTraverse = authoredVehicleRoot.traverse;
+        authoredVehicleRoot.traverse = function traverseOnceLoaded(callback) {
+            authoredVehicleTraverseCount += 1;
+            return authoredVehicleTraverse.call(this, callback);
+        };
+        exteriorRoot.add(mppGate, mppReturn, dispatchVehicle, authoredVehicleRoot);
         const exterior = new MPPExteriorWorkflowDirector({
             root: exteriorRoot,
             hud: hud(),
             timeScale: 60,
             characterFactory,
             getMccDispatchState: () => ({ state: 'arrived' }),
+            getMccDispatchVehicle: () => dispatchVehicle,
+            getAuthoredVehicleRoot: () => authoredVehicleRoot,
         });
         await exterior.install();
         exterior.startSampling(dispatchVehicle);
@@ -122,6 +133,7 @@ try {
             exterior.update(1 / 60, new THREE.Vector3(4, 0, 0));
         }
         const exteriorState = exterior.getDebugState();
+        const authoredTankerVisible = authoredTanker.visible;
         exterior.dispose();
 
         const interiorRoot = new THREE.Group();
@@ -271,6 +283,8 @@ try {
 
         return {
             exteriorState,
+            authoredTankerVisible,
+            authoredVehicleTraverseCount,
             interiorFrames,
             packagingFrames,
             intakeCompleteFrames,
@@ -291,6 +305,10 @@ try {
 
     assert.equal(result.exteriorState.sampleCollected, true, 'the outside technician should collect the tanker sample');
     assert.equal(result.exteriorState.parking, false, 'sampling should wait for the tanker to finish its curved yard parking route');
+    assert.equal(result.exteriorState.dispatchVehicleCached, true, 'MPP receiving should retain the handed-off tanker reference');
+    assert.equal(result.exteriorState.authoredTankersHidden, 1, 'the redundant authored tanker should be cached once');
+    assert.equal(result.authoredTankerVisible, false, 'the redundant authored tanker should remain hidden');
+    assert.equal(result.authoredVehicleTraverseCount, 1, 'MPP vehicle discovery must not traverse again on later frames');
     assert.deepEqual(result.exteriorState.parkingBay, [-151.7, 0.025, 8.5], 'the tanker should use the screenshot-derived wall bay');
     assert.deepEqual(result.exteriorState.marker.position, [-142.1, 1.2, -5.7], 'MPP receiving should expose the requested three-metre trigger marker');
     assert.equal(result.interiorState.labApproved, true, 'the lab should approve the intake sample');

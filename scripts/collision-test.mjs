@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import {
     buildColliderFromTriangles,
     buildWorldCollider,
     CapsuleController,
     findWalkableSurfaceY,
+    raycastWorldCollider,
 } from '../src/core/collision.js';
+import { FollowCamera } from '../src/core/follow-camera.js';
 
 function addQuad(triangles, a, b, c, d) {
     triangles.push(...a, ...b, ...c, ...b, ...d, ...c);
@@ -65,6 +68,58 @@ function fakeInstancedTriangle(includeWorldCollision) {
         updateMatrixWorld() {},
         traverse(callback) { callback(mesh); },
     };
+}
+
+// Camera obstruction uses the same indexed triangles as player collision and
+// returns the nearest two-sided hit along a finite segment.
+{
+    const collider = makeCollider({ wall: true });
+    assert.equal(
+        raycastWorldCollider(collider, { x: 0, y: 1.5, z: 0 }, { x: 1, y: 0, z: 0 }, 5),
+        2,
+    );
+    assert.equal(
+        raycastWorldCollider(collider, { x: 4, y: 1.5, z: 0 }, { x: -2, y: 0, z: 0 }, 5),
+        2,
+    );
+    assert.equal(
+        raycastWorldCollider(collider, { x: 0, y: 1.5, z: 0 }, { x: 1, y: 0, z: 0 }, 1.5),
+        null,
+    );
+}
+
+// FollowCamera consumes the indexed collider directly and does not fall back
+// to recursively raycasting the rendered environment when that index exists.
+{
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.set(5, 1.1, 0);
+    const controls = {
+        target: new THREE.Vector3(0, 1.1, 0),
+        addEventListener() {},
+    };
+    const target = { position: new THREE.Vector3() };
+    let legacyRootQueries = 0;
+    const followCamera = new FollowCamera({
+        camera,
+        controls,
+        target,
+        settings: {
+            distance: 5,
+            minDistance: 1.2,
+            targetHeight: 1.1,
+            collisionMargin: 0.25,
+            collisionInSharpness: 24,
+            collisionOutSharpness: 4,
+        },
+        getWorldCollider: () => makeCollider({ wall: true }),
+        getCollisionRoots: () => {
+            legacyRootQueries += 1;
+            return [];
+        },
+    });
+    followCamera.update(0.1, new THREE.Vector3());
+    assert.equal(legacyRootQueries, 0);
+    assert(camera.position.distanceTo(controls.target) < 2.5, 'camera should retract in front of the indexed wall');
 }
 
 // A resting capsule should not jitter or gradually sink into a coplanar floor.
