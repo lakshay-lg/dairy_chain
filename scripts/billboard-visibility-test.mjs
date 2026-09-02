@@ -27,7 +27,12 @@ assert.match(source, /projectedBoundsOverlap\(/);
 assert.match(source, /actorNearDistance >= panelDistance/);
 assert.match(source, /overlayActorOccluded = this\.isForegroundActorOverlapping/);
 assert.match(source, /overlayEnvironmentOccluded = this\.isOverlayOccluded/);
-assert.match(source, /raycaster\.intersectObjects\(occlusionMeshes, false\)/);
+// Environment occlusion resolves through the indexed world collider; the raw
+// mesh scan survives only as the fallback for consumers without a collider.
+// See scripts/billboard-occlusion-test.mjs for the behavioural contract.
+assert.match(source, /isOcclusionRayBlocked\(/);
+assert.match(source, /raycastWorldCollider\(collider, origin, direction, distance\)/);
+assert.match(source, /raycaster\.intersectObjects\(meshes, false\)/);
 assert.match(source, /OCCLUSION_SAMPLES/);
 assert.match(source, /-webkit-backface-visibility:hidden/);
 assert.match(source, /overlayOccluded: this\.overlayOccluded/);

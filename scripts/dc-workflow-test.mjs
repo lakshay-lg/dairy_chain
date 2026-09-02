@@ -111,7 +111,7 @@ try {
 
     const result = await page.evaluate(async () => {
         const THREE = await import('three');
-        const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+        const { createGltfLoader } = await import('/src/core/gltf-loader.js');
         const { DCInteriorWorkflowDirector, DCExteriorWorkflowDirector } = await import('/src/systems/gameplay/dc-workflow.js');
 
         const messages = [];
@@ -143,7 +143,7 @@ try {
         };
 
         const interiorRoot = new THREE.Group();
-        const interiorLoader = new GLTFLoader();
+        const interiorLoader = createGltfLoader();
         const inventoryBox = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.5775, 0.75));
         inventoryBox.name = 'DC_INVENTORY_CRATE_01';
         inventoryBox.position.set(-11.8, 1.84, -3);
@@ -161,6 +161,7 @@ try {
             timeScale: 60,
             characterFactory,
         });
+        const preInitInteriorState = interior.getDebugState();
         await interior.init();
         interior.startReceiving();
         let interiorFrames = 0;
@@ -222,7 +223,7 @@ try {
 
         const exterior = new DCExteriorWorkflowDirector({
             root: exteriorRoot,
-            loader: new GLTFLoader(),
+            loader: createGltfLoader(),
             propAssetUrl: '/public/assets/models/props/dc_workflow_props.glb',
             vehicleAssetUrl: '/public/assets/models/facilities/mpp_exterior_vehicles.glb',
             hud: hud(),
@@ -267,6 +268,7 @@ try {
         exterior.dispose();
 
         return {
+            preInitInteriorState,
             interiorFrames,
             interiorState,
             productRoots,
@@ -285,6 +287,8 @@ try {
         };
     });
 
+    assert.equal(result.preInitInteriorState.ready, false, 'an early interior exit should report an uninitialized workflow safely');
+    assert.equal(result.preInitInteriorState.backpackAttached, false, 'an early interior exit must not inspect a missing delivery bag');
     assert.equal(result.interiorState.ready, true, 'the interior workflow should initialize');
     assert.equal(result.interiorState.workerCount, 4, 'the receiving team should contain four workers');
     assert.deepEqual(result.interiorState.deskOperators, { female: 1, male: 1 }, 'reception should retain its two distinct operators');

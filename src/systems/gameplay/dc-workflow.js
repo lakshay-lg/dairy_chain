@@ -349,6 +349,13 @@ class DCActor {
         ));
     }
 
+    faceInstant(target) {
+        this.root.rotation.y = Math.atan2(
+            target.x - this.root.position.x,
+            target.z - this.root.position.z,
+        );
+    }
+
     moveTowards(target, speed, delta) {
         const dx = target.x - this.root.position.x;
         const dz = target.z - this.root.position.z;
@@ -1062,6 +1069,8 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
     }
 
     getDebugState() {
+        const deliveryBag = this.props.deliveryBag ?? null;
+        const deliveryBoy = this.actors.get('deliveryBoy') ?? null;
         return {
             mode: 'interior',
             ready: this.ready,
@@ -1069,8 +1078,13 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
             workerCount: [...this.actors.keys()].filter((id) => id.startsWith('worker')).length,
             deskOperators: { female: 1, male: 1 },
             deliveryBoyCount: this.actors.has('deliveryBoy') ? 1 : 0,
-            backpackAttached: this.props.deliveryBag?.parent === this.actors.get('deliveryBoy')?.root &&
-                Math.abs(this.props.deliveryBag.position.x) < 0.001 && this.props.deliveryBag.position.z < 0,
+            backpackAttached: Boolean(
+                deliveryBag
+                && deliveryBoy
+                && deliveryBag.parent === deliveryBoy.root
+                && Math.abs(deliveryBag.position.x) < 0.001
+                && deliveryBag.position.z < 0
+            ),
             completedWorkerTrips: this.completedWorkerTrips,
             completedWorkerIds: [...this.completedWorkerIds].sort(),
             completedWorkerCount: this.completedWorkerIds.size,

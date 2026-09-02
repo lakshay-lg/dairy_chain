@@ -3,6 +3,7 @@ import { RoadEditor, SNAP_ANGLES } from './road-editor.js';
 import { RiverEditor } from './river-editor.js';
 import { VegetationEditor, SPECIES_OPTIONS, VEGETATION_DEFAULTS, LOD_MODE_OPTIONS } from './vegetation-editor.js';
 import { createStandaloneBridge } from '../systems/environment/river.js';
+import { thawTransforms } from '../core/static-transforms.js';
 
 const EDIT_VERSION = 1;
 const MODE_TO_ROAD_MODE = Object.freeze({
@@ -816,6 +817,12 @@ export class SceneEditor {
             return;
         }
         const selected = this.bridgeForObject(hit.object) ?? hit.object;
+        // Placed world geometry has its automatic matrix updates switched off.
+        // TransformControls mutates position/quaternion/scale directly, so the
+        // object has to start maintaining its own matrix again before it can be
+        // dragged. (`applyTransforms` does not need this: it calls
+        // updateMatrix() and forces a world update itself.)
+        thawTransforms(selected);
         this.transformControl.attach(selected);
         this.transformControl.setMode(this.settings.transform);
         if (selected.userData.isEditorPlaceableBridge) {

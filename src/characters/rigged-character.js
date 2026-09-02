@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGltfLoader } from '../core/gltf-loader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { ASSETS } from '../config/assets.js';
 import { AvatarClothing } from './avatar-clothing.js';
@@ -39,7 +39,7 @@ export const CHARACTER_PROFILES = Object.freeze({
     resident: Object.freeze({ variant: 'female', outfit: 'resident', features: true, hair: 0x3d2926, top: 0x7c304f, topSecondary: 0xdba57f, bottom: 0x133e45, footwear: 0x1b1312, accent: 0xd98334 }),
 });
 
-const loader = new GLTFLoader();
+const loader = createGltfLoader();
 const sourcePromises = new Map();
 const loadCounts = new Map();
 const specialistAnimationPromises = new Map();

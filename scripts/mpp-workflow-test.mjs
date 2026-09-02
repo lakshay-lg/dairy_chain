@@ -74,7 +74,7 @@ try {
 
     const result = await page.evaluate(async () => {
         const THREE = await import('three');
-        const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+        const { createGltfLoader } = await import('/src/core/gltf-loader.js');
         const {
             MPPDispatchDirector,
             MPPExteriorWorkflowDirector,
@@ -173,7 +173,7 @@ try {
         const coldCratePositions = interior.crates.map((crate) => crate.position.toArray());
         interior.dispose();
 
-        const actualLoader = new GLTFLoader();
+        const actualLoader = createGltfLoader();
         const [actualCore, actualVisual] = await Promise.all([
             actualLoader.loadAsync('/public/assets/models/facilities/mpp_interior_core.glb'),
             actualLoader.loadAsync('/public/assets/models/facilities/mpp_interior.glb'),

@@ -125,7 +125,7 @@ try {
 
     const result = await page.evaluate(async () => {
         const THREE = await import('three');
-        const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+        const { createGltfLoader } = await import('/src/core/gltf-loader.js');
         const { FacilityInterior, FacilityInteriorTransition } = await import('/src/systems/environment/facility-interior.js');
         const { buildWorldCollider, findWalkableSurfaceY } = await import('/src/core/collision.js');
         const { ASSETS } = await import('/src/config/assets.js');
@@ -191,7 +191,7 @@ try {
                 ...ASSETS.models.facilities.gppInterior,
                 combined: ASSETS.models.facilities.gppInterior.combined.replace(/^\.\//, '/'),
             },
-            loader: new GLTFLoader(),
+            loader: createGltfLoader(),
         });
         const gppLoaded = await gpp.load();
         const gppState = gpp.getDebugState();

@@ -1,10 +1,8 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader.js';
 import Stats from 'three/examples/jsm/libs/stats.module.js';
@@ -65,6 +63,7 @@ import { PlayerAvatar } from './characters/player-avatar.js';
 import { RiggedCharacter } from './characters/rigged-character.js';
 import { AssistantCharacter } from './characters/assistant-character.js';
 import { AvatarCustomizer, loadAvatarAppearance } from './ui/avatar-customizer.js';
+import { createGameShell } from './ui/game-shell.js';
 import { setupRiverScene } from './systems/environment/river.js';
 import { Tornado } from './systems/environment/tornado.js';
 import { Fireflies, Dandelions, BirdFlock, Rainbow } from './systems/environment/vfx.js';
@@ -82,7 +81,7 @@ import { isTouchDevice, onViewportChange } from './mobile/device.js';
 import { createTouchControls } from './mobile/touch-controls.js';
 import { MapSignpostSystem } from './systems/environment/map-signposts.js';
 import { MCCProcessDirector } from './systems/gameplay/mcc-process.js';
-import { MCCDispatchDirector } from './systems/gameplay/mcc-dispatch.js';
+import { MCCDispatchDirector, setMCCDispatchAudioVolume } from './systems/gameplay/mcc-dispatch.js';
 import { DCExteriorWorkflowDirector, DCInteriorWorkflowDirector } from './systems/gameplay/dc-workflow.js';
 import {
     MPPDispatchDirector,
@@ -94,9 +93,11 @@ import { FarmLifeDirector } from './systems/gameplay/farm-life.js';
 import {
     DAIRY_JOURNEY_PHASES,
     DairyJourneyDirector,
-    DairyJourneyPanel,
 } from './systems/gameplay/dairy-journey.js';
+import { JourneyObservationMarker } from './systems/gameplay/journey-observation-marker.js';
 import { RewardExperience } from './systems/rewards/reward-experience.js';
+import { freezeSceneRoot, freezeStaticTransforms } from './core/static-transforms.js';
+import { createGltfLoader, initTextureTranscoder } from './core/gltf-loader.js';
 
 const savedStateStr = localStorage.getItem('farmGameState');
 let savedState = null;
@@ -104,6 +105,10 @@ try { if (savedStateStr) savedState = JSON.parse(savedStateStr); } catch (e) { }
 
 // Setup Three.js basics
 const scene = new THREE.Scene();
+// The scene root never moves, but left on automatic updates it recomposes its
+// identity matrix every frame and force-rebuilds the world matrix of all ~2600
+// descendants — which would cancel out freezing the map below.
+freezeSceneRoot(scene);
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
 if (savedState && savedState.camPos) {
     camera.position.set(savedState.camPos.x, savedState.camPos.y, savedState.camPos.z);
@@ -157,6 +162,9 @@ function createRenderer() {
 }
 
 const renderer = createRenderer();
+// KTX2 textures need to know which compressed formats this GPU accepts before
+// any model is parsed.
+initTextureTranscoder(renderer);
 renderer.setSize(window.innerWidth, window.innerHeight);
 document.body.appendChild(renderer.domElement);
 
@@ -241,7 +249,7 @@ const clock = new THREE.Clock();
 // camera coupling as the old editor viewer.
 const transformControl = new TransformControls(camera, renderer.domElement);
 transformControl.addEventListener('dragging-changed', function (event) {
-    controls.enabled = !event.value && !(sceneEditor?.capturesInput() ?? false);
+    controls.enabled = !event.value && !capturesGameplayInput();
 });
 scene.add(transformControl);
 
@@ -327,7 +335,12 @@ applyCharacterSelection();
 // Persist only terrain-confirmed positions. This prevents a fall caused by a
 // temporary collider/load problem from becoming the next session's spawn.
 setInterval(() => {
-    if (!controller.grounded || playerMesh.position.y < -50) return;
+    if (
+        !gameShell?.started
+        || interiorTransition?.state !== 'exterior'
+        || !controller.grounded
+        || playerMesh.position.y < -50
+    ) return;
     localStorage.setItem('farmGameState', JSON.stringify({
         pos: playerMesh.position,
         camPos: camera.position,
@@ -340,6 +353,32 @@ let isGrounded = true;
 let worldCollider = null;
 const controller = new CapsuleController({ radius: 0.4, height: 1.8, centerOffset: 1.0 });
 const keys = { w: false, a: false, s: false, d: false, space: false, shift: false };
+
+function clearGameplayInput() {
+    keys.w = keys.a = keys.s = keys.d = keys.space = keys.shift = false;
+    playerMotion.reset();
+}
+
+function capturesNonShellGameplayInput() {
+    return Boolean(
+        avatarCustomizer?.isOpen
+        || sceneEditor?.capturesInput()
+        || rewardExperience?.ui?.onboardingOpen
+        || rewardExperience?.ui?.drawerOpen
+    );
+}
+
+function capturesGameplayInput() {
+    return Boolean(gameShell?.capturesInput() || capturesNonShellGameplayInput());
+}
+
+function syncGameplayInputAvailability() {
+    gameShell?.setExternalOverlayActive(capturesNonShellGameplayInput());
+    const captured = capturesGameplayInput();
+    if (captured) clearGameplayInput();
+    touchControls?.setSuspended(captured);
+    controls.enabled = !captured && !transformControl.dragging;
+}
 
 // Animated meshes cannot share the deliberately low-rate environment shadow
 // map without leaving a stale silhouette behind them. This small contact patch
@@ -408,12 +447,7 @@ const avatarCustomizer = new AvatarCustomizer({
     },
     onOpenChange: (open) => {
         window.__farmAvatarCustomizing = open;
-        window.__farmTouch?.setSuspended(open);
-        controls.enabled = !open && !transformControl.dragging && !(sceneEditor?.capturesInput() ?? false);
-        if (open) {
-            keys.w = keys.a = keys.s = keys.d = keys.space = keys.shift = false;
-            playerMotion.reset();
-        }
+        syncGameplayInputAvailability();
     },
 });
 window.getPlayerAppearance = () => avatarCustomizer.getDebugState();
@@ -556,7 +590,7 @@ window.buddyGuideToMarker = (name) => {
 };
 
 window.addEventListener('keydown', (event) => {
-    if (avatarCustomizer.isOpen || sceneEditor?.capturesInput() || rewardExperience?.capturesInput()) return;
+    if (capturesGameplayInput()) return;
     switch (event.key.toLowerCase()) {
         case 'w': keys.w = true; break;
         case 'a': keys.a = true; break;
@@ -577,6 +611,7 @@ window.addEventListener('keyup', (event) => {
         case 'shift': keys.shift = false; break;
     }
 });
+window.addEventListener('blur', clearGameplayInput);
 
 // Look at the player initially
 controls.target.copy(playerMesh.position);
@@ -588,6 +623,7 @@ let stats = null;
 let sceneEditor = null;
 let rewardExperience = null;
 let touchControls = null;
+let gameShell = null;
 let activeRiver = null;
 let sunflowerField = null;
 let pumpkinField = null;
@@ -738,6 +774,11 @@ function getBillboardPlaybackPolicy() {
 
 function applyBillboardAudioDebugSettings() {
     billboardSystem?.setPlaybackPolicy(getBillboardPlaybackPolicy());
+    setMCCDispatchAudioVolume(billboardAudioDebugSettings.volumeLevel / 100);
+    gameShell?.setSettings(
+        { masterVolume: billboardAudioDebugSettings.volumeLevel },
+        { notify: false },
+    );
 }
 
 function syncBillboardDebugState(id, state) {
@@ -1554,11 +1595,7 @@ const currentAnimalMinimumLOD = () => (
 const HEN_LOD_DISTANCES = Object.freeze({ 0: 0, 2: 32 });
 const HEN_MAX_ANIMATION_DISTANCE = 60;
 
-const dracoLoader = new DRACOLoader();
-dracoLoader.setDecoderPath('https://unpkg.com/three@0.160.0/examples/jsm/libs/draco/gltf/');
-
-const loader = new GLTFLoader();
-loader.setDRACOLoader(dracoLoader);
+const loader = createGltfLoader();
 
 const facilityAssets = ASSETS.models.facilities;
 const FACILITY_DOOR_ANCHOR_PREFIX = 'FACILITY_DOOR_INTERACTION_';
@@ -1792,8 +1829,126 @@ let mppDispatchDirector = null;
 let dcExteriorWorkflowDirector = null;
 let dcInteriorWorkflowDirector = null;
 const dairyJourneyDirector = new DairyJourneyDirector();
-const dairyJourneyPanel = new DairyJourneyPanel({ journey: dairyJourneyDirector });
 const JOURNEY = DAIRY_JOURNEY_PHASES;
+const JOURNEY_CHAPTERS = Object.freeze([
+    Object.freeze({ id: 'mcc', label: 'MCC Collection' }),
+    Object.freeze({ id: 'tanker', label: 'Tanker to MPP' }),
+    Object.freeze({ id: 'mpp', label: 'MPP Processing' }),
+    Object.freeze({ id: 'flatbed', label: 'Refrigerated Transport' }),
+    Object.freeze({ id: 'dc', label: 'Cold Storage' }),
+    Object.freeze({ id: 'home', label: 'Home Delivery' }),
+]);
+const journeyInitialState = dairyJourneyDirector.getState();
+let lastJourneyPhase = journeyInitialState.phase;
+
+function hasJourneyProgress(state = dairyJourneyDirector.getState()) {
+    return state.phase !== JOURNEY.MCC_OBSERVE || state.completed.length > 0;
+}
+
+function journeyChapter(state) {
+    const index = Math.max(0, JOURNEY_CHAPTERS.findIndex(({ id }) => id === state.chapter));
+    return { ...JOURNEY_CHAPTERS[index], index };
+}
+
+function applyPlayerFacingSetting(key, value) {
+    if (key === 'graphicsQuality') {
+        applyGraphicsQuality(value);
+        return;
+    }
+    if (key === 'masterVolume') {
+        const normalizedVolume = THREE.MathUtils.clamp(Number(value) || 0, 0, 100);
+        billboardAudioDebugSettings.volumeLevel = normalizedVolume;
+        applyBillboardAudioDebugSettings();
+    }
+}
+
+function applyPlayerFacingSettings(settings) {
+    applyPlayerFacingSetting('graphicsQuality', settings.graphicsQuality);
+    applyPlayerFacingSetting('masterVolume', settings.masterVolume);
+}
+
+function syncJourneyObjective(state = dairyJourneyDirector.getState()) {
+    if (!gameShell || !isFarmMainScene(exteriorSceneFile)) {
+        gameShell?.clearObjective();
+        return;
+    }
+    const chapter = journeyChapter(state);
+    const observation = state.observation?.available
+        ? {
+            active: true,
+            progress: state.observation.progress,
+            label: state.observation.elapsed > 0
+                ? 'Observing process'
+                : 'Stand in the marked area',
+        }
+        : null;
+    gameShell.setObjective({
+        eyebrow: `Step ${chapter.index + 1} · ${chapter.label}`,
+        title: state.objective,
+        detail: state.resetAfterCheckpoint
+            ? 'A new day has started. This active process will reset at the next safe checkpoint.'
+            : 'Progress is saved automatically at safe checkpoints.',
+        step: chapter.index + 1,
+        total: JOURNEY_CHAPTERS.length,
+        progress: state.completed.length / JOURNEY_CHAPTERS.length,
+        observation,
+    });
+}
+
+function showJourneyCompletion(state) {
+    gameShell?.showCompletion({
+        title: 'Fresh milk, safely delivered',
+        message: 'You followed today’s complete dairy journey from the farmer’s milk collection to the family doorstep.',
+        stats: [
+            { value: '6 / 6', label: 'Stages complete' },
+            { value: '100%', label: 'Journey progress' },
+            { value: state.dayKey, label: 'Journey day' },
+        ],
+        reward: '✓ Temperature-controlled farm-to-home chain completed',
+        onPrimary: () => gameShell?.showToast({
+            title: 'Free exploration enabled',
+            message: 'You can keep exploring the dairy world, or restart from the pause menu.',
+        }),
+    });
+}
+
+gameShell = createGameShell({
+    canContinue: hasJourneyProgress(journeyInitialState),
+    initialSettings: {
+        graphicsQuality: initialGraphicsChoice,
+    },
+    callbacks: {
+        onStart: ({ mode }) => {
+            const beforeStart = dairyJourneyDirector.getState();
+            if (mode === 'new' && hasJourneyProgress(beforeStart)) {
+                dairyJourneyDirector.restart();
+            } else if (mode === 'continue' && hasJourneyProgress(beforeStart)) {
+                gameShell.showRecovery({
+                    message: 'You are back at the latest safe checkpoint. Your current objective is ready.',
+                });
+            }
+            gameShell.setCanContinue(true);
+            syncJourneyObjective();
+            syncGameplayInputAvailability();
+        },
+        onPauseChange: () => syncGameplayInputAvailability(),
+        onScreenChange: () => syncGameplayInputAvailability(),
+        onRestartRequest: () => {
+            dairyJourneyDirector.restart();
+            gameShell.showToast({
+                title: 'Journey restarted',
+                message: 'Today’s route has been reset to milk collection at the MCC.',
+            });
+            return true;
+        },
+        onReturnToTitle: () => syncGameplayInputAvailability(),
+        onSettingChange: (key, value) => applyPlayerFacingSetting(key, value),
+    },
+});
+const journeyObservationMarker = new JourneyObservationMarker({
+    scene,
+    touchOptimized: IS_TOUCH,
+});
 const journeyObservationTarget = new THREE.Vector3();
 let farmLifeDirector = null;
 let regionalFruitOrchard = null;
@@ -1809,10 +1964,13 @@ let mppPackagingComplete = false;
 // the interior exit path to place the player only after the exterior world is
 // actually ready.
 let onSceneReadyOnce = null;
+let onSceneLoadErrorOnce = null;
 let exteriorSceneFile = DEFAULT_SCENE;
 const capturesExternalOverlayInput = () => Boolean(
-    avatarCustomizer.isOpen || sceneEditor?.capturesInput()
+    avatarCustomizer.isOpen || sceneEditor?.capturesInput() || gameShell?.capturesInput()
 );
+syncGameplayInputAvailability();
+window.__gameShell = gameShell;
 
 function createMccJourneyDispatch() {
     if (mccDispatchDirector || !currentBgScene) return mccDispatchDirector;
@@ -1979,7 +2137,7 @@ function resolveDairyJourneyObservationGate() {
             if (!mppExteriorWorkflowDirector?.startSampling()) return false;
             dairyJourneyDirector.setPhase(JOURNEY.MPP_SAMPLING);
             return true;
-        }, { dwellSeconds: 1 });
+        }, { dwellSeconds: 1, useExistingMarker: true });
     }
     if (phase === JOURNEY.MPP_INTAKE_OBSERVE) {
         return journeyGate(phase, 'mpp-intake', mppInteriorWorkflowDirector?.getObservationTarget('intake', journeyObservationTarget), 9, () => {
@@ -2007,7 +2165,7 @@ function resolveDairyJourneyObservationGate() {
             if (!dcExteriorWorkflowDirector?.beginUnloading()) return false;
             dairyJourneyDirector.setPhase(JOURNEY.DC_UNLOADING);
             return true;
-        }, { dwellSeconds: 1 });
+        }, { dwellSeconds: 1, useExistingMarker: true });
     }
     if (phase === JOURNEY.DC_RECEIVING_OBSERVE) {
         return journeyGate(phase, 'dc-receiving', dcInteriorWorkflowDirector?.getObservationTarget('receiving', journeyObservationTarget), 10, () => {
@@ -2085,7 +2243,19 @@ function updateActiveGameplayDirectors(delta, playerPosition) {
             dcExteriorWorkflowDirector?.update(delta, playerPosition);
         }
     }
-    dairyJourneyDirector.update(delta, playerPosition, resolveDairyJourneyObservationGate());
+    const observationGate = resolveDairyJourneyObservationGate();
+    dairyJourneyDirector.update(delta, playerPosition, observationGate);
+    journeyObservationMarker.update(gameShell?.settings.reducedMotion ? 0 : delta, {
+        gate: observationGate,
+        observation: dairyJourneyDirector.observation,
+        playerPosition,
+        active: Boolean(
+            gameShell?.started
+            && !gameShell.capturesInput()
+            && gameShell.settings.showGuidance
+            && !interiorTransition?.locked
+        ),
+    });
 }
 
 function resolveActivePlayerDynamicCollisions(current, previous) {
@@ -2192,8 +2362,8 @@ try {
         originalMapId: SCENES.ORIGINAL_MAIN_MAP,
         capturesExternalInput: capturesExternalOverlayInput,
         onOpenChange: ({ onboarding, drawer }) => {
-            if (!onboarding && !drawer) return;
-            keys.w = keys.a = keys.s = keys.d = keys.space = keys.shift = false;
+            if (onboarding || drawer) clearGameplayInput();
+            syncGameplayInputAvailability();
         },
     });
     rewardExperience.setDebug(isDebugMode);
@@ -2452,6 +2622,7 @@ function applyGraphicsQuality(choice, { persist = true } = {}) {
     applyStylization({ persist: false });
     lastGraphicsRenderTime = -Infinity;
     if (persist) localStorage.setItem(GRAPHICS_STORAGE_KEY, requested);
+    gameShell?.setSettings({ graphicsQuality: requested }, { notify: false });
     return getGraphicsState();
 }
 
@@ -2644,15 +2815,43 @@ function disposeCurrentEnvironment() {
     vfxRainbow = null;
 }
 
+function sceneLoadingName(filename) {
+    if (filename === SCENES.OPTIMIZED_MAIN_MAP) return 'the dairy world';
+    if (filename === SCENES.ORIGINAL_MAIN_MAP) return 'the archived main map';
+    if (filename === SCENES.GCC_MAIN_MAP) return 'the ghee map';
+    return 'the selected map';
+}
+
+function showSceneLoadFailure(error) {
+    console.error('[scene] failed to load environment', error);
+    gameShell?.hideLoading();
+    if (gameShell?.started) gameShell.showTitle({ canContinue: true });
+    gameShell?.setStartEnabled(false);
+    gameShell?.showToast({
+        title: 'This area could not be loaded',
+        message: 'Your journey progress is safe. Reload the game to return to the latest checkpoint.',
+        tone: 'error',
+        duration: 0,
+        actionLabel: 'Reload game',
+        onAction: () => window.location.reload(),
+    });
+    syncGameplayInputAvailability();
+}
+
 function loadScene(filename) {
     if (!Object.values(SCENES).includes(filename)) {
         console.warn('[scene] Unknown scene; loading the default map.', filename);
         filename = DEFAULT_SCENE;
     }
-    dairyJourneyPanel.setVisible(isFarmMainScene(filename));
     envSettings.sceneFile = filename;
     exteriorSceneFile = filename;
     const requestedLoad = ++sceneLoadToken;
+    const returningOutside = interiorTransition?.state === 'exiting';
+    gameShell?.showLoading({
+        title: returningOutside ? 'Returning outdoors' : 'Preparing your journey',
+        message: `Loading ${sceneLoadingName(filename)}…`,
+    });
+    gameShell?.setStartEnabled(false);
     disposeCurrentEnvironment();
 
     loader.load(filename, (gltf) => {
@@ -2710,6 +2909,12 @@ function loadScene(filename) {
             }
 
             scene.add(currentBgScene);
+            // The map's own geometry is placed exactly once. Freezing it here —
+            // before farm life, crops, facilities, billboards and animals parent
+            // themselves into the same root — keeps those later additions on the
+            // normal automatic-update path while the thousands of static map
+            // nodes stop recomposing their matrices every frame.
+            freezeStaticTransforms(currentBgScene);
             if (isFarmMainScene(filename)) installColdStorageExitThreshold(currentBgScene);
             clearFacilityExteriorInteractions();
             if (isFarmMainScene(filename)) {
@@ -3049,6 +3254,10 @@ function loadScene(filename) {
                     getOcclusionRoots: () => [
                         currentBgScene,
                     ].filter(Boolean),
+                    // Same environment root the occlusion meshes came from, but
+                    // indexed: overlay occlusion probes the uniform grid instead
+                    // of brute-forcing every mesh in the map.
+                    getOcclusionCollider: () => worldCollider,
                     getForegroundActors: () => [
                         playerMesh,
                         workerMesh,
@@ -3128,8 +3337,30 @@ function loadScene(filename) {
             if (onSceneReadyOnce) {
                 const ready = onSceneReadyOnce;
                 onSceneReadyOnce = null;
+                onSceneLoadErrorOnce = null;
                 ready(currentBgScene);
             }
+            lastGraphicsRenderTime = -Infinity;
+            syncJourneyObjective();
+            gameShell?.setStartEnabled(true);
+            gameShell?.hideLoading();
+            syncGameplayInputAvailability();
+        }, (progressEvent) => {
+            if (requestedLoad !== sceneLoadToken) return;
+            const total = Number(progressEvent.total);
+            const loaded = Number(progressEvent.loaded);
+            gameShell?.updateLoading(
+                total > 0 && Number.isFinite(loaded) ? loaded / total : null,
+            );
+        }, (error) => {
+            if (requestedLoad !== sceneLoadToken) return;
+            currentBgScene = null;
+            worldCollider = null;
+            const rejectTransition = onSceneLoadErrorOnce;
+            onSceneReadyOnce = null;
+            onSceneLoadErrorOnce = null;
+            if (rejectTransition) rejectTransition(error);
+            else showSceneLoadFailure(error);
         });
 }
 
@@ -3146,10 +3377,8 @@ sceneEditor = new SceneEditor({
         loadScene(sceneId);
     },
     onCaptureChange: (capturing) => {
-        controls.enabled = !capturing && !transformControl.dragging;
-        if (capturing) {
-            keys.w = keys.a = keys.s = keys.d = keys.space = keys.shift = false;
-        }
+        if (capturing) clearGameplayInput();
+        syncGameplayInputAvailability();
     },
 });
 sceneEditor.setDebugEnabled(isDebugMode);
@@ -3166,7 +3395,7 @@ const OUTDOOR_CAMERA = Object.freeze({
     collisionMargin: cameraSettings.collisionMargin,
 });
 
-applyGraphicsQuality(initialGraphicsChoice, { persist: false });
+applyPlayerFacingSettings(gameShell.getSettings());
 
 const facilityDoorPrompt = document.createElement('button');
 facilityDoorPrompt.id = 'facility-door-prompt';
@@ -3174,17 +3403,17 @@ facilityDoorPrompt.type = 'button';
 facilityDoorPrompt.hidden = true;
 facilityDoorPrompt.setAttribute('aria-live', 'polite');
 facilityDoorPrompt.style.cssText = [
-    'position:fixed', 'left:50%', 'bottom:max(34px, env(safe-area-inset-bottom))',
+    'position:fixed', 'left:50%', 'bottom:calc(env(safe-area-inset-bottom, 0px) + 24px)',
     'transform:translateX(-50%)', 'z-index:124', 'display:none', 'align-items:center',
-    'gap:11px', 'padding:10px 16px', 'border:1px solid rgba(121,225,239,.72)',
+    'gap:11px', 'min-height:48px', 'max-width:calc(100vw - 32px)', 'padding:9px 16px', 'border:1px solid rgba(121,225,239,.72)',
     'border-radius:10px', 'background:rgba(7,24,32,.94)', 'color:#efffff',
     'box-shadow:0 8px 26px rgba(0,0,0,.34)', 'font:600 14px/1.2 Inter,system-ui,sans-serif',
     'letter-spacing:.01em', 'cursor:pointer', 'pointer-events:auto',
 ].join(';');
 const facilityDoorKey = document.createElement('span');
-facilityDoorKey.textContent = 'E';
+facilityDoorKey.textContent = IS_TOUCH ? 'TAP' : 'E';
 facilityDoorKey.style.cssText = [
-    'display:grid', 'place-items:center', 'width:28px', 'height:28px',
+    'display:grid', 'place-items:center', `width:${IS_TOUCH ? 42 : 28}px`, 'height:28px',
     'border:1px solid rgba(214,253,255,.9)', 'border-radius:6px',
     'background:rgba(42,122,139,.7)', 'font-weight:900', 'font-size:14px',
 ].join(';');
@@ -3196,7 +3425,10 @@ function setFacilityDoorPrompt(interaction) {
     facilityDoorPrompt.hidden = !interaction;
     facilityDoorPrompt.style.display = interaction ? 'flex' : 'none';
     facilityDoorLabel.textContent = interaction?.label ?? '';
-    facilityDoorPrompt.setAttribute('aria-label', interaction ? `Press E to ${interaction.label}` : '');
+    facilityDoorPrompt.setAttribute(
+        'aria-label',
+        interaction ? `${IS_TOUCH ? 'Tap' : 'Press E'} to ${interaction.label}` : '',
+    );
 }
 
 interiorTransition = new FacilityInteriorTransition({
@@ -3212,7 +3444,8 @@ interiorTransition = new FacilityInteriorTransition({
         currentBgScene = null;
         worldCollider = null;
     },
-    exitEnvironment: (returnState) => new Promise((resolve) => {
+    exitEnvironment: (returnState) => new Promise((resolve, reject) => {
+        onSceneLoadErrorOnce = reject;
         onSceneReadyOnce = (root) => {
             // The facility system has already been recreated by loadScene and
             // rediscovers the unchanged facility placement anchor on its own.
@@ -3249,6 +3482,25 @@ interiorTransition = new FacilityInteriorTransition({
     },
     onInteractionChange: setFacilityDoorPrompt,
     onStateChange: (state) => {
+        const facilityLabel = {
+            mccInterior: 'Milk Collection Centre',
+            mppInterior: 'Milk Processing Plant',
+            coldStorageInterior: 'Cold Storage',
+        }[interiorTransition?.activeId] ?? 'facility';
+        if (state === 'entering') {
+            gameShell?.showLoading({
+                title: 'Entering facility',
+                message: 'Preparing the interior, people, and active process…',
+            });
+        } else if (state === 'exiting') {
+            gameShell?.showLoading({
+                title: `Leaving ${facilityLabel}`,
+                message: 'Restoring the exterior world and your safe return point…',
+            });
+        } else if (state === 'interior' || state === 'exterior') {
+            gameShell?.hideLoading();
+            syncGameplayInputAvailability();
+        }
         if (state === 'exiting') {
             const activeId = interiorTransition?.activeId;
             const mccState = activeId === 'mccInterior' ? mccProcessDirector?.getDebugState() ?? {} : null;
@@ -3401,32 +3653,64 @@ interiorTransition = new FacilityInteriorTransition({
 });
 
 function activateFacilityDoorInteraction(event = null) {
-    if (rewardExperience?.capturesInput()) return false;
+    if (capturesGameplayInput()) return false;
     if (!interiorTransition?.nearbyInteraction || interiorTransition.locked) return false;
     event?.preventDefault();
     event?.stopImmediatePropagation();
-    void interiorTransition.interact();
+    void interiorTransition.interact().then((changed) => {
+        if (changed !== false) return;
+        gameShell?.hideLoading();
+        gameShell?.showToast({
+            title: 'Facility unavailable',
+            message: 'The facility could not be opened. Your exterior checkpoint is still safe.',
+            tone: 'warning',
+        });
+    }).catch((error) => showSceneLoadFailure(error));
     return true;
 }
 
 window.addEventListener('keydown', (event) => {
     if (event.code !== 'KeyE' || event.repeat) return;
-    if (avatarCustomizer.isOpen || sceneEditor?.capturesInput() || rewardExperience?.capturesInput()) return;
+    if (capturesGameplayInput()) return;
     activateFacilityDoorInteraction(event);
 }, true);
 facilityDoorPrompt.addEventListener('click', () => activateFacilityDoorInteraction());
 
 dairyJourneyDirector.subscribe((state, type) => {
+    syncJourneyObjective(state);
+    gameShell?.setCanContinue(hasJourneyProgress(state));
+
+    const phaseChanged = state.phase !== lastJourneyPhase;
+    if (
+        type === 'phase'
+        && phaseChanged
+        && IS_TOUCH
+        && gameShell?.started
+        && gameShell.settings.haptics
+    ) {
+        try { navigator.vibrate?.(state.phase === JOURNEY.COMPLETE ? [35, 45, 70] : 24); } catch { }
+    }
+    if (type === 'phase' && phaseChanged && state.phase === JOURNEY.COMPLETE && gameShell?.started) {
+        showJourneyCompletion(state);
+    }
+    lastJourneyPhase = state.phase;
+
     if (type !== 'restart' && type !== 'daily-reset') return;
     mppSampleReady = false;
     mppPackagingComplete = false;
+    gameShell?.showToast({
+        title: type === 'daily-reset' ? 'A new daily journey is ready' : 'Journey reset',
+        message: 'Starting again from milk collection at the MCC.',
+        tone: 'success',
+    });
     if (interiorTransition?.state === 'interior') {
-        void interiorTransition.exit();
+        void interiorTransition.exit().catch((error) => showSceneLoadFailure(error));
     } else if (currentBgScene && isFarmMainScene(exteriorSceneFile)) {
         loadScene(exteriorSceneFile);
     }
 });
 
+syncJourneyObjective(journeyInitialState);
 loadScene(envSettings.sceneFile);
 
 
@@ -3850,30 +4134,29 @@ const movementDelta = new THREE.Vector3();
 const playerPositionBeforeDynamicCollision = new THREE.Vector3();
 const buddyPositionBeforeDynamicCollision = new THREE.Vector3();
 
-let lastRealTime = Date.now();
+let gameplayElapsedTime = 0;
+let renderElapsedTime = 0;
 let lastRewardEvidenceTime = -Infinity;
 let rewardWorkflowEvidence = {};
 
 function animate() {
     requestAnimationFrame(animate);
-    const delta = clock.getDelta();
-    const elapsedTime = clock.getElapsedTime();
-    const editorCapturesInput = avatarCustomizer.isOpen ||
-        (sceneEditor?.capturesInput() ?? false) ||
-        (rewardExperience?.capturesInput() ?? false);
+    const frameDelta = Math.min(clock.getDelta(), 0.1);
+    renderElapsedTime += frameDelta;
+    const editorCapturesInput = capturesGameplayInput();
+    const delta = editorCapturesInput ? 0 : frameDelta;
+    if (!editorCapturesInput) gameplayElapsedTime += frameDelta;
+    const elapsedTime = gameplayElapsedTime;
     const renderCamera = sceneEditor?.getRenderCamera(camera) ?? camera;
     
     // --- Day / Night Logic ---
-    const now = Date.now();
-    if (timeSettings.realtimeSync) {
+    if (timeSettings.realtimeSync && (!gameShell?.started || !editorCapturesInput)) {
         const d = new Date();
         timeSettings.timeOfDay = d.getHours() + (d.getMinutes() / 60) + (d.getSeconds() / 3600);
-    } else {
-        const realDeltaSec = (now - lastRealTime) / 1000;
-        const inGameHoursPassed = (realDeltaSec * timeSettings.timeMultiplier) / 3600;
+    } else if (!timeSettings.realtimeSync) {
+        const inGameHoursPassed = (delta * timeSettings.timeMultiplier) / 3600;
         timeSettings.timeOfDay = (timeSettings.timeOfDay + inGameHoursPassed) % 24;
     }
-    lastRealTime = now;
 
     // Orbit the sun: 6:00 (Dawn) = East (x>0, y=0), 12:00 (Noon) = Zenith (x=0, y>0), 18:00 (Dusk) = West (x<0, y=0)
     const sunAngle = ((timeSettings.timeOfDay - 6) / 12) * Math.PI; 
@@ -4162,11 +4445,11 @@ function animate() {
         ? 1 / activeGraphicsProfile.targetFps
         : 0;
     const shouldRender = renderInterval === 0 ||
-        elapsedTime - lastGraphicsRenderTime >= renderInterval * 0.9;
+        renderElapsedTime - lastGraphicsRenderTime >= renderInterval * 0.9;
     if (shouldRender) {
         adaptiveStylization.render(scene, renderCamera);
         billboardSystem?.renderOverlay(renderCamera, playerMesh.position);
-        lastGraphicsRenderTime = elapsedTime;
+        lastGraphicsRenderTime = renderElapsedTime;
     }
 
     if (isDebugMode && shouldRender) {
@@ -4180,6 +4463,7 @@ function animate() {
 
 if (IS_TOUCH) {
     touchControls = createTouchControls({
+        showDebugTools: graphicsQueryParams.get('debug') === '1',
         onDebugToggle: () => toggleDebugMode(),
         onTransformMode: (mode) => {
             if (sceneEditor?.isItemMode()) sceneEditor.setTransformMode(mode);
@@ -4188,6 +4472,7 @@ if (IS_TOUCH) {
         onPrintPosition: () => printPlayerPosition(),
     });
     window.__farmTouch = touchControls;
+    syncGameplayInputAvailability();
 }
 
 // Start the animation loop
@@ -4210,7 +4495,7 @@ if (IS_TOUCH) {
 
 // Debug Mode Selection & Transform
 window.addEventListener('dblclick', (event) => {
-    if (sceneEditor?.capturesInput()) return;
+    if (capturesGameplayInput()) return;
     if (!window.animalEditParams || !window.animalEditParams.enableEdit) return;
 
     mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
@@ -4248,7 +4533,7 @@ function printPlayerPosition() {
 }
 
 window.addEventListener('keydown', (event) => {
-    if (avatarCustomizer.isOpen || rewardExperience?.capturesInput()) return;
+    if (capturesGameplayInput()) return;
     // Debug toggle: Shift + G
     if (event.shiftKey && event.key.toLowerCase() === 'g') {
         toggleDebugMode();

@@ -4,6 +4,8 @@ import {
     CSS3DRenderer,
 } from 'three/examples/jsm/renderers/CSS3DRenderer.js';
 
+import { raycastWorldCollider } from '../../core/collision.js';
+
 export const BILLBOARD_TEST_VIDEOS = Object.freeze({
     landscape: Object.freeze({
         label: 'Landscape — Country Delight',
@@ -366,6 +368,41 @@ function canRaycastForOverlayOcclusion(object) {
         !object.isInstancedMesh &&
         materialCanOcclude(object.material)
     );
+}
+
+/**
+ * Resolve one overlay occlusion sample: is anything solid between `origin` and
+ * a point `distance` along `direction`?
+ *
+ * The indexed world collider only tests triangles in the uniform-grid cells the
+ * short camera-to-panel segment actually touches, so the cost is independent of
+ * world size. Scanning `meshes` with a raycaster instead is O(scene): three.js
+ * has no BVH, and map-sized meshes such as the terrain fail the cheap bounds
+ * rejection and fall through to a full triangle loop on every ray. That path is
+ * kept only for isolated consumers that never build a collider, mirroring the
+ * follow camera's obstruction probe.
+ */
+export function isOcclusionRayBlocked({
+    collider = null,
+    meshes = [],
+    raycaster = null,
+    origin,
+    direction,
+    distance,
+    acceptHit = null,
+}) {
+    if (!(distance > 0)) return false;
+
+    if (collider) {
+        return raycastWorldCollider(collider, origin, direction, distance) != null;
+    }
+
+    if (!raycaster || !meshes.length) return false;
+    raycaster.near = 0.02;
+    raycaster.far = distance;
+    raycaster.set(origin, direction);
+    const hits = raycaster.intersectObjects(meshes, false);
+    return acceptHit ? hits.some((hit) => acceptHit(hit)) : hits.length > 0;
 }
 
 function resetProjectedBounds(bounds) {
@@ -743,8 +780,8 @@ class DynamicAdvertisingBillboard {
         return this.overlayVisible;
     }
 
-    isOverlayOccluded(camera, raycaster, occlusionMeshes) {
-        if (!occlusionMeshes.length) return false;
+    isOverlayOccluded(camera, raycaster, occlusionMeshes, collider = null) {
+        if (!collider && !occlusionMeshes.length) return false;
         camera.getWorldPosition(this.occlusionOrigin);
         this.screen.updateWorldMatrix(true, false);
 
@@ -758,17 +795,21 @@ class DynamicAdvertisingBillboard {
             const panelDistance = this.occlusionDirection.length();
             if (panelDistance <= OCCLUSION_RAY_MARGIN) continue;
 
-            raycaster.near = 0.02;
-            raycaster.far = panelDistance - OCCLUSION_RAY_MARGIN;
-            raycaster.set(
-                this.occlusionOrigin,
-                this.occlusionDirection.multiplyScalar(1 / panelDistance),
-            );
-            const hits = raycaster.intersectObjects(occlusionMeshes, false);
-            if (hits.some((hit) => (
-                isWorldVisible(hit.object) &&
-                !isDescendantOf(hit.object, this.group)
-            ))) return true;
+            // Stopping short of the panel keeps the billboard's own screen and
+            // frame out of the result, which the collider path cannot filter by
+            // object identity.
+            if (isOcclusionRayBlocked({
+                collider,
+                meshes: occlusionMeshes,
+                raycaster,
+                origin: this.occlusionOrigin,
+                direction: this.occlusionDirection.multiplyScalar(1 / panelDistance),
+                distance: panelDistance - OCCLUSION_RAY_MARGIN,
+                acceptHit: (hit) => (
+                    isWorldVisible(hit.object) &&
+                    !isDescendantOf(hit.object, this.group)
+                ),
+            })) return true;
         }
         return false;
     }
@@ -858,7 +899,7 @@ class DynamicAdvertisingBillboard {
         raycaster,
         occlusionMeshes,
         foregroundActors,
-        { checkOcclusion = true } = {},
+        { checkOcclusion = true, collider = null } = {},
     ) {
         if (!this.youtubeObject || this.state.kind !== 'youtube') {
             this.overlayFrontFacing = false;
@@ -896,6 +937,7 @@ class DynamicAdvertisingBillboard {
                     camera,
                     raycaster,
                     occlusionMeshes,
+                    collider,
                 );
             }
             this.overlayOccluded = this.overlayActorOccluded ||
@@ -1670,6 +1712,7 @@ export class AdvertisingBillboardSystem {
         renderer,
         definitions = BILLBOARD_DEFINITIONS,
         getOcclusionRoots = null,
+        getOcclusionCollider = null,
         getForegroundActors = null,
         initialState = {},
         maxAnisotropy = 1,
@@ -1683,6 +1726,9 @@ export class AdvertisingBillboardSystem {
         this.getOcclusionRoots = typeof getOcclusionRoots === 'function'
             ? getOcclusionRoots
             : () => [root];
+        this.getOcclusionCollider = typeof getOcclusionCollider === 'function'
+            ? getOcclusionCollider
+            : () => null;
         this.getForegroundActors = typeof getForegroundActors === 'function'
             ? getForegroundActors
             : () => [];
@@ -1893,7 +1939,13 @@ export class AdvertisingBillboardSystem {
         );
         const checkOcclusion = hasActiveYouTube &&
             now - this.lastOcclusionCheck >= OVERLAY_OCCLUSION_INTERVAL;
-        const occlusionMeshes = checkOcclusion
+        // The collider already indexes the same environment root, so the
+        // per-second full-scene traversal that collects occluder meshes is only
+        // needed when no collider has been built.
+        const occlusionCollider = checkOcclusion
+            ? this.getOcclusionCollider() ?? null
+            : null;
+        const occlusionMeshes = checkOcclusion && !occlusionCollider
             ? this.refreshOcclusionMeshes(now)
             : this.occlusionMeshes;
         const foregroundActors = hasActiveYouTube
@@ -1911,7 +1963,7 @@ export class AdvertisingBillboardSystem {
                 this.occlusionRaycaster,
                 occlusionMeshes,
                 resolvedForegroundActors,
-                { checkOcclusion },
+                { checkOcclusion, collider: occlusionCollider },
             );
         }
 

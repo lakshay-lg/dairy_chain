@@ -162,6 +162,11 @@ async function configurePage(page, cpuRate) {
             return seed / 4294967296;
         };
         localStorage.setItem('farmGraphicsQuality', 'low');
+        localStorage.setItem('dairyGameShellV1', JSON.stringify({
+            schemaVersion: 1,
+            tutorialSeen: true,
+            settings: { graphicsQuality: 'low' },
+        }));
     });
     const client = await page.createCDPSession();
     await client.send('Emulation.setCPUThrottlingRate', { rate: cpuRate });
@@ -180,6 +185,13 @@ async function waitForMainWorld(page) {
         ),
         { timeout: 120_000 },
     );
+    await page.waitForFunction(() => window.__gameShell?.startEnabled === true, {
+        timeout: 120_000,
+    });
+    await page.click('[data-shell-title-primary]');
+    await page.waitForFunction(() => window.__gameShell?.getUiState().started === true, {
+        timeout: 10_000,
+    });
     return page.evaluate(() => performance.now());
 }
 

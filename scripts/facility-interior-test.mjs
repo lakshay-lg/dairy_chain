@@ -31,14 +31,14 @@ try {
     // --- load, inspect, dispose --------------------------------------------
     const result = await page.evaluate(async () => {
         const THREE = await import('three');
-        const { GLTFLoader } = await import('https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js');
+        const { createGltfLoader } = await import('/src/core/gltf-loader.js');
         const {
             FacilityInterior,
             FacilityInteriorTransition,
         } = await import('/src/systems/environment/facility-interior.js');
         const { ASSETS } = await import('/src/config/assets.js');
 
-        const loader = new GLTFLoader();
+        const loader = createGltfLoader();
         // Asset paths are authored relative ('./public/...') because the real
         // app loads them from the page root. This fixture lives deeper, so
         // rebase them onto the origin root for the test only.
@@ -842,6 +842,7 @@ try {
 
     // --- complete MPP enter/exit lifecycle --------------------------------
     const lifecycle = await page.evaluate(async () => {
+        const { createGltfLoader } = await import('/src/core/gltf-loader.js');
         // Isolate the requested graphics-profile floor from the headless
         // browser's host-dependent deviceMemory report.
         Object.defineProperty(navigator, 'deviceMemory', { value: 8, configurable: true });
@@ -875,7 +876,7 @@ try {
         const stateChanges = [];
         const transition = new FacilityInteriorTransition({
             scene: appScene,
-            loader: new GLTFLoader(),
+            loader: createGltfLoader(),
             interiors: {
                 mppInterior: rebase(ASSETS.models.facilities.mppInterior),
             },
@@ -953,6 +954,7 @@ try {
 
     // --- complete Cold Storage/DC enter/exit lifecycle ---------------------
     const coldLifecycle = await page.evaluate(async () => {
+        const { createGltfLoader } = await import('/src/core/gltf-loader.js');
         const THREE = await import('three');
         const { GLTFLoader } = await import('https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js');
         const { FacilityInteriorTransition } = await import('/src/systems/environment/facility-interior.js');
@@ -983,7 +985,7 @@ try {
         const stateChanges = [];
         const transition = new FacilityInteriorTransition({
             scene: appScene,
-            loader: new GLTFLoader(),
+            loader: createGltfLoader(),
             interiors: {
                 coldStorageInterior: rebase(ASSETS.models.facilities.coldStorageInterior),
             },

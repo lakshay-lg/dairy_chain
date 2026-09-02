@@ -848,7 +848,13 @@ export class FacilityInteriorTransition {
         // Host tears the main world down: disposes MainMapFacilitySystem,
         // removes the main map, pauses main-world simulation. Exterior facility
         // visual LODs go with it.
-        await this.enterEnvironment();
+        try {
+            await this.enterEnvironment();
+        } catch (error) {
+            this.returnState = null;
+            this.setState('exterior');
+            throw error;
+        }
 
         const interior = new FacilityInterior({
             id,
@@ -858,15 +864,26 @@ export class FacilityInteriorTransition {
             onCollidersChanged: () => this.onStateChange('interior-colliders'),
         });
         this.scene.add(interior.group);
-        const ok = await interior.load();
+        let loadError = null;
+        let ok = false;
+        try {
+            ok = await interior.load();
+        } catch (error) {
+            loadError = error;
+        }
         if (!ok) {
             // Do not strand the player in an empty scene.
             console.error(`[interior] ${id} failed to load; returning to the exterior`);
             interior.dispose();
             this.interior = null;
             this.activeId = null;
-            await this.exitEnvironment(this.returnState);
-            this.setState('exterior');
+            try {
+                await this.exitEnvironment(this.returnState);
+            } finally {
+                this.returnState = null;
+                this.setState('exterior');
+            }
+            if (loadError) throw loadError;
             return false;
         }
 
@@ -898,10 +915,15 @@ export class FacilityInteriorTransition {
         // Host reloads the main map through the existing environment system,
         // which recreates MainMapFacilitySystem and lets it rediscover the
         // unchanged facility placement anchor.
-        await this.exitEnvironment(returnState);
-
-        this.returnState = null;
-        this.setState('exterior');
+        try {
+            await this.exitEnvironment(returnState);
+        } finally {
+            // A failed exterior load must never leave the controller locked in
+            // `exiting`. The host can now present a reload/recovery action while
+            // keyboard, touch, and future transition attempts remain coherent.
+            this.returnState = null;
+            this.setState('exterior');
+        }
         return true;
     }
 
@@ -959,7 +981,14 @@ export class FacilityInteriorTransition {
     setState(next) {
         this.state = next;
         this.setNearbyInteraction(null);
-        this.onStateChange(next);
+        try {
+            this.onStateChange(next);
+        } catch (error) {
+            // UI/workflow observers are not allowed to strand the transition
+            // state. The state change remains authoritative even if a consumer
+            // fails while reacting to it.
+            console.error(`[interior] state observer failed while entering ${next}`, error);
+        }
     }
 
     getDebugState() {

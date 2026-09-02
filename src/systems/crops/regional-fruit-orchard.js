@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGltfLoader } from '../../core/gltf-loader.js';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ASSETS } from '../../config/assets.js';
 
@@ -724,7 +724,7 @@ export class RegionalFruitOrchard {
     }
 
     async loadBananaModel(transforms) {
-        const gltf = await new GLTFLoader().loadAsync(this.bananaAssetUrl);
+        const gltf = await createGltfLoader().loadAsync(this.bananaAssetUrl);
         if (this.disposed) {
             gltf.scene.traverse((object) => {
                 object.geometry?.dispose?.();

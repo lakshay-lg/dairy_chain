@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGltfLoader } from '../../core/gltf-loader.js';
 import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 /**
@@ -27,7 +27,7 @@ export class Windmills {
     }
 
     async load(url) {
-        const loader = new GLTFLoader();
+        const loader = createGltfLoader();
         const gltf = await loader.loadAsync(url);
         this.template = gltf.scene;
 

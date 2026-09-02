@@ -28,6 +28,13 @@ try {
     const context = browser.defaultBrowserContext();
     await context.overridePermissions(baseUrl, ['geolocation']);
     const page = await browser.newPage();
+    await page.evaluateOnNewDocument(() => {
+        localStorage.setItem('dairyGameShellV1', JSON.stringify({
+            schemaVersion: 1,
+            tutorialSeen: true,
+            settings: {},
+        }));
+    });
     await page.setGeolocation({ latitude: 28.6139, longitude: 77.209, accuracy: 18 });
     page.on('pageerror', (error) => issues.push(`page error: ${error.stack || error.message}`));
     page.on('console', (message) => {
@@ -45,6 +52,8 @@ try {
         document.querySelector('.reward-ui')?.dataset.onboardingOpen === 'false' &&
         document.querySelector('[data-reward-hud-indicator]')?.textContent === '1',
     { timeout: 60_000 });
+    await page.waitForFunction(() => window.__gameShell?.startEnabled === true, { timeout: 60_000 });
+    await page.click('[data-shell-title-primary]');
     await page.evaluate(() => document.querySelector('.reward-ui__hud')?.click());
     await page.waitForFunction(() =>
         document.querySelector('.reward-ui')?.dataset.drawerOpen === 'true' &&

@@ -7,10 +7,13 @@
   "scripts": {
     "dev": "node scripts/dev-server.mjs",
     "check": "node scripts/check-project.mjs",
+    "assets:compress-textures": "node scripts/compress-textures.mjs",
     "test:smoke": "node scripts/smoke-test.mjs",
     "test:road": "node scripts/road-bridge-test.mjs",
     "test:river": "node scripts/river-test.mjs && node scripts/river-geometry-test.mjs",
     "test:collision": "node scripts/collision-test.mjs",
+    "test:static-transforms": "node scripts/static-transforms-test.mjs",
+    "test:gltf-loader": "node scripts/gltf-loader-test.mjs",
     "test:collider-debug": "node scripts/collider-debug-test.mjs",
     "test:facility-colliders": "node scripts/facility-collider-contract-test.mjs",
     "test:buddy": "node scripts/buddy-test.mjs",
@@ -18,7 +21,7 @@
     "test:activation": "node scripts/gameplay-activation-test.mjs",
     "test:journey": "node scripts/dairy-journey-test.mjs",
     "test:lod": "node scripts/lod-policy-test.mjs",
-    "test:billboards": "node scripts/billboard-visibility-test.mjs",
+    "test:billboards": "node scripts/billboard-visibility-test.mjs && node scripts/billboard-occlusion-test.mjs",
     "test:crops": "node scripts/crop-performance-test.mjs",
     "test:mobile": "node scripts/mobile-smoke.mjs",
     "test:interior": "node scripts/facility-interior-test.mjs",
@@ -36,6 +39,7 @@
     "puppeteer": "^25.3.0"
   },
   "devDependencies": {
+    "@gltf-transform/cli": "^4.5.0",
     "three": "^0.160.0"
   }
 }

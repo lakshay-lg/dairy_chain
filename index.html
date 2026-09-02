@@ -4,17 +4,58 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>Three.js Farm Scene</title>
+    <meta name="theme-color" content="#071f24">
+    <title>Dairy Journey — Farm to Home</title>
     <style>
+        :root { color-scheme: dark; }
         body {
             margin: 0;
             overflow: hidden;
-            background-color: #111;
+            background-color: #071f24;
+            font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         }
 
         canvas {
             display: block;
         }
+
+        #game-boot-splash {
+            position: fixed;
+            inset: 0;
+            z-index: 10000;
+            display: grid;
+            place-items: center;
+            min-height: 100dvh;
+            padding: calc(env(safe-area-inset-top, 0px) + 24px) calc(env(safe-area-inset-right, 0px) + 24px) calc(env(safe-area-inset-bottom, 0px) + 24px) calc(env(safe-area-inset-left, 0px) + 24px);
+            box-sizing: border-box;
+            color: #effcf8;
+            background:
+                radial-gradient(circle at 18% 18%, rgba(50, 190, 157, .24), transparent 36%),
+                radial-gradient(circle at 84% 78%, rgba(241, 180, 72, .12), transparent 32%),
+                #071f24;
+        }
+
+        .game-boot-splash__content { width: min(390px, 100%); text-align: center; }
+        .game-boot-splash__mark {
+            width: 66px;
+            height: 66px;
+            display: grid;
+            place-items: center;
+            margin: 0 auto 20px;
+            border: 1px solid rgba(140, 234, 213, .38);
+            border-radius: 22px;
+            color: #d8fff6;
+            background: linear-gradient(145deg, #218679, #0b4345);
+            box-shadow: 0 18px 46px rgba(0, 12, 15, .32);
+        }
+        .game-boot-splash__mark svg { width: 34px; fill: currentColor; }
+        .game-boot-splash__kicker { margin: 0 0 8px; color: #79dfcb; font-size: 10px; font-weight: 900; letter-spacing: .2em; text-transform: uppercase; }
+        .game-boot-splash__title { margin: 0; font-size: clamp(38px, 12vw, 60px); letter-spacing: -.05em; line-height: .98; }
+        .game-boot-splash__status { margin: 20px 0 10px; color: #a9ccc4; font-size: 12px; }
+        .game-boot-splash__track { height: 4px; overflow: hidden; border-radius: 99px; background: rgba(181, 226, 217, .13); }
+        .game-boot-splash__fill { width: 34%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #2aa98f, #76e7cb); animation: boot-loading 1.35s ease-in-out infinite; }
+        @keyframes boot-loading { from { transform: translateX(-105%); } to { transform: translateX(305%); } }
+        @media (prefers-reduced-motion: reduce) { .game-boot-splash__fill { animation: none; width: 100%; opacity: .65; } }
     </style>
     <script type="importmap">
         {
@@ -26,6 +67,7 @@
                 "three/examples/jsm/utils/SkeletonUtils.js": "https://unpkg.com/three@0.160.0/examples/jsm/utils/SkeletonUtils.js",
                 "three/examples/jsm/utils/BufferGeometryUtils.js": "https://unpkg.com/three@0.160.0/examples/jsm/utils/BufferGeometryUtils.js",
                 "three/examples/jsm/loaders/DRACOLoader.js": "https://unpkg.com/three@0.160.0/examples/jsm/loaders/DRACOLoader.js",
+                "three/examples/jsm/loaders/KTX2Loader.js": "https://unpkg.com/three@0.160.0/examples/jsm/loaders/KTX2Loader.js",
                 "three/examples/jsm/libs/stats.module.js": "https://unpkg.com/three@0.160.0/examples/jsm/libs/stats.module.js",
                 "three/examples/jsm/exporters/GLTFExporter.js": "https://unpkg.com/three@0.160.0/examples/jsm/exporters/GLTFExporter.js",
                 "three/examples/jsm/loaders/EXRLoader.js": "https://unpkg.com/three@0.160.0/examples/jsm/loaders/EXRLoader.js",
@@ -40,6 +82,15 @@
 </head>
 
 <body>
+    <div id="game-boot-splash" role="status" aria-live="polite" aria-label="Loading Dairy Journey">
+        <div class="game-boot-splash__content">
+            <div class="game-boot-splash__mark" aria-hidden="true"><svg viewBox="0 0 32 42"><path d="M16 1C13 8 3.5 17.2 3.5 27.2A12.5 12.5 0 0 0 16 39.7a12.5 12.5 0 0 0 12.5-12.5C28.5 17.2 19 8 16 1Zm-6 27.3c.7 3.8 3 6 6.7 6.7-5.2 1-9.4-3.2-8.4-8.4.3.6.9 1.2 1.7 1.7Z"/></svg></div>
+            <p class="game-boot-splash__kicker">Farm to home</p>
+            <h1 class="game-boot-splash__title">Dairy Journey</h1>
+            <p class="game-boot-splash__status">Starting the dairy world…</p>
+            <div class="game-boot-splash__track" aria-hidden="true"><div class="game-boot-splash__fill"></div></div>
+        </div>
+    </div>
     <div id="weather-hud" style="position: absolute; top: 20px; left: 20px; color: white; background: rgba(0,0,0,0.6); padding: 10px 15px; border-radius: 8px; font-family: sans-serif; font-size: 14px; z-index: 100; pointer-events: none; display: none; box-shadow: 0 4px 6px rgba(0,0,0,0.3);">Fetching Live Weather...</div>
     <script type="module" src="./src/main.js"></script>
 </body>

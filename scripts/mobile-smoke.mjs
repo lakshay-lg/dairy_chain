@@ -39,9 +39,84 @@ try {
         consoleErrors.push(`console error: ${text}`);
     });
 
-    await page.goto(`${baseUrl}/index.html`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await page.goto(`${baseUrl}/index.html?debug=1`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
     await page.waitForSelector('canvas', { timeout: 60_000 });
-    await new Promise((r) => setTimeout(r, 8_000));
+    await page.waitForFunction(
+        () => window.__gameShell?.startEnabled === true && window.__gameShell?.loading === false,
+        { timeout: 120_000 },
+    );
+
+    // Player-facing startup must own input until the player explicitly begins.
+    const titleState = await page.evaluate(() => {
+        const shell = document.querySelector('.game-shell');
+        const primary = document.querySelector('[data-shell-title-primary]');
+        const box = primary?.getBoundingClientRect();
+        return {
+            bootRemoved: !document.getElementById('game-boot-splash'),
+            screen: window.__gameShell?.getUiState().screen,
+            suspended: window.__farmTouch?.suspended,
+            noHorizontalOverflow: shell ? shell.scrollWidth <= window.innerWidth : false,
+            primaryTargetHeight: box?.height ?? 0,
+        };
+    });
+    assert(titleState.bootRemoved, 'static boot splash should hand off to the interactive title');
+    assert(titleState.screen === 'title', `expected title screen, got ${titleState.screen}`);
+    assert(titleState.suspended === true, 'touch movement must be suspended on the title screen');
+    assert(titleState.noHorizontalOverflow, 'title shell must not overflow the Android viewport');
+    assert(titleState.primaryTargetHeight >= 48, `primary touch target is too small: ${titleState.primaryTargetHeight}px`);
+
+    await page.click('[data-shell-title-primary]');
+    await page.waitForFunction(() => window.__gameShell?.getUiState().screen === 'tutorial');
+    await page.click('[data-shell-tutorial-skip]');
+    await page.waitForFunction(() => window.__gameShell?.getUiState().started === true);
+
+    // The compact Android top bar must keep rewards, pause, wardrobe, and the
+    // objective in separate lanes. Legacy per-facility workflow cards are
+    // superseded by the single journey objective and stay hidden.
+    const hudLayout = await page.evaluate(() => {
+        const rectFor = (selector) => {
+            const rect = document.querySelector(selector)?.getBoundingClientRect();
+            return rect ? {
+                left: rect.left,
+                top: rect.top,
+                right: rect.right,
+                bottom: rect.bottom,
+            } : null;
+        };
+        const overlaps = (a, b) => Boolean(
+            a && b &&
+            a.left < b.right && a.right > b.left &&
+            a.top < b.bottom && a.bottom > b.top
+        );
+        const rects = {
+            reward: rectFor('.reward-ui__hud'),
+            objective: rectFor('[data-shell-objective]'),
+            pause: rectFor('[data-shell-pause-trigger]'),
+            wardrobe: rectFor('#avatar-customizer-toggle'),
+        };
+        const legacyProbe = document.createElement('div');
+        legacyProbe.id = 'dc-workflow-hud';
+        document.body.append(legacyProbe);
+        const legacyDisplay = getComputedStyle(legacyProbe).display;
+        legacyProbe.remove();
+        return {
+            rects,
+            legacyDisplay,
+            horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+            collisions: [
+                overlaps(rects.reward, rects.pause),
+                overlaps(rects.reward, rects.wardrobe),
+                overlaps(rects.pause, rects.wardrobe),
+                overlaps(rects.reward, rects.objective),
+                overlaps(rects.pause, rects.objective),
+                overlaps(rects.wardrobe, rects.objective),
+            ],
+        };
+    });
+    assert(Object.values(hudLayout.rects).every(Boolean), 'all four player HUD controls must be present');
+    assert(hudLayout.collisions.every((collision) => !collision), 'Android top-bar controls must not overlap');
+    assert(hudLayout.legacyDisplay === 'none', 'legacy facility workflow HUD must stay hidden under the game shell');
+    assert(!hudLayout.horizontalOverflow, 'in-game HUD must not create horizontal overflow');
 
     // === Task 1 checks: detection + DPR ===
     const t1 = await page.evaluate(() => {
@@ -84,6 +159,20 @@ try {
 
     const afterRelease = await page.evaluate(() => ({ ...window.__farmTouch.input }));
     assert(afterRelease.magnitude === 0, `joystick should reset on release, got ${afterRelease.magnitude}`);
+
+    // Pause is reachable with one large Android-safe target and freezes touch.
+    await page.click('[data-shell-pause-trigger]');
+    const paused = await page.evaluate(() => ({
+        state: window.__gameShell?.getUiState(),
+        suspended: window.__farmTouch?.suspended,
+        pausePanelFits: document.querySelector('[data-shell-screen="pause"] .game-shell__panel')
+            ?.getBoundingClientRect().bottom <= window.innerHeight,
+    }));
+    assert(paused.state?.screen === 'pause', `expected pause screen, got ${paused.state?.screen}`);
+    assert(paused.suspended === true, 'touch movement must suspend while paused');
+    assert(paused.pausePanelFits, 'pause panel must fit inside the Android viewport');
+    await page.click('.game-shell__menu [data-shell-resume]');
+    await page.waitForFunction(() => window.__gameShell?.getUiState().screen === null);
 
     // === Task 3 checks: RUN + JUMP buttons ===
     const runBox = await page.evaluate(() => {

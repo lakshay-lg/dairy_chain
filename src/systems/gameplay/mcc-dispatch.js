@@ -16,11 +16,13 @@ const _parkedLocal = new THREE.Vector3();
 const _parentWorldQuaternion = new THREE.Quaternion();
 const _desiredWorldQuaternion = new THREE.Quaternion();
 const _worldUp = new THREE.Vector3(0, 1, 0);
+let truckHornVolume = 1;
 
 const MCC_ROAD_START = new THREE.Vector3(24.94, 0.025, -97.11);
 const MPP_GATE_APPROACH = new THREE.Vector3(-139.1, 0.025, -14.8);
 
 function playTruckHorn() {
+    if (truckHornVolume <= 0) return;
     const AudioContext = window.AudioContext || window.webkitAudioContext;
     if (!AudioContext) return;
     const context = playTruckHorn.context ?? new AudioContext();
@@ -32,8 +34,9 @@ function playTruckHorn() {
     filter.type = 'lowpass';
     filter.frequency.value = 1100;
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.16, now + 0.05);
-    gain.gain.setValueAtTime(0.16, now + 0.62);
+    const peakVolume = Math.max(0.0001, 0.16 * truckHornVolume);
+    gain.gain.exponentialRampToValueAtTime(peakVolume, now + 0.05);
+    gain.gain.setValueAtTime(peakVolume, now + 0.62);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.0);
     filter.connect(gain).connect(context.destination);
     for (const frequency of [174, 218]) {
@@ -45,6 +48,11 @@ function playTruckHorn() {
         oscillator.start(now);
         oscillator.stop(now + 1.02);
     }
+}
+
+export function setMCCDispatchAudioVolume(value) {
+    truckHornVolume = THREE.MathUtils.clamp(Number(value) || 0, 0, 1);
+    return truckHornVolume;
 }
 
 function disposeObjectResources(root) {

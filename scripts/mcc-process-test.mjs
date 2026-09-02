@@ -194,7 +194,7 @@ try {
 
     const result = await page.evaluate(async () => {
         const THREE = await import('three');
-        const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+        const { createGltfLoader } = await import('/src/core/gltf-loader.js');
         const { MCCProcessDirector } = await import('/src/systems/gameplay/mcc-process.js');
         const { MCCDispatchDirector } = await import('/src/systems/gameplay/mcc-dispatch.js');
         const { resolveCircleMovementXZ } = await import('/src/core/dynamic-obstacles.js');
@@ -208,7 +208,7 @@ try {
         const root = new THREE.Group();
         const process = new MCCProcessDirector({
             root,
-            loader: new GLTFLoader(),
+            loader: createGltfLoader(),
             assetUrl: '/public/assets/models/characters/mcc_npcs.glb',
             workstationAssetUrl: '/public/assets/models/props/mcc_testing_workstation_v2.glb',
             random: () => 0.5,
@@ -313,7 +313,7 @@ try {
         const dispatch = new MCCDispatchDirector({
             getEnvironmentRoot: () => environment,
             getRoadNetwork: () => roadNetwork,
-            loader: new GLTFLoader(),
+            loader: createGltfLoader(),
             vehicleAssetUrl: '/public/assets/models/facilities/mpp_exterior_vehicles.glb',
             hud: hud(),
             timeScale: 20,

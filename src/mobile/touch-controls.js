@@ -58,6 +58,9 @@ export function createTouchControls(callbacks = {}) {
     // --- Debug toggle + transform cluster ---
     const debugBtn = makeButton('mobile-debug', '⚙'); // gear
     debugBtn.setAttribute('aria-pressed', 'false');
+    // Player-facing settings live in the pause menu. Keep authoring controls out
+    // of the normal Android HUD unless a developer explicitly requests them.
+    debugBtn.hidden = callbacks.showDebugTools !== true;
     root.appendChild(debugBtn);
 
     const transform = document.createElement('div');

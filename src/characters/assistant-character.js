@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGltfLoader } from '../core/gltf-loader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { ASSETS } from '../config/assets.js';
 
-const loader = new GLTFLoader();
+const loader = createGltfLoader();
 let sourcePromise = null;
 
 function loadSource() {
