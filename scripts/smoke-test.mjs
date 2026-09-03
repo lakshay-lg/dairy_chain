@@ -48,8 +48,7 @@ try {
             title: document.title,
             webgl: Boolean(canvas?.getContext('webgl2') || canvas?.getContext('webgl')),
             mapSwitcherPresent: Boolean(document.getElementById('map-switcher-toggle')),
-            mapOptions: [...document.querySelectorAll('.map-switcher__option strong')]
-                .map((element) => element.textContent),
+            mapOptions: window.getMapSwitcherState?.().options.map(({ label }) => label) ?? [],
             outfitLauncherVisible: Boolean(
                 document.getElementById('avatar-customizer-toggle')
                 && getComputedStyle(document.getElementById('avatar-customizer-toggle')).display !== 'none'

@@ -372,7 +372,6 @@ function clearGameplayInput() {
 function capturesNonShellGameplayInput() {
     return Boolean(
         avatarCustomizer?.isOpen
-        || mapSwitcher?.isOpen
         || sceneEditor?.capturesInput()
         || rewardExperience?.ui?.onboardingOpen
         || rewardExperience?.ui?.drawerOpen
@@ -2061,12 +2060,14 @@ mapSwitcher = new MapSwitcher({
         {
             id: SCENES.OPTIMIZED_MAIN_MAP,
             label: 'Main Map',
+            buttonLabel: 'Main Map',
             kicker: 'Farm-to-home journey',
             description: 'Explore the optimized dairy world and follow the complete milk journey.',
         },
         {
             id: SCENES.GCC_MAIN_MAP,
             label: 'GCC Main',
+            buttonLabel: 'GCC Main',
             kicker: 'Ghee production route',
             description: 'Follow milk collection, tanker transport, ghee processing, and dispatch.',
         },
@@ -2087,11 +2088,9 @@ mapSwitcher = new MapSwitcher({
         loadScene(sceneId);
         return true;
     },
-    onOpenChange: () => syncGameplayInputAvailability(),
 });
 window.getMapSwitcherState = () => mapSwitcher?.getDebugState() ?? null;
-window.openMapSwitcher = () => mapSwitcher?.setOpen(true) ?? false;
-window.closeMapSwitcher = () => mapSwitcher?.setOpen(false) ?? false;
+window.switchMap = () => mapSwitcher?.toggle() ?? false;
 const journeyObservationMarker = new JourneyObservationMarker({
     scene,
     touchOptimized: IS_TOUCH,

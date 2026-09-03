@@ -33,68 +33,65 @@ try {
     const result = await page.evaluate(async () => {
         const { MapSwitcher } = await import('/src/ui/map-switcher.js');
         const selections = [];
-        const openStates = [];
         const switcher = new MapSwitcher({
             activeScene: '/main.glb',
             options: [
-                { id: '/main.glb', label: 'Main Map', kicker: 'Farm-to-home', description: 'Main world' },
-                { id: '/gcc.glb', label: 'GCC Main', kicker: 'Ghee route', description: 'GCC world' },
+                { id: '/main.glb', label: 'Main Map' },
+                { id: '/gcc.glb', label: 'GCC Main' },
             ],
             onSelect: (sceneId) => { selections.push(sceneId); },
-            onOpenChange: (open) => openStates.push(open),
         });
         const toggle = document.getElementById('map-switcher-toggle');
-        const toggleBounds = toggle.getBoundingClientRect();
+        const bounds = toggle.getBoundingClientRect();
+        const before = switcher.getDebugState();
         toggle.click();
-        const openState = switcher.getDebugState();
-        const labels = [...document.querySelectorAll('.map-switcher__option strong')]
-            .map((element) => element.textContent);
-        const activeBefore = document.querySelector('.map-switcher__option[aria-pressed="true"] strong')?.textContent;
-        await switcher.select('/gcc.glb');
-        const selectedState = switcher.getDebugState();
-        switcher.setOpen(true);
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        const escapedClosed = !switcher.isOpen;
+        await new Promise((resolve) => setTimeout(resolve));
+        const afterFirstClick = switcher.getDebugState();
+        const firstLabel = toggle.textContent;
+        toggle.click();
+        await new Promise((resolve) => setTimeout(resolve));
+        const afterSecondClick = switcher.getDebugState();
+        const secondLabel = toggle.textContent;
         switcher.setAvailable(false);
         const hiddenWhenUnavailable = toggle.hidden && toggle.disabled;
         switcher.destroy();
         return {
-            toggleText: toggle.textContent,
-            toggleBounds: {
-                width: toggleBounds.width,
-                height: toggleBounds.height,
-                top: toggleBounds.top,
-                right: innerWidth - toggleBounds.right,
+            bounds: {
+                width: bounds.width,
+                height: bounds.height,
+                top: bounds.top,
+                right: innerWidth - bounds.right,
             },
-            labels,
-            activeBefore,
-            openState,
-            selectedState,
+            before,
+            afterFirstClick,
+            afterSecondClick,
+            firstLabel,
+            secondLabel,
             selections,
-            openStates,
-            escapedClosed,
             hiddenWhenUnavailable,
-            removed: !document.getElementById('map-switcher-toggle') && !document.querySelector('.map-switcher'),
+            dialogCount: document.querySelectorAll('[role="dialog"]').length,
+            removed: !document.getElementById('map-switcher-toggle'),
         };
     });
 
-    assert.equal(result.toggleText, 'MAPS');
-    assert.deepEqual(result.labels, ['Main Map', 'GCC Main']);
-    assert.equal(result.activeBefore, 'Main Map');
-    assert.equal(result.openState.open, true);
-    assert.equal(result.openState.options.length, 2);
-    assert.deepEqual(result.selections, ['/gcc.glb']);
-    assert.equal(result.selectedState.activeScene, '/gcc.glb');
-    assert.equal(result.selectedState.open, false);
-    assert.equal(result.escapedClosed, true);
+    assert.equal(result.before.activeScene, '/main.glb');
+    assert.equal(result.before.targetScene, '/gcc.glb');
+    assert.equal(result.afterFirstClick.activeScene, '/gcc.glb');
+    assert.equal(result.afterFirstClick.targetScene, '/main.glb');
+    assert.equal(result.afterSecondClick.activeScene, '/main.glb');
+    assert.equal(result.afterSecondClick.targetScene, '/gcc.glb');
+    assert.deepEqual(result.selections, ['/gcc.glb', '/main.glb']);
+    assert.equal(result.firstLabel, 'Main Map');
+    assert.equal(result.secondLabel, 'GCC Main');
+    assert.equal(result.dialogCount, 0, 'one-tap map switching must not open a dialog');
     assert.equal(result.hiddenWhenUnavailable, true);
     assert.equal(result.removed, true);
-    assert.equal(result.toggleBounds.width, 48);
-    assert.equal(result.toggleBounds.height, 48);
-    assert(Math.abs(result.toggleBounds.top - 12) < 1);
-    assert(Math.abs(result.toggleBounds.right - 12) < 1);
+    assert.equal(result.bounds.width, 48);
+    assert.equal(result.bounds.height, 48);
+    assert(Math.abs(result.bounds.top - 12) < 1);
+    assert(Math.abs(result.bounds.right - 12) < 1);
 
-    console.log('Map switcher tests passed:', result);
+    console.log('One-tap map switcher tests passed:', result);
 } finally {
     if (browser) await browser.close();
     await new Promise((resolve) => server.close(resolve));
