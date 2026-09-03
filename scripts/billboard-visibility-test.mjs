@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { GHEE_BILLBOARD_DEFINITIONS } from '../src/systems/environment/advertising-billboards.js';
 
 const source = await readFile(
     new URL(
@@ -39,7 +40,26 @@ assert.match(source, /overlayOccluded: this\.overlayOccluded/);
 assert.match(source, /collisionRole = 'billboard-structure'/);
 assert.match(source, /object\.userData\.ignoreCollision = false/);
 assert.match(source, /GHEE_BILLBOARD_DEFINITIONS/);
-assert.match(source, /GPP_STATIC_SITE_05_MPP_MAT_YardConcrete/);
+assert.deepEqual(
+    GHEE_BILLBOARD_DEFINITIONS.map(({ id, position }) => [id, [...position]]),
+    [
+        ['mcc', [-13.5, 1, -106.3]],
+        ['gpp', [-42.5, 1, -66.4]],
+    ],
+    'the GCC billboards should use the requested world positions',
+);
+assert.deepEqual(
+    [...GHEE_BILLBOARD_DEFINITIONS[0].faceTarget],
+    [46.1, 1.1, -91.1],
+    'the MCC billboard should face the GCC spawn',
+);
+assert.equal(
+    GHEE_BILLBOARD_DEFINITIONS[1].faceTargetAnchorName,
+    'MCC_ENTRY_GATE',
+    'the GPP billboard should face the MCC',
+);
+assert.match(source, /positionIsWorld/);
+assert.match(source, /faceTargetAnchorName/);
 assert.match(source, /definitions = BILLBOARD_DEFINITIONS/);
 assert.match(source, /for \(const definition of definitions\)/);
 assert.match(source, /if \(this\.hasPanelLayout && layoutChanged\) this\.onGeometryChange\?\.\(\)/);

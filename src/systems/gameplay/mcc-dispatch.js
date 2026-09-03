@@ -18,12 +18,48 @@ const _desiredWorldQuaternion = new THREE.Quaternion();
 const _worldUp = new THREE.Vector3(0, 1, 0);
 let truckHornVolume = 1;
 
-const MCC_ROAD_START = new THREE.Vector3(24.94, 0.025, -97.11);
-const MPP_GATE_APPROACH = new THREE.Vector3(-139.1, 0.025, -14.8);
+const routePoint = (x, z, y = 0.025) => new THREE.Vector3(x, y, z);
+
+export const MCC_DISPATCH_ROUTE_PROFILES = Object.freeze({
+    farm: Object.freeze({
+        id: 'farm-mcc-to-mpp',
+        destinationLabel: 'MPP',
+        indicatorTitle: 'Dispatch tanker · MCC → MPP',
+        parked: routePoint(24.94, -97.11),
+        roadStart: routePoint(24.94, -97.11),
+        roadEnd: routePoint(-139.1, -14.8),
+        departurePoints: Object.freeze([]),
+        parkingPoints: Object.freeze([
+            routePoint(-138.4, -10.1),
+            routePoint(-140.5, -4.8),
+            routePoint(-145.8, 0.8),
+            routePoint(-151.7, 8.5),
+        ]),
+    }),
+    gcc: Object.freeze({
+        id: 'gcc-mcc-to-gpp',
+        destinationLabel: 'Ghee Processing Plant',
+        indicatorTitle: 'Dispatch tanker · MCC → Ghee',
+        parked: routePoint(30.2, -109.4),
+        roadStart: routePoint(30.966, -100.777),
+        roadEnd: routePoint(-103.203, -76.141),
+        departurePoints: Object.freeze([
+            routePoint(32.1, -105.6),
+        ]),
+        parkingPoints: Object.freeze([
+            routePoint(-98.5, -65.5),
+            routePoint(-91.8, -52.8),
+            routePoint(-94.5, -45.5),
+            routePoint(-104.8, -49.6),
+        ]),
+    }),
+});
 
 function playTruckHorn() {
     if (truckHornVolume <= 0) return;
-    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    const windowRef = globalThis.window;
+    if (!windowRef) return;
+    const AudioContext = windowRef.AudioContext || windowRef.webkitAudioContext;
     if (!AudioContext) return;
     const context = playTruckHorn.context ?? new AudioContext();
     playTruckHorn.context = context;
@@ -89,6 +125,8 @@ export class MCCDispatchDirector {
         hud = new MCCProcessHUD(),
         timeScale = 1,
         autoDeparture = false,
+        routeProfile = MCC_DISPATCH_ROUTE_PROFILES.farm,
+        statusIndicators = null,
         onArrive = null,
     }) {
         this.getEnvironmentRoot = getEnvironmentRoot;
@@ -113,8 +151,11 @@ export class MCCDispatchDirector {
         this.lastDistanceToPlayer = null;
         this.timeScale = timeScale;
         this.autoDeparture = Boolean(autoDeparture);
+        this.routeProfile = routeProfile ?? MCC_DISPATCH_ROUTE_PROFILES.farm;
+        this.statusIndicators = statusIndicators;
         this.onArrive = onArrive;
         this.arrivalNotified = false;
+        this.parkingComplete = false;
         this.hud.hide();
     }
 
@@ -132,6 +173,8 @@ export class MCCDispatchDirector {
         this.speed = 0;
         this.loadedFromVehicleAsset = false;
         this.arrivalNotified = false;
+        this.parkingComplete = false;
+        this.statusIndicators?.remove('mcc-dispatch-vehicle');
         this.hud.show('NEW OBJECTIVE', 'Preparing the MCC milk tanker for dispatch…');
         return this.loadDispatchVehicle();
     }
@@ -179,6 +222,19 @@ export class MCCDispatchDirector {
                 });
                 activeEnvironment.add(vehicle);
                 this.vehicle = vehicle;
+                this.statusIndicators?.set('mcc-dispatch-vehicle', {
+                    anchor: vehicle,
+                    visible: true,
+                    kind: 'vehicle',
+                    title: this.routeProfile.indicatorTitle,
+                    lines: [
+                        'Vehicle tracked',
+                        'Temperature controlled',
+                        'Hygiene maintained',
+                    ],
+                    offsetY: 3.15,
+                    maxDistance: 18,
+                });
                 if (!this.prepareRoadRoute()) {
                     this.state = 'waiting-road';
                     this.hud.show('DISPATCH PREPARING', 'Waiting for the authored road route to become available…');
@@ -188,7 +244,7 @@ export class MCCDispatchDirector {
                 this.state = 'waiting-player';
                 this.hud.show(
                     'FOLLOW THE MILK TANKER',
-                    'Approach the parked tanker when you are ready to leave for the MPP.',
+                    `Approach the parked tanker when you are ready to send it to the ${this.routeProfile.destinationLabel}.`,
                 );
                 return true;
             })
@@ -207,18 +263,29 @@ export class MCCDispatchDirector {
 
     prepareRoadRoute() {
         if (!this.vehicle?.parent) return false;
+        const profile = this.routeProfile;
         const roadRoute = buildRoadVehicleRoute(
             this.getRoadNetwork?.(),
-            MCC_ROAD_START,
-            MPP_GATE_APPROACH,
+            profile.roadStart,
+            profile.roadEnd,
         );
         if (!roadRoute?.points?.length) return false;
-        const connector = sampleCurvedVehicleConnector([
-            roadRoute.points.at(-1),
-            new THREE.Vector3(-126.5, roadRoute.points.at(-1).y, -14.9),
-            MPP_GATE_APPROACH,
+        const roadY = roadRoute.points[0].y;
+        const atRoadHeight = (point) => new THREE.Vector3(point.x, roadY, point.z);
+        const departureConnector = sampleCurvedVehicleConnector([
+            atRoadHeight(profile.parked),
+            ...profile.departurePoints.map(atRoadHeight),
+            roadRoute.points[0],
         ]);
-        this.route = [...roadRoute.points, ...connector.slice(1)];
+        const parkingConnector = sampleCurvedVehicleConnector([
+            roadRoute.points.at(-1),
+            ...profile.parkingPoints.map(atRoadHeight),
+        ]);
+        this.route = [
+            ...departureConnector,
+            ...roadRoute.points.slice(1),
+            ...parkingConnector.slice(1),
+        ];
         this.routeNodeIds = [...roadRoute.ids];
         this.routeMetadata = roadRoute;
         const parked = this.route[0];
@@ -252,7 +319,10 @@ export class MCCDispatchDirector {
         this.hornTimer = 1.25;
         this.speed = 0;
         playTruckHorn();
-        this.hud.show('TANKER DEPARTING', 'Follow the milk tanker along the road to the Milk Processing Plant.');
+        this.hud.show(
+            'TANKER DEPARTING',
+            `The tanker will travel and park at the ${this.routeProfile.destinationLabel} automatically.`,
+        );
         return true;
     }
 
@@ -278,7 +348,7 @@ export class MCCDispatchDirector {
                 this.state = 'waiting-player';
                 this.hud.show(
                     'FOLLOW THE INSULATED MILK TANKER',
-                    'Approach the parked tanker when you are ready to leave for the MPP.',
+                    `Approach the parked tanker when you are ready to send it to the ${this.routeProfile.destinationLabel}.`,
                 );
             }
             return;
@@ -330,8 +400,12 @@ export class MCCDispatchDirector {
         if (!target) {
             this.state = 'arrived';
             this.speed = 0;
+            this.parkingComplete = true;
             this.arrivalTimer = 6;
-            this.hud.show('TANKER ARRIVED AT MPP', 'Objective complete. The milk batch has reached the processing plant.');
+            this.hud.show(
+                `TANKER PARKED AT ${this.routeProfile.destinationLabel.toUpperCase()}`,
+                'The chilled milk has arrived. Move to the marked receiving area when you are ready to observe unloading.',
+            );
             if (!this.arrivalNotified) {
                 this.arrivalNotified = true;
                 this.onArrive?.();
@@ -426,11 +500,14 @@ export class MCCDispatchDirector {
             routeIndex: this.routeIndex,
             routePointCount: this.route.length,
             routeNodeIds: [...this.routeNodeIds],
+            routeProfile: this.routeProfile.id,
             curvedLaneRoute: Boolean(this.routeMetadata?.curved),
             laneOffset: Number((this.routeMetadata?.laneOffset ?? 0).toFixed(3)),
             bridgeSampleCount: this.routeMetadata?.bridgeSampleCount ?? 0,
             maximumRouteElevation: Number((this.routeMetadata?.maximumElevation ?? 0).toFixed(3)),
             temperatureControlled: Boolean(this.vehicle?.userData.temperatureControlled),
+            parkingComplete: this.parkingComplete,
+            parkingBay: this.route.at(-1)?.toArray().map((value) => Number(value.toFixed(3))) ?? null,
             speed: Number(this.speed.toFixed(3)),
             distanceToPlayer: this.lastDistanceToPlayer == null ? null : Number(this.lastDistanceToPlayer.toFixed(2)),
             timeScale: this.timeScale,
@@ -442,6 +519,7 @@ export class MCCDispatchDirector {
         if (this.disposed) return;
         this.disposed = true;
         this.loadGeneration += 1;
+        this.statusIndicators?.remove('mcc-dispatch-vehicle');
         this.hud.dispose();
         disposeObjectResources(this.vehicle);
         this.vehicle = null;

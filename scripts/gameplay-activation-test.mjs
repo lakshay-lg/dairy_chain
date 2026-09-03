@@ -11,6 +11,7 @@ assert.equal(selectInteriorWorkflow('exterior', 'mccInterior'), null);
 assert.equal(selectInteriorWorkflow('entering', 'mccInterior'), null);
 assert.equal(selectInteriorWorkflow('interior', 'mccInterior'), 'mccProcess');
 assert.equal(selectInteriorWorkflow('interior', 'mppInterior'), 'mppInterior');
+assert.equal(selectInteriorWorkflow('interior', 'gppInterior'), 'gppInterior');
 assert.equal(selectInteriorWorkflow('interior', 'coldStorageInterior'), 'dcInterior');
 assert.equal(selectInteriorWorkflow('interior', 'unknown'), null);
 

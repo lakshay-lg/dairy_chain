@@ -5,6 +5,9 @@ export const ASSETS = Object.freeze({
     data: Object.freeze({
         delhiNcrBoundary: `${ASSET_ROOT}/data/delhi-ncr-boundary.geojson`,
     }),
+    audio: Object.freeze({
+        gppStoryline: `${ASSET_ROOT}/audio/gpp-storyline`,
+    }),
     models: Object.freeze({
         characters: Object.freeze({
             humanoidMale: `${ASSET_ROOT}/models/characters/planar_male_base_rigged.glb`,
@@ -546,8 +549,11 @@ export function usesTerrainGroundTexture(sceneId) {
 }
 
 export const SCENE_SPAWNS = Object.freeze({
-    // Outside the GPP entrance, on the GCC map's authored ground plane.
-    [SCENES.GCC_MAIN_MAP]: Object.freeze([-95, 0, -41]),
+    // Start on the eastern GCC road looking back toward the MCC entrance.
+    [SCENES.GCC_MAIN_MAP]: Object.freeze({
+        position: Object.freeze([46.1, 1.1, -91.1]),
+        lookAtAnchor: 'MCC_ENTRY_GATE',
+    }),
 });
 
 export const DEFAULT_SCENE = SCENES.OPTIMIZED_MAIN_MAP;

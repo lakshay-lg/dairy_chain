@@ -375,12 +375,14 @@ export class AvatarCustomizer {
         initialAppearance = loadAvatarAppearance(),
         onChange = null,
         onOpenChange = null,
+        launcherVisible = true,
         storage = globalThis.localStorage,
     } = {}) {
         if (!avatar) throw new Error('AvatarCustomizer requires an avatar');
         injectStyles();
         this.avatar = avatar;
         this.available = avatar.supportsOutfits !== false;
+        this.launcherVisible = this.available && Boolean(launcherVisible);
         this.storage = storage;
         this.onChange = onChange;
         this.onOpenChange = onOpenChange;
@@ -399,9 +401,9 @@ export class AvatarCustomizer {
         this.avatar.group.addEventListener('appearance-error', this.handleAvatarSettled);
         this.avatar.applyAppearance(this.appearance);
         this.build();
-        this.toggle.hidden = !this.available;
+        this.toggle.hidden = !this.launcherVisible;
         this.root.hidden = !this.available;
-        this.toggle.style.display = this.available ? '' : 'none';
+        this.toggle.style.display = this.launcherVisible ? '' : 'none';
         this.root.style.display = this.available ? '' : 'none';
         this.bind();
         this.refresh();
@@ -474,6 +476,7 @@ export class AvatarCustomizer {
             }
             if (
                 event.key.toLowerCase() === 'c' &&
+                this.launcherVisible &&
                 !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey &&
                 !isEditableTarget(event.target)
             ) {

@@ -14,6 +14,10 @@ const _counterVertex = new THREE.Vector3();
 const _anchorPosition = new THREE.Vector3();
 const _streamStart = new THREE.Vector3();
 const _streamEnd = new THREE.Vector3();
+const _boundsCorner = new THREE.Vector3();
+
+export const MCC_FARMERS_PER_DISPATCH = 3;
+const DUMP_RIM_CLEARANCE = 0.12;
 
 const point = (x, z, y = FLOOR_Y) => new THREE.Vector3(x, y, z);
 const clamp01 = (value) => Math.max(0, Math.min(1, value));
@@ -143,7 +147,7 @@ const PLACEMENTS = Object.freeze({
     dispatchIot: new THREE.Vector3(-2.47, 1.79, 6.76),
 });
 
-const DUMP_TANK = Object.freeze({
+const DUMP_TANK_FALLBACK = Object.freeze({
     center: new THREE.Vector3(-2.81, 1.22, 3.25),
     // The stainless opening is 5.213 x 3.267 m; retain a small wall gap.
     sizeX: 5.03,
@@ -158,9 +162,9 @@ const DUMP_TANK = Object.freeze({
     // floor, not the room floor. Start just above it to prevent a milk volume
     // from extending below the trough.
     minY: 1.22,
-    // The stainless rim reaches y=2.419. Stop below it so the milk can reach a
-    // visibly full threshold without ever covering or clipping through the rim.
-    maxY: 2.22,
+    // Current exports are measured at runtime. This fallback matches the
+    // lowered stainless rim in the September 2026 MCC visual.
+    maxY: 1.806,
     capacityCans: 3,
 });
 
@@ -191,15 +195,15 @@ function createTroughVolumeGeometry() {
     return geometry;
 }
 
-function updateTroughVolumeGeometry(geometry, level, height) {
-    const topSizeX = THREE.MathUtils.lerp(DUMP_TANK.bottomSizeX, DUMP_TANK.sizeX, level);
-    const topSizeZ = THREE.MathUtils.lerp(DUMP_TANK.bottomSizeZ, DUMP_TANK.sizeZ, level);
-    const bottomX = DUMP_TANK.bottomSizeX / 2;
-    const bottomZ = DUMP_TANK.bottomSizeZ / 2;
+function updateTroughVolumeGeometry(geometry, tank, level, height) {
+    const topSizeX = THREE.MathUtils.lerp(tank.bottomSizeX, tank.sizeX, level);
+    const topSizeZ = THREE.MathUtils.lerp(tank.bottomSizeZ, tank.sizeZ, level);
+    const bottomX = tank.bottomSizeX / 2;
+    const bottomZ = tank.bottomSizeZ / 2;
     const topX = topSizeX / 2;
     const topZ = topSizeZ / 2;
-    const topCenterX = DUMP_TANK.topOffsetX * level;
-    const topCenterZ = DUMP_TANK.topOffsetZ * level;
+    const topCenterX = tank.topOffsetX * level;
+    const topCenterZ = tank.topOffsetZ * level;
     const position = geometry.getAttribute('position');
     const corners = [
         [-bottomX, 0, -bottomZ], [bottomX, 0, -bottomZ],
@@ -218,6 +222,25 @@ function updateTroughVolumeGeometry(geometry, level, height) {
     geometry.computeBoundingSphere();
     geometry.userData.currentHeight = height;
     return { topSizeX, topSizeZ };
+}
+
+function boundsInLocalSpace(object, localRoot) {
+    if (!object || !localRoot) return null;
+    object.updateWorldMatrix(true, true);
+    localRoot.updateWorldMatrix(true, false);
+    const world = new THREE.Box3().setFromObject(object);
+    if (world.isEmpty()) return null;
+    const local = new THREE.Box3().makeEmpty();
+    for (const x of [world.min.x, world.max.x]) {
+        for (const y of [world.min.y, world.max.y]) {
+            for (const z of [world.min.z, world.max.z]) {
+                _boundsCorner.set(x, y, z);
+                localRoot.worldToLocal(_boundsCorner);
+                local.expandByPoint(_boundsCorner);
+            }
+        }
+    }
+    return local;
 }
 
 function dampAngle(current, target, lambda, delta) {
@@ -690,6 +713,11 @@ export class MCCProcessDirector {
         timeScale = 1,
         paceMultiplier = 1.28,
         autoStart = false,
+        autoContinue = true,
+        farmersPerDispatch = MCC_FARMERS_PER_DISPATCH,
+        statusIndicators = null,
+        onFarmerBatchComplete = null,
+        onDispatchComplete = null,
         onCycleComplete = null,
     }) {
         this.root = root;
@@ -701,7 +729,14 @@ export class MCCProcessDirector {
         this.timeScale = timeScale;
         this.paceMultiplier = Math.max(0.1, Number(paceMultiplier) || 1.28);
         this.autoStart = Boolean(autoStart);
-        this.onCycleComplete = onCycleComplete;
+        this.autoContinue = Boolean(autoContinue);
+        this.farmersPerDispatch = Math.max(2, Math.round(Number(farmersPerDispatch) || MCC_FARMERS_PER_DISPATCH));
+        this.farmerDumpLoad = 1 / this.farmersPerDispatch;
+        this.statusIndicators = statusIndicators;
+        this.onFarmerBatchComplete = onFarmerBatchComplete;
+        // Keep the former callback as an alias for consumers that still regard
+        // one full tanker dispatch as an MCC cycle.
+        this.onDispatchComplete = onDispatchComplete ?? onCycleComplete;
         this.group = new THREE.Group();
         this.group.name = 'MCC_PROCESS_RUNTIME';
         this.group.userData.ignoreEditorSelection = true;
@@ -717,7 +752,10 @@ export class MCCProcessDirector {
         this.props = {};
         this.cycleIndex = 0;
         this.completedCycles = 0;
+        this.completedFarmerBatches = 0;
+        this.currentDispatchBatchCount = 0;
         this.lastCompletedBatch = null;
+        this.lastCompletedDispatch = null;
         this.containerCount = 0;
         this.activeFarmer = null;
         this.activeFarmerGender = null;
@@ -725,6 +763,13 @@ export class MCCProcessDirector {
         this.tech2Complete = false;
         this.approvalInProgress = false;
         this.testsComplete = false;
+        this.testingMilestones = {
+            sample: false,
+            reception: false,
+            analyzer: false,
+            approval: false,
+        };
+        this.loopStarted = false;
         this.cycleCooldown = 0;
         this.trolleyAttached = false;
         this.blockedByPlayer = false;
@@ -733,10 +778,15 @@ export class MCCProcessDirector {
         this.time = 0;
         this.counterTopY = COUNTER_FALLBACK_Y;
         this.dumpMilkLevel = 0;
-        this.dumpMilkSurfaceY = DUMP_TANK.minY;
+        this.dumpTank = {
+            ...DUMP_TANK_FALLBACK,
+            center: DUMP_TANK_FALLBACK.center.clone(),
+        };
+        this.dumpMilkSurfaceY = this.dumpTank.minY;
         this.collectionTankLevel = 0;
         this.collectionTransferStarted = false;
         this.collectionTransferComplete = false;
+        this.batchTransferComplete = false;
         this.outboundTransferComplete = false;
         this.transferStage = 'idle';
         this.transferMotorActive = false;
@@ -814,8 +864,43 @@ export class MCCProcessDirector {
         return position.clone().setY(this.counterTopY + offset);
     }
 
+    resolveDumpTankDimensions() {
+        const floor = boundsInLocalSpace(
+            this.root.getObjectByName('MCC_LOD0_DUMP_REVISED_DARK'),
+            this.group,
+        );
+        const shell = boundsInLocalSpace(
+            this.root.getObjectByName('MCC_LOD0_DUMP_REVISED_SS'),
+            this.group,
+        );
+        if (!floor || !shell) return this.dumpTank;
+
+        const floorSize = floor.getSize(new THREE.Vector3());
+        const shellSize = shell.getSize(new THREE.Vector3());
+        const floorCenter = floor.getCenter(new THREE.Vector3());
+        const shellCenter = shell.getCenter(new THREE.Vector3());
+        const minY = floor.max.y + 0.008;
+        const maxY = Math.max(minY + 0.12, shell.max.y - DUMP_RIM_CLEARANCE);
+        this.dumpTank = {
+            center: new THREE.Vector3(floorCenter.x, minY, floorCenter.z),
+            sizeX: Math.max(0.25, shellSize.x - 0.18),
+            sizeZ: Math.max(0.25, shellSize.z - 0.18),
+            bottomSizeX: Math.max(0.2, floorSize.x - 0.12),
+            bottomSizeZ: Math.max(0.2, floorSize.z - 0.12),
+            topOffsetX: shellCenter.x - floorCenter.x,
+            topOffsetZ: shellCenter.z - floorCenter.z,
+            minY,
+            maxY,
+            capacityCans: DUMP_TANK_FALLBACK.capacityCans,
+            measuredFromVisual: true,
+        };
+        this.dumpMilkSurfaceY = minY;
+        return this.dumpTank;
+    }
+
     buildRuntime() {
         this.counterTopY = this.resolveCounterTopY();
+        this.resolveDumpTankDimensions();
 
         const makeActor = (id, prefix, position, radius = 0.38, profile = 'technician') => {
             const character = new RiggedCharacter({
@@ -921,6 +1006,14 @@ export class MCCProcessDirector {
             this.onCounter(PLACEMENTS.analyzer),
         );
         analyzer.rotation.y = Math.PI / 2;
+        this.statusIndicators?.set('mcc-analyzer-quality', {
+            anchor: analyzer,
+            visible: false,
+            kind: 'pill',
+            title: 'Quality checked · Passed',
+            offsetY: 1.15,
+            maxDistance: 14,
+        });
         const rapidTestBay = addWorkstationProp(
             'rapidTestBay',
             'MCC_PROP_RAPID_TEST_BAY_V2__ROOT',
@@ -974,6 +1067,7 @@ export class MCCProcessDirector {
         this.props.sampleStream = makeStream('MCC_RUNTIME_SAMPLE_STREAM', 0.016, 0.86);
 
         const dumpMilkVisual = new THREE.Group();
+        const dumpTank = this.dumpTank;
         dumpMilkVisual.name = 'MCC_RUNTIME_DUMP_TANK_MILK_VISUAL';
         dumpMilkVisual.userData.ignoreCollision = true;
 
@@ -1003,12 +1097,12 @@ export class MCCProcessDirector {
             ],
         );
         dumpMilkVolume.name = 'MCC_RUNTIME_DUMP_TANK_MILK_VOLUME';
-        dumpMilkVolume.position.set(DUMP_TANK.center.x, DUMP_TANK.minY, DUMP_TANK.center.z);
+        dumpMilkVolume.position.set(dumpTank.center.x, dumpTank.minY, dumpTank.center.z);
         dumpMilkVolume.visible = false;
         dumpMilkVolume.userData.ignoreCollision = true;
 
-        const halfX = DUMP_TANK.sizeX / 2;
-        const halfZ = DUMP_TANK.sizeZ / 2;
+        const halfX = dumpTank.sizeX / 2;
+        const halfZ = dumpTank.sizeZ / 2;
         const foamGeometry = new THREE.BufferGeometry().setFromPoints([
             new THREE.Vector3(-halfX, 0, -halfZ),
             new THREE.Vector3(halfX, 0, -halfZ),
@@ -1025,7 +1119,7 @@ export class MCCProcessDirector {
             }),
         );
         dumpMilkFoam.name = 'MCC_RUNTIME_DUMP_TANK_FOAM_EDGE';
-        dumpMilkFoam.position.set(DUMP_TANK.center.x, DUMP_TANK.minY, DUMP_TANK.center.z);
+        dumpMilkFoam.position.set(dumpTank.center.x, dumpTank.minY, dumpTank.center.z);
         dumpMilkFoam.visible = false;
         dumpMilkFoam.renderOrder = 3;
         dumpMilkFoam.userData.ignoreCollision = true;
@@ -1223,6 +1317,45 @@ export class MCCProcessDirector {
         if (!this.blockedByPlayer) this.hud.show(title, detail);
     }
 
+    testingStages() {
+        const stages = [
+            ['sample', 'Sample'],
+            ['reception', 'Reception'],
+            ['analyzer', 'Analyzer'],
+            ['approval', 'Approval'],
+        ];
+        const firstPending = stages.findIndex(([id]) => !this.testingMilestones[id]);
+        return stages.map(([id, label], index) => ({
+            label,
+            state: this.testingMilestones[id]
+                ? 'complete'
+                : index === firstPending ? 'active' : 'pending',
+        }));
+    }
+
+    syncFarmerTestingIndicator(visible = true) {
+        if (!this.activeFarmer) return;
+        this.statusIndicators?.set('mcc-farmer-testing', {
+            anchor: this.activeFarmer.root,
+            visible,
+            kind: 'checkpoint',
+            title: `Batch ${this.currentDispatchBatchCount + 1}/${this.farmersPerDispatch} · Testing`,
+            stages: this.testingStages(),
+            offsetY: 2.35,
+            maxDistance: 15,
+        });
+    }
+
+    setTestingMilestone(id, complete = true) {
+        if (!(id in this.testingMilestones)) return;
+        this.testingMilestones[id] = Boolean(complete);
+        this.syncFarmerTestingIndicator(true);
+    }
+
+    hideFarmerTestingIndicator() {
+        this.statusIndicators?.hide('mcc-farmer-testing');
+    }
+
     setSampleCupFilled(beaker, filled) {
         const milk = beaker.getObjectByName('MCC_PROP_SAMPLE_CUP_V2__MILK');
         if (milk) milk.visible = Boolean(filled);
@@ -1240,6 +1373,15 @@ export class MCCProcessDirector {
         };
         setLight(testing, state === 'testing' ? 0xffc247 : 0x58605f, state === 'testing' ? 0xff7a00 : 0x000000, state === 'testing' ? 3 : 0);
         setLight(passed, state === 'passed' ? 0x47e59b : 0x52605b, state === 'passed' ? 0x16b86d : 0x000000, state === 'passed' ? 3.2 : 0);
+        this.statusIndicators?.set('mcc-analyzer-quality', {
+            anchor: this.props.analyzer,
+            visible: state === 'passed',
+            kind: 'pill',
+            title: 'Quality checked · Passed',
+            offsetY: 1.15,
+            maxDistance: 14,
+        });
+        if (state === 'passed') this.setTestingMilestone('analyzer');
     }
 
     setInspectionLight(active) {
@@ -1266,31 +1408,32 @@ export class MCCProcessDirector {
         this.dumpMilkLevel = clamp01(level);
         const volume = this.props.dumpMilkVolume;
         if (!volume) return;
+        const tank = this.dumpTank;
         const visible = this.dumpMilkLevel > 0.006;
-        const surfaceY = THREE.MathUtils.lerp(DUMP_TANK.minY, DUMP_TANK.maxY, this.dumpMilkLevel);
+        const surfaceY = THREE.MathUtils.lerp(tank.minY, tank.maxY, this.dumpMilkLevel);
         const topSizeX = THREE.MathUtils.lerp(
-            DUMP_TANK.bottomSizeX,
-            DUMP_TANK.sizeX,
+            tank.bottomSizeX,
+            tank.sizeX,
             this.dumpMilkLevel,
         );
         const topSizeZ = THREE.MathUtils.lerp(
-            DUMP_TANK.bottomSizeZ,
-            DUMP_TANK.sizeZ,
+            tank.bottomSizeZ,
+            tank.sizeZ,
             this.dumpMilkLevel,
         );
-        const height = Math.max(0.025, surfaceY - DUMP_TANK.minY);
+        const height = Math.max(0.025, surfaceY - tank.minY);
         this.dumpMilkSurfaceY = surfaceY;
         volume.visible = visible;
-        volume.position.set(DUMP_TANK.center.x, DUMP_TANK.minY, DUMP_TANK.center.z);
-        updateTroughVolumeGeometry(volume.geometry, this.dumpMilkLevel, height);
+        volume.position.set(tank.center.x, tank.minY, tank.center.z);
+        updateTroughVolumeGeometry(volume.geometry, tank, this.dumpMilkLevel, height);
         const foam = this.props.dumpMilkFoam;
         if (foam) {
             foam.visible = visible;
-            foam.position.x = DUMP_TANK.center.x + DUMP_TANK.topOffsetX * this.dumpMilkLevel;
+            foam.position.x = tank.center.x + tank.topOffsetX * this.dumpMilkLevel;
             foam.position.y = surfaceY + 0.024;
-            foam.position.z = DUMP_TANK.center.z + DUMP_TANK.topOffsetZ * this.dumpMilkLevel;
-            foam.scale.x = topSizeX / DUMP_TANK.sizeX;
-            foam.scale.z = topSizeZ / DUMP_TANK.sizeZ;
+            foam.position.z = tank.center.z + tank.topOffsetZ * this.dumpMilkLevel;
+            foam.scale.x = topSizeX / tank.sizeX;
+            foam.scale.z = topSizeZ / tank.sizeZ;
         }
         for (const ripple of this.props.dumpMilkRipples ?? []) {
             ripple.position.y = surfaceY + 0.028;
@@ -1371,7 +1514,7 @@ export class MCCProcessDirector {
 
     updateDumpMilkEffects() {
         const flowing = Boolean(this.props.milkStream?.visible && this.dumpMilkLevel > 0.006);
-        const surfaceY = this.dumpMilkSurfaceY ?? DUMP_TANK.minY;
+        const surfaceY = this.dumpMilkSurfaceY ?? this.dumpTank.minY;
         const ripples = this.props.dumpMilkRipples ?? [];
         for (let index = 0; index < ripples.length; index += 1) {
             const ripple = ripples[index];
@@ -1407,11 +1550,14 @@ export class MCCProcessDirector {
     }
 
     startCycle() {
-        if (!this.ready || this.disposed || this.sequences.size || this.completedCycles > 0) return false;
+        if (!this.ready || this.disposed || this.sequences.size) return false;
+        this.loopStarted = true;
+        this.cycleCooldown = 0;
         this.cycleIndex += 1;
-        // One complete, readable farmer batch: all three cans belong to this
-        // farmer and together fill the dump tank to its transfer threshold.
-        this.containerCount = DUMP_TANK.capacityCans;
+        // Each farmer owns one readable three-can batch. The lowered dump tank
+        // is emptied immediately after that batch, while the collection tank
+        // accumulates three farmers before outbound dispatch.
+        this.containerCount = this.dumpTank.capacityCans;
         this.activeFarmerGender = this.cycleIndex % 2 === 1 ? 'male' : 'female';
         const male = this.actors.get('farmerMale');
         const female = this.actors.get('farmerFemale');
@@ -1423,15 +1569,22 @@ export class MCCProcessDirector {
         this.tech2Complete = false;
         this.approvalInProgress = false;
         this.testsComplete = false;
+        this.testingMilestones = {
+            sample: false,
+            reception: false,
+            analyzer: false,
+            approval: false,
+        };
         this.collectionTransferStarted = false;
         this.collectionTransferComplete = false;
+        this.batchTransferComplete = false;
         this.outboundTransferComplete = false;
         this.transferStage = 'idle';
         this.transferMotorActive = false;
         this.dispatchMotorActive = false;
         this.setChilledPipeActive(false);
         this.setDumpMilkLevel(0);
-        this.setCollectionTankLevel(0);
+        this.hideFarmerTestingIndicator();
         this.trolleyAttached = true;
         this.props.trolley.visible = true;
         this.props.trolley.position.copy(point(7.2, 6.25));
@@ -1486,6 +1639,7 @@ export class MCCProcessDirector {
             {
                 kind: 'wait', duration: 1.7, pose: 'approved',
                 label: 'BATCH APPROVED', detail: 'All checks passed. The milk can now be poured into the dump tank.',
+                onEnd: () => this.hideFarmerTestingIndicator(),
             },
             {
                 kind: 'move', path: PATHS.farmerCollect, speed: 1.05,
@@ -1503,8 +1657,8 @@ export class MCCProcessDirector {
             ...this.createPourStages(),
             {
                 kind: 'wait', duration: 0.08, pose: 'idle',
-                label: 'DUMP TANK FULL • TRANSFER STARTING',
-                detail: 'The last can is empty. Milk immediately starts moving through the filter, pump, and plate heat exchanger.',
+                label: 'FARMER BATCH POURED • TRANSFER STARTING',
+                detail: 'The last can is empty. This partial dump-tank batch immediately starts moving through the filter, pump, and plate heat exchanger.',
                 onStart: () => this.startCollectionTransfer(),
             },
             {
@@ -1518,17 +1672,19 @@ export class MCCProcessDirector {
                 },
             },
             {
-                kind: 'condition', pose: 'idle', test: () => this.outboundTransferComplete,
-                label: 'OUTBOUND TRANSFER IN PROGRESS',
-                detail: 'The MCC batch completes only after the supervisor sends the chilled milk to the exterior tanker.',
+                kind: 'condition', pose: 'idle', test: () => this.batchTransferComplete,
+                label: 'MILK TRANSFER IN PROGRESS',
+                detail: 'The farmer leaves only after this batch is safely inside the chilled collection system.',
             },
             { kind: 'wait', duration: 0.4, pose: 'idle' },
         ];
 
         const sequence = new MCCSequence(this, this.activeFarmer, farmerStages, () => {
-            this.completedCycles += 1;
+            this.completedFarmerBatches += 1;
+            this.currentDispatchBatchCount += 1;
             this.lastCompletedBatch = {
                 cycle: this.cycleIndex,
+                dispatchBatch: this.currentDispatchBatchCount,
                 farmerGender: this.activeFarmerGender,
                 containerCount: this.containerCount,
                 sensoryPassed: this.tech1Complete,
@@ -1540,9 +1696,38 @@ export class MCCProcessDirector {
             this.activeFarmer.setActive(false);
             this.props.trolley.visible = false;
             for (let index = 0; index < 3; index += 1) this.props[`can${index}`].visible = false;
-            this.cycleCooldown = 0;
-            this.setStatus('MCC BATCH COMPLETE', 'The chilled milk is in the exterior tanker. Exit the MCC to continue dispatch.');
-            this.onCycleComplete?.({ ...this.lastCompletedBatch, completedCycles: this.completedCycles });
+            this.onFarmerBatchComplete?.({
+                ...this.lastCompletedBatch,
+                completedFarmerBatches: this.completedFarmerBatches,
+                farmersPerDispatch: this.farmersPerDispatch,
+            });
+
+            if (this.outboundTransferComplete) {
+                this.completedCycles += 1;
+                this.lastCompletedDispatch = {
+                    dispatch: this.completedCycles,
+                    farmerBatches: this.farmersPerDispatch,
+                    outboundTransferred: true,
+                };
+                this.currentDispatchBatchCount = 0;
+                this.cycleCooldown = 2.2;
+                this.setStatus(
+                    'MCC COLLECTION DISPATCHED',
+                    `${this.farmersPerDispatch} approved farmer batches are in the exterior tanker. The collection lane will continue with the next group.`,
+                );
+                this.onDispatchComplete?.({
+                    ...this.lastCompletedDispatch,
+                    completedCycles: this.completedCycles,
+                    completedFarmerBatches: this.completedFarmerBatches,
+                });
+            } else {
+                this.cycleCooldown = 1.4;
+                const percent = Math.round(this.collectionTankLevel * 100);
+                this.setStatus(
+                    `FARMER BATCH COMPLETE • COLLECTION ${percent}%`,
+                    'The dump tank is empty and ready for the next farmer.',
+                );
+            }
         });
         this.sequences.add(sequence);
         return true;
@@ -1613,6 +1798,7 @@ export class MCCProcessDirector {
         const {
             analyzerCup, inspectionCup, compositeJug, sampleDipper, thermometer,
         } = this.props;
+        this.setTestingMilestone('sample');
 
         const stages = [
             {
@@ -1750,6 +1936,7 @@ export class MCCProcessDirector {
         ];
         const sequence = new MCCSequence(this, actor, stages, () => {
             this.tech1Complete = true;
+            this.setTestingMilestone('reception');
             actor.carrying = false;
             this.checkTestsComplete();
         });
@@ -1849,6 +2036,7 @@ export class MCCProcessDirector {
         }], () => {
             this.testsComplete = true;
             this.approvalInProgress = false;
+            this.setTestingMilestone('approval');
             supervisor.action = 'supervise';
             supervisor.actionProgress = 0.5;
             this.setStatus('ALL TESTS PASSED', 'The supervisor has cleared this batch for the dump tank.');
@@ -1857,9 +2045,14 @@ export class MCCProcessDirector {
     }
 
     startCollectionTransfer() {
-        if (this.collectionTransferStarted || this.outboundTransferComplete || this.disposed) return false;
+        if (this.collectionTransferStarted || this.disposed) return false;
         this.collectionTransferStarted = true;
         const supervisor = this.actors.get('supervisor');
+        const collectionTarget = Math.min(
+            1,
+            this.collectionTankLevel + 1 / this.farmersPerDispatch,
+        );
+        const collectionWillBeFull = collectionTarget >= 0.999;
         const stages = [
             {
                 kind: 'wait', duration: 4.2, pose: 'supervise',
@@ -1869,6 +2062,7 @@ export class MCCProcessDirector {
                 onStart: (director, actor, data) => {
                     data.dumpStart = director.dumpMilkLevel;
                     data.collectionStart = director.collectionTankLevel;
+                    data.collectionTarget = collectionTarget;
                     director.transferStage = 'dump-to-collection';
                     director.transferMotorActive = true;
                     director.setChilledPipeActive(true);
@@ -1877,18 +2071,24 @@ export class MCCProcessDirector {
                 onUpdate: (director, actor, progress, data) => {
                     const eased = smooth(progress);
                     director.setDumpMilkLevel(THREE.MathUtils.lerp(data.dumpStart, 0, eased));
-                    director.setCollectionTankLevel(THREE.MathUtils.lerp(data.collectionStart, 1, eased));
+                    director.setCollectionTankLevel(THREE.MathUtils.lerp(
+                        data.collectionStart,
+                        data.collectionTarget,
+                        eased,
+                    ));
                 },
                 onEnd: (director) => {
                     director.setDumpMilkLevel(0);
-                    director.setCollectionTankLevel(1);
+                    director.setCollectionTankLevel(collectionTarget);
                     director.collectionTransferComplete = true;
                     director.transferMotorActive = false;
                     director.setChilledPipeActive(false);
-                    director.transferStage = 'collection-full';
+                    director.transferStage = collectionWillBeFull
+                        ? 'collection-full'
+                        : 'collection-holding';
                 },
             },
-            {
+            ...(collectionWillBeFull ? [{
                 kind: 'wait', duration: 0.65, pose: 'approved',
                 label: 'COLLECTION TANK • 100%',
                 detail: 'The illuminated tank gauge is full. The supervisor is leaving the chair to authorize outbound transfer.',
@@ -1944,11 +2144,17 @@ export class MCCProcessDirector {
                     actor.seated = true;
                 },
             },
+            ] : [{
+                kind: 'wait', duration: 0.35, pose: 'supervise',
+                label: `COLLECTION TANK • ${Math.round(collectionTarget * 100)}%`,
+                detail: 'This chilled farmer batch is secure. The dump tank is clear for the next farmer.',
+            }]),
         ];
         this.sequences.add(new MCCSequence(this, supervisor, stages, () => {
             supervisor.seated = true;
             supervisor.action = 'supervise';
             supervisor.actionProgress = 0.5;
+            this.batchTransferComplete = true;
         }));
         return true;
     }
@@ -1965,7 +2171,7 @@ export class MCCProcessDirector {
                     data.canIndex = index;
                     data.start = data.can.position.clone();
                     data.startMilkLevel = director.dumpMilkLevel;
-                    data.targetMilkLevel = (index + 1) / this.containerCount;
+                    data.targetMilkLevel = (index + 1) / this.containerCount * this.farmerDumpLoad;
                     director.trolleyAttached = false;
                 },
                 onUpdate: (director, actor, progress, data) => director.updatePour(actor, progress, data),
@@ -2038,7 +2244,11 @@ export class MCCProcessDirector {
             );
             this.setDumpMilkLevel(totalLevel);
             const streamStart = can.position.clone().add(new THREE.Vector3(-0.25, 0.34, 0));
-            const surfaceY = THREE.MathUtils.lerp(DUMP_TANK.minY, DUMP_TANK.maxY, totalLevel);
+            const surfaceY = THREE.MathUtils.lerp(
+                this.dumpTank.minY,
+                this.dumpTank.maxY,
+                totalLevel,
+            );
             const streamEnd = new THREE.Vector3(-1.28, surfaceY + 0.025, 3.62);
             this.setStreamBetween(this.props.milkStream, streamStart, streamEnd);
         } else {
@@ -2127,7 +2337,10 @@ export class MCCProcessDirector {
             this.blockedSeconds = 0;
         }
 
-        this.cycleCooldown = 0;
+        if (this.loopStarted && this.autoContinue && this.ready && this.sequences.size === 0) {
+            this.cycleCooldown = Math.max(0, this.cycleCooldown - dt);
+            if (this.cycleCooldown <= 0) this.startCycle();
+        }
     }
 
     getDebugState() {
@@ -2146,7 +2359,11 @@ export class MCCProcessDirector {
             ready: this.ready,
             cycle: this.cycleIndex,
             completedCycles: this.completedCycles,
+            completedFarmerBatches: this.completedFarmerBatches,
+            currentDispatchBatchCount: this.currentDispatchBatchCount,
+            farmersPerDispatch: this.farmersPerDispatch,
             lastCompletedBatch: this.lastCompletedBatch ? { ...this.lastCompletedBatch } : null,
+            lastCompletedDispatch: this.lastCompletedDispatch ? { ...this.lastCompletedDispatch } : null,
             farmerGender: this.activeFarmerGender,
             containerCount: this.containerCount,
             tests: {
@@ -2178,9 +2395,13 @@ export class MCCProcessDirector {
                 && !this.group.getObjectByName('MCC_RUNTIME_DUMP_TANK_MILK_LEVEL')
             ),
             dumpMilkRippleCount: this.props.dumpMilkRipples?.length ?? 0,
-            dumpMilkFootprint: [DUMP_TANK.sizeX, DUMP_TANK.sizeZ],
-            dumpMilkBottomFootprint: [DUMP_TANK.bottomSizeX, DUMP_TANK.bottomSizeZ],
-            dumpMilkCapacityCans: DUMP_TANK.capacityCans,
+            dumpMilkFootprint: [this.dumpTank.sizeX, this.dumpTank.sizeZ],
+            dumpMilkBottomFootprint: [this.dumpTank.bottomSizeX, this.dumpTank.bottomSizeZ],
+            dumpMilkCapacityCans: this.dumpTank.capacityCans,
+            dumpMilkBatchPeak: Number(this.farmerDumpLoad.toFixed(3)),
+            dumpTankMinY: Number(this.dumpTank.minY.toFixed(3)),
+            dumpTankMaxY: Number(this.dumpTank.maxY.toFixed(3)),
+            dumpTankMeasuredFromVisual: Boolean(this.dumpTank.measuredFromVisual),
             collectionTankLevel: Number(this.collectionTankLevel.toFixed(3)),
             collectionGaugeMounted: Boolean(this.props.collectionGauge?.parent),
             collectionTransferStarted: this.collectionTransferStarted,
@@ -2192,8 +2413,10 @@ export class MCCProcessDirector {
             chilledPipeActive: this.chilledPipeActive,
             chilledPipeReference: this.root.getObjectByName('MCC_PHE_TO_SILO_PIPE')?.name ?? null,
             sequenceCount: this.sequences.size,
-            waitingForTrigger: this.ready && this.completedCycles === 0 && this.sequences.size === 0,
-            oneShot: true,
+            waitingForTrigger: this.ready && !this.loopStarted && this.sequences.size === 0,
+            autoContinue: this.autoContinue,
+            cycleCooldown: Number(this.cycleCooldown.toFixed(3)),
+            oneShot: false,
             dynamicObstacleCount: this.getDynamicObstacles().filter((item) => item.enabled !== false).length,
             actors: actorState,
         };
@@ -2203,6 +2426,8 @@ export class MCCProcessDirector {
         if (this.disposed) return;
         this.disposed = true;
         this.sequences.clear();
+        this.statusIndicators?.remove('mcc-farmer-testing');
+        this.statusIndicators?.remove('mcc-analyzer-quality');
         for (const actor of this.actors.values()) actor.character?.dispose();
         this.root.remove(this.group);
         for (const prop of [

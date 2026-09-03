@@ -76,6 +76,7 @@ const GAME_SHELL_STYLES = `
 }
 .game-shell [hidden] { display: none !important; }
 body[data-game-shell-blocking='true'] #avatar-customizer-toggle,
+body[data-game-shell-blocking='true'] #map-switcher-toggle,
 body[data-game-shell-blocking='true'] .reward-ui__hud,
 body[data-game-shell-blocking='true'] #facility-door-prompt,
 body[data-game-shell-blocking='true'] #mobile-ui {
@@ -89,11 +90,6 @@ body[data-game-shell-mounted='true'] #mcc-process-hud,
 body[data-game-shell-mounted='true'] #mpp-workflow-hud,
 body[data-game-shell-mounted='true'] #dc-workflow-hud {
     display: none !important;
-}
-/* On desktop the wardrobe sits underneath the primary pause control instead
-   of sharing its coordinates. */
-body[data-game-shell-mounted='true'] #avatar-customizer-toggle {
-    top: calc(env(safe-area-inset-top, 0px) + 78px);
 }
 
 .game-shell__objective {
@@ -212,6 +208,62 @@ body[data-game-shell-mounted='true'] #avatar-customizer-toggle {
 }
 .game-shell__observe-label { flex: 1; }
 .game-shell__observe-value { color: #fff; }
+.game-shell__autopilot {
+    min-height: 43px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 9px 6px 12px;
+    border-top: 1px solid rgba(124, 220, 201, .13);
+    color: #a9ccc4;
+    background: rgba(8, 40, 44, .76);
+}
+.game-shell__autopilot[data-active='true'] {
+    color: #dffff7;
+    background: rgba(28, 91, 85, .8);
+}
+.game-shell__autopilot-status {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    overflow: hidden;
+    font-size: 10px;
+    font-weight: 760;
+    letter-spacing: .04em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.game-shell__autopilot-icon {
+    color: #69dfc5;
+    font-size: 15px;
+    line-height: 1;
+}
+.game-shell__autopilot-button {
+    min-width: 76px;
+    min-height: 34px;
+    flex: 0 0 auto;
+    padding: 0 11px;
+    border: 1px solid rgba(113, 226, 201, .42);
+    border-radius: 10px;
+    color: #062a28;
+    background: linear-gradient(145deg, #78ead0, #42c8ad);
+    font-size: 9px;
+    font-weight: 900;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    cursor: pointer;
+}
+.game-shell__autopilot[data-active='true'] .game-shell__autopilot-button {
+    color: #e8faf6;
+    background: rgba(5, 34, 38, .8);
+}
+.game-shell__autopilot-button:disabled {
+    cursor: default;
+    filter: saturate(.35);
+    opacity: .64;
+}
 
 .game-shell__pause-trigger {
     position: absolute;
@@ -544,6 +596,8 @@ body[data-game-shell-mounted='true'] #avatar-customizer-toggle {
     .game-shell__objective-button { grid-template-columns: 25px minmax(0, 1fr) auto; min-height: 52px; padding: 7px 9px; gap: 8px; }
     .game-shell__objective-icon { width: 25px; height: 25px; font-size: 13px; }
     .game-shell__objective-detail { padding: 0 10px 9px 42px; }
+    .game-shell__autopilot { min-height: 48px; padding-left: 10px; }
+    .game-shell__autopilot-button { min-width: 84px; min-height: 40px; }
     .game-shell__pause-trigger { top: calc(env(safe-area-inset-top, 0px) + 10px); right: auto; left: 50%; width: 52px; height: 52px; padding: 0; transform: translateX(-50%); }
     .game-shell__pause-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
     .game-shell__screen { padding: calc(env(safe-area-inset-top, 0px) + 14px) calc(env(safe-area-inset-right, 0px) + 14px) calc(env(safe-area-inset-bottom, 0px) + 14px) calc(env(safe-area-inset-left, 0px) + 14px); }
@@ -558,25 +612,7 @@ body[data-game-shell-mounted='true'] #avatar-customizer-toggle {
     .game-shell__setting-row { gap: 10px; }
     .game-shell__select { width: 100%; }
     .game-shell__toast-region { bottom: calc(env(safe-area-inset-bottom, 0px) + 220px); }
-    /* Keep reward, pause, and wardrobe as three distinct compact controls in
-       the Android top bar. The OUTFITS text remains the accessible name. */
-    body[data-game-shell-mounted='true'] #avatar-customizer-toggle {
-        top: calc(env(safe-area-inset-top, 0px) + 12px);
-        right: calc(env(safe-area-inset-right, 0px) + 12px);
-        width: 48px;
-        min-height: 48px;
-        box-sizing: border-box;
-        justify-content: center;
-        gap: 0;
-        overflow: hidden;
-        padding: 0;
-        color: transparent;
-        font-size: 0;
-        letter-spacing: 0;
-    }
-    body[data-game-shell-mounted='true'] #avatar-customizer-toggle::before {
-        flex: 0 0 auto;
-    }
+    /* Reward, pause, and map switcher stay in separate Android top-bar slots. */
     body[data-game-shell-mounted='true'] .reward-ui__hud {
         width: 48px;
         min-width: 48px;
@@ -630,6 +666,7 @@ body[data-game-shell-mounted='true'] #avatar-customizer-toggle {
     .game-shell__switch { height: 48px; }
     .game-shell__switch-track { top: 9px; bottom: 9px; }
     .game-shell__toast-action { min-height: 44px; }
+    .game-shell__autopilot-button { min-height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -733,6 +770,7 @@ export class GameShell {
         this.toastTimer = null;
         this.lastFocusedElement = null;
         this.completionCallbacks = null;
+        this.autopilot = { available: false, active: false, arrived: false, distance: null };
         this.inertSiblings = new Map();
 
         const stored = readStoredState(storage, storageKey);
@@ -761,6 +799,10 @@ export class GameShell {
                 <div class="game-shell__observe" data-shell-observe hidden>
                     <span class="game-shell__observe-label" data-shell-observe-label>Stand in the marked area</span>
                     <span class="game-shell__observe-value" data-shell-observe-value>0%</span>
+                </div>
+                <div class="game-shell__autopilot" data-shell-autopilot data-active="false" hidden>
+                    <span class="game-shell__autopilot-status"><span class="game-shell__autopilot-icon" aria-hidden="true">↗</span><span data-shell-autopilot-status>Target available</span></span>
+                    <button class="game-shell__autopilot-button" data-shell-autopilot-toggle type="button" aria-pressed="false">Autopilot</button>
                 </div>
                 <div class="game-shell__objective-progress" data-shell-objective-progress hidden><div class="game-shell__objective-progress-fill"></div></div>
             </aside>
@@ -918,6 +960,9 @@ export class GameShell {
             observe: one('[data-shell-observe]'),
             observeLabel: one('[data-shell-observe-label]'),
             observeValue: one('[data-shell-observe-value]'),
+            autopilot: one('[data-shell-autopilot]'),
+            autopilotStatus: one('[data-shell-autopilot-status]'),
+            autopilotToggle: one('[data-shell-autopilot-toggle]'),
             tutorialIcon: one('[data-shell-tutorial-icon]'),
             tutorialHeading: one('[data-shell-tutorial-heading]'),
             tutorialBody: one('[data-shell-tutorial-body]'),
@@ -975,6 +1020,9 @@ export class GameShell {
             const expanded = this.refs.objective.dataset.expanded !== 'true';
             this.refs.objective.dataset.expanded = String(expanded);
             this.refs.objectiveToggle.setAttribute('aria-expanded', String(expanded));
+        });
+        on('[data-shell-autopilot-toggle]', 'click', () => {
+            callSafely(this.callbacks.onAutopilotToggle, { ...this.autopilot });
         });
         on('[data-shell-tutorial-back]', 'click', () => {
             if (this.tutorialIndex > 0) {
@@ -1281,6 +1329,7 @@ export class GameShell {
     clearObjective() {
         this.refs.objective.hidden = true;
         this.setObservation(null);
+        this.setAutopilot(null);
     }
 
     setObservation(observation = null) {
@@ -1294,6 +1343,52 @@ export class GameShell {
         this.refs.observeValue.textContent = observation.value ?? `${Math.round(progress * 100)}%`;
         this.refs.objectiveProgress.hidden = false;
         this.refs.objective.style.setProperty('--shell-objective-progress', `${Math.round(progress * 100)}%`);
+    }
+
+    setAutopilot(state = null) {
+        if (!state || state.available === false) {
+            if (!this.autopilot.available) return;
+            this.autopilot = { available: false, active: false, arrived: false, distance: null };
+            this.refs.autopilot.hidden = true;
+            this.refs.autopilot.dataset.active = 'false';
+            this.refs.autopilotToggle.setAttribute('aria-pressed', 'false');
+            return;
+        }
+        const distance = Number(state.distance);
+        const active = Boolean(state.active);
+        const arrived = Boolean(state.arrived);
+        const next = {
+            available: true,
+            active,
+            arrived,
+            distance: Number.isFinite(distance) ? Math.max(0, Math.round(distance)) : null,
+            targetId: state.targetId == null ? null : String(state.targetId),
+        };
+        if (
+            this.autopilot.available === next.available
+            && this.autopilot.active === next.active
+            && this.autopilot.arrived === next.arrived
+            && this.autopilot.distance === next.distance
+            && this.autopilot.targetId === next.targetId
+        ) return;
+        this.autopilot = next;
+        const distanceCopy = this.autopilot.distance == null
+            ? ''
+            : ` · ${this.autopilot.distance} m`;
+        this.refs.autopilot.hidden = false;
+        this.refs.autopilot.dataset.active = String(active);
+        this.refs.autopilotStatus.textContent = arrived
+            ? 'You are at the target'
+            : active
+                ? `Navigating${distanceCopy}`
+                : `Travel assistance${distanceCopy}`;
+        this.refs.autopilotToggle.textContent = active ? 'Stop' : arrived ? 'Arrived' : 'Autopilot';
+        this.refs.autopilotToggle.disabled = arrived && !active;
+        this.refs.autopilotToggle.setAttribute('aria-pressed', String(active));
+        this.refs.autopilotToggle.setAttribute(
+            'aria-label',
+            active ? 'Stop autopilot' : arrived ? 'You are at the current target' : 'Start autopilot to the current target',
+        );
     }
 
     showLoading({ title = 'Loading the dairy', message = 'Please wait while the next area is prepared.', progress = null } = {}) {
@@ -1397,6 +1492,7 @@ export class GameShell {
             paused: this.paused,
             started: this.started,
             externalOverlayActive: this.externalOverlayActive,
+            autopilot: { ...this.autopilot },
             capturesInput: Boolean(this.screen || this.loading),
         };
     }

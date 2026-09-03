@@ -130,7 +130,7 @@ function cloneNamed(root, name, cloneName) {
     return clone;
 }
 
-function createSampleVial(name = 'MPP_RUNTIME_SAMPLE_VIAL') {
+export function createSampleVial(name = 'MPP_RUNTIME_SAMPLE_VIAL') {
     const group = new THREE.Group();
     group.name = name;
     const glass = new THREE.MeshStandardMaterial({
@@ -220,7 +220,7 @@ function createTetrapack(texture, name) {
     return group;
 }
 
-function createRuntimeCrate(name) {
+export function createRuntimeCrate(name) {
     const group = new THREE.Group();
     group.name = name;
     const blue = new THREE.MeshStandardMaterial({
@@ -252,13 +252,13 @@ function createRuntimeCrate(name) {
     return group;
 }
 
-function polylineLength(points) {
+export function polylineLength(points) {
     let total = 0;
     for (let index = 1; index < points.length; index += 1) total += points[index - 1].distanceTo(points[index]);
     return total;
 }
 
-function samplePolyline(points, progress, target = new THREE.Vector3()) {
+export function samplePolyline(points, progress, target = new THREE.Vector3()) {
     const total = polylineLength(points);
     let remaining = clamp01(progress) * total;
     for (let index = 1; index < points.length; index += 1) {
@@ -309,7 +309,7 @@ function pathLength(start, path) {
     return length;
 }
 
-class InteriorNavigation {
+export class InteriorNavigation {
     constructor(root) {
         this.root = root;
         this.triangles = [];
@@ -637,7 +637,7 @@ class MPPActor {
         this.id = id;
         this.radius = radius;
         this.character = director.characterFactory({
-            name: `MPP_RUNTIME_${id}`,
+            name: `${director.actorNamePrefix}_${id}`,
             profile,
             palette,
             features: true,
@@ -735,7 +735,7 @@ class MPPActor {
     dispose() { this.character.dispose(); }
 }
 
-class MPPSequence {
+export class MPPSequence {
     constructor(director, actor, stages, onComplete = null) {
         this.director = director;
         this.actor = actor;
@@ -835,19 +835,21 @@ class MPPSequence {
     }
 }
 
-class MPPBaseDirector {
+export class MPPBaseDirector {
     constructor({
         root,
         hud = new MPPWorkflowHUD(),
         timeScale = 1,
         movementSpeedMultiplier = 1.45,
         groupName,
+        actorNamePrefix = 'MPP_RUNTIME',
         characterFactory = (options) => new RiggedCharacter(options),
     }) {
         this.root = root;
         this.hud = hud;
         this.timeScale = timeScale;
         this.movementSpeedMultiplier = Math.max(0.1, Number(movementSpeedMultiplier) || 1.45);
+        this.actorNamePrefix = actorNamePrefix;
         this.characterFactory = characterFactory;
         this.group = new THREE.Group();
         this.group.name = groupName;
@@ -1156,25 +1158,20 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
         if (this.started || !vehicle?.parent || !this.ready) return false;
         this.dispatchVehicle = vehicle;
         this.started = true;
-        this.parking = true;
-        vehicle.getWorldPosition(_world);
-        const y = _world.y;
-        const worldRoute = sampleCurvedVehicleConnector([
-            _world.clone(),
-            new THREE.Vector3(-138.4, y, -10.1),
-            new THREE.Vector3(-140.5, y, -4.8),
-            new THREE.Vector3(-145.8, y, 0.8),
-            new THREE.Vector3(MPP_TANKER_PARK_WORLD.x, y, MPP_TANKER_PARK_WORLD.z),
-        ]);
-        this.parkingRoute = worldRoute.map((pointOnRoute) => this.root.worldToLocal(pointOnRoute.clone()));
-        this.parkingRouteIndex = Math.min(1, Math.max(0, this.parkingRoute.length - 1));
-        this.parkingSpeed = 0;
+        // MCCDispatchDirector now owns the complete trip, including the curved
+        // gate turn and final parking bay. Reaching this observation marker
+        // starts unloading/testing immediately; it never moves the tanker.
+        this.parking = false;
+        this.parkingRoute = [];
+        this.parkingRouteIndex = 0;
         vehicle.userData.mppParkingBay = 'screenshot-reference-wall-bay';
         this.setStatus(
-            'MPP TANKER PARKING',
-            'The temperature-controlled tanker is turning through the gate and parking beside the receiving wall.',
+            'MPP RECEIVING STARTED',
+            'The parked temperature-controlled tanker is ready for intake sampling.',
         );
-        return true;
+        const samplingStarted = this.startTechnicianSampling(vehicle);
+        if (!samplingStarted) this.started = false;
+        return samplingStarted;
     }
 
     startTechnicianSampling(vehicle) {
@@ -1265,9 +1262,6 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
             && this.getMccDispatchState?.()?.state === 'arrived',
         );
         this.marker.update(frameDelta, playerPosition, readyForTrigger);
-        if (this.parking && vehicle?.parent) {
-            this.updateParking(dt, vehicle);
-        }
         if (this.autoStart && !this.started && this.getMccDispatchState?.()?.state === 'arrived') {
             if (vehicle) {
                 vehicle.getWorldPosition(_world);

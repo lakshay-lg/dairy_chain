@@ -307,15 +307,27 @@ export const BILLBOARD_DEFINITIONS = Object.freeze([
 ]);
 
 // The ghee map embeds its GPP and MCC directly rather than streaming the
-// modular facility exteriors. Their yard meshes are nevertheless stable
-// authored anchors, so these placements remain attached when the map moves or
-// is re-exported. Keep this list separate: the ghee map intentionally has only
-// the two facility-front billboards requested for that scene.
+// modular facility exteriors. These are authored world placements supplied
+// for the GCC layout, with explicit look targets so re-exported building pivot
+// changes cannot rotate or translate the boards unexpectedly.
+const GHEE_MCC_BILLBOARD_DEFINITION = Object.freeze({
+    id: 'mcc',
+    label: 'Milk Collection Centre',
+    positionSpace: 'world',
+    position: Object.freeze([-13.5, 1, -106.3]),
+    faceTarget: Object.freeze([46.1, 1.1, -91.1]),
+    rotationY: 0,
+    defaultSample: 'landscape',
+    defaultVideo: 'landscape',
+    accent: '#55e7ce',
+});
+
 const GHEE_GPP_BILLBOARD_DEFINITION = Object.freeze({
     id: 'gpp',
     label: 'Ghee Processing Plant',
-    anchorName: 'GPP_STATIC_SITE_05_MPP_MAT_YardConcrete',
-    position: Object.freeze([3, 0.11, 31.5]),
+    positionSpace: 'world',
+    position: Object.freeze([-42.5, 1, -66.4]),
+    faceTargetAnchorName: 'MCC_ENTRY_GATE',
     rotationY: 0,
     defaultSample: 'landscape',
     defaultVideo: 'landscape',
@@ -323,7 +335,7 @@ const GHEE_GPP_BILLBOARD_DEFINITION = Object.freeze({
 });
 
 export const GHEE_BILLBOARD_DEFINITIONS = Object.freeze([
-    BILLBOARD_DEFINITIONS.find((definition) => definition.id === 'mcc'),
+    GHEE_MCC_BILLBOARD_DEFINITION,
     GHEE_GPP_BILLBOARD_DEFINITION,
 ]);
 
@@ -1685,8 +1697,12 @@ class DynamicAdvertisingBillboard {
     }
 
     getState() {
+        this.group.getWorldPosition(this.worldPosition);
         return {
             ...this.state,
+            worldPosition: this.worldPosition.toArray()
+                .map((value) => Number(value.toFixed(3))),
+            rotationY: Number(this.group.rotation.y.toFixed(4)),
             overlayVisible: this.overlayVisible,
             overlayFrontFacing: this.overlayFrontFacing,
             overlayInFrustum: this.overlayInFrustum,
@@ -1779,8 +1795,10 @@ export class AdvertisingBillboardSystem {
         );
         this.maxAnisotropy = Math.max(1, maxAnisotropy);
 
+        root.updateMatrixWorld(true);
         for (const definition of definitions) {
-            const parent = definition.anchorName
+            const positionIsWorld = definition.positionSpace === 'world';
+            const parent = definition.anchorName && !positionIsWorld
                 ? root.getObjectByName(definition.anchorName)
                 : root;
             if (!parent) {
@@ -1790,8 +1808,32 @@ export class AdvertisingBillboardSystem {
                 continue;
             }
 
+            parent.updateWorldMatrix(true, false);
+            const localPosition = new THREE.Vector3().fromArray(definition.position);
+            if (positionIsWorld) parent.worldToLocal(localPosition);
+            let rotationY = definition.rotationY;
+            let faceTarget = null;
+            if (Array.isArray(definition.faceTarget)) {
+                faceTarget = new THREE.Vector3().fromArray(definition.faceTarget);
+            } else if (definition.faceTargetAnchorName) {
+                faceTarget = root.getObjectByName(definition.faceTargetAnchorName)
+                    ?.getWorldPosition(new THREE.Vector3()) ?? null;
+            }
+            if (faceTarget) {
+                parent.worldToLocal(faceTarget);
+                rotationY = Math.atan2(
+                    faceTarget.x - localPosition.x,
+                    faceTarget.z - localPosition.z,
+                );
+            }
+            const resolvedDefinition = {
+                ...definition,
+                position: localPosition.toArray(),
+                rotationY,
+            };
+
             const billboard = new DynamicAdvertisingBillboard({
-                definition,
+                definition: resolvedDefinition,
                 geometries: this.geometries,
                 maxTextureSize: this.maxTextureSize,
                 anisotropy: this.maxAnisotropy,
@@ -1815,10 +1857,10 @@ export class AdvertisingBillboardSystem {
                         `[billboards] unable to restore video for ${definition.id}`,
                         error,
                     );
-                    billboard.setSample(state.sample ?? definition.defaultSample);
+                    billboard.setSample(state.sample ?? resolvedDefinition.defaultSample);
                 });
             } else {
-                billboard.setSample(state.sample ?? definition.defaultSample);
+                billboard.setSample(state.sample ?? resolvedDefinition.defaultSample);
             }
             billboard.setVisible(state.enabled ?? true);
         }

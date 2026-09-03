@@ -730,6 +730,17 @@ export class FacilityInteriorTransition {
         // map's default spawn instead of outside the facility.
     }
 
+    /** Return the authored exterior door centre for player guidance systems. */
+    getEntryTarget(id, target = new THREE.Vector3()) {
+        if (this.state !== 'exterior') return null;
+        const entry = this.entryTriggers.get(id);
+        if (!entry?.object?.parent) return null;
+        entry.object.updateWorldMatrix(true, false);
+        _triggerBox.setFromObject(entry.object);
+        if (!_triggerBox.isEmpty()) return _triggerBox.getCenter(target);
+        return entry.object.getWorldPosition(target);
+    }
+
     /** Per-frame proximity test. It only shows a prompt; it never transitions. */
     update(playerPosition, delta = 0) {
         this.lastPlayerPosition.copy(playerPosition);

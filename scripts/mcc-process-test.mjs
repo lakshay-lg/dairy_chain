@@ -9,6 +9,7 @@ import {
     FARM_MAIN_SCENES,
     SCENES,
     SCENE_OPTIONS,
+    SCENE_SPAWNS,
     isFarmMainScene,
     usesTerrainGroundTexture,
 } from '../src/config/assets.js';
@@ -69,6 +70,10 @@ for (const sceneId of Object.values(SCENES)) {
     assert(usesTerrainGroundTexture(sceneId), `${sceneId} must receive the shared terrain ground texture`);
 }
 assert.equal(DEFAULT_SCENE, SCENES.OPTIMIZED_MAIN_MAP, 'Optimized Main Map must be the default scene');
+assert.deepEqual(SCENE_SPAWNS[SCENES.GCC_MAIN_MAP], {
+    position: [46.1, 1.1, -91.1],
+    lookAtAnchor: 'MCC_ENTRY_GATE',
+}, 'the GCC map should use the requested MCC-facing spawn');
 
 const optimizedMapPath = 'public/assets/models/environments/optimized-main-map.glb';
 const optimizedMapBuffer = fs.readFileSync(optimizedMapPath);
@@ -97,6 +102,10 @@ const dispatchVehicleNodes = new Set((dispatchVehicleGltf.nodes ?? []).map((node
 assert(
     dispatchVehicleNodes.has('MPP_TANKER_01'),
     'the shared MPP vehicle asset must expose MPP_TANKER_01 for MCC dispatch',
+);
+assert(
+    dispatchVehicleNodes.has('MPP_DELIVERY_TRUCK_01'),
+    'the shared vehicle asset must expose a distinct closed delivery truck for GPP distribution',
 );
 
 const mccExteriorCorePath = 'public/assets/models/facilities/mcc_exterior_industrial_core.glb';
@@ -200,6 +209,20 @@ try {
         const { resolveCircleMovementXZ } = await import('/src/core/dynamic-obstacles.js');
 
         const messages = [];
+        const indicatorEvents = [];
+        const indicatorState = new Map();
+        const statusIndicators = {
+            set: (id, state) => {
+                indicatorState.set(id, { ...(indicatorState.get(id) ?? {}), ...state });
+                indicatorEvents.push({ id, ...state });
+            },
+            hide: (id) => {
+                const previous = indicatorState.get(id) ?? {};
+                indicatorState.set(id, { ...previous, visible: false });
+                indicatorEvents.push({ id, visible: false });
+            },
+            remove: (id) => indicatorState.delete(id),
+        };
         const hud = () => ({
             show: (title, detail) => messages.push([title, detail]),
             hide: () => {},
@@ -214,6 +237,7 @@ try {
             random: () => 0.5,
             hud: hud(),
             timeScale: 20,
+            statusIndicators,
         });
         await process.init();
         const processStarted = process.startCycle();
@@ -237,10 +261,14 @@ try {
         };
         const intermediateDumpLevels = new Set();
         const completedCycleLevels = [];
+        const farmerBatchLevels = [];
         let recordedCycles = 0;
+        let recordedFarmerBatches = 0;
+        let maximumDumpLevel = 0;
         let processFrames = 0;
         for (; processFrames < 5000 && process.completedCycles < 1; processFrames += 1) {
             process.update(1 / 60, farPlayer);
+            maximumDumpLevel = Math.max(maximumDumpLevel, process.dumpMilkLevel);
             if (process.dumpMilkLevel > 0 && process.dumpMilkLevel < 1) {
                 intermediateDumpLevels.add(Math.round(process.dumpMilkLevel * 1000));
             }
@@ -276,11 +304,24 @@ try {
                 recordedCycles = process.completedCycles;
                 completedCycleLevels.push(Number(process.dumpMilkLevel.toFixed(3)));
             }
+            if (process.completedFarmerBatches > recordedFarmerBatches) {
+                recordedFarmerBatches = process.completedFarmerBatches;
+                farmerBatchLevels.push(Number(process.collectionTankLevel.toFixed(3)));
+            }
         }
         pathValidation.dumpMilkIntermediateSteps = intermediateDumpLevels.size;
         pathValidation.completedCycleLevels = completedCycleLevels;
-        for (let frame = 0; frame < 300; frame += 1) process.update(1 / 60, farPlayer);
+        pathValidation.maximumDumpLevel = Number(maximumDumpLevel.toFixed(3));
+        pathValidation.farmerBatchLevels = farmerBatchLevels;
         const processState = process.getDebugState();
+        const indicatorStateAtDispatch = Object.fromEntries([...indicatorState].map(([id, state]) => [id, {
+            visible: state.visible,
+            title: state.title,
+            lines: state.lines,
+            stages: state.stages,
+        }]));
+        for (let frame = 0; frame < 300; frame += 1) process.update(1 / 60, farPlayer);
+        const continuedProcessState = process.getDebugState();
 
         const previous = { x: -2, y: 0, z: 0 };
         const current = { x: 2, y: 0, z: 0 };
@@ -349,15 +390,21 @@ try {
             dispatchScriptSeconds: Number((dispatchFrames / 3).toFixed(1)),
             dispatchVehicleLoaded: Boolean(dispatchVehicle),
             dispatchVehicleMeshLoaded: Boolean(dispatchVehicleMesh),
+            continuedProcessState,
+            indicatorStateAtDispatch,
+            indicatorEvents: indicatorEvents.map(({ anchor, ...event }) => event),
             messageCount: messages.length,
         };
     });
 
     assert.equal(result.processStarted, true, 'the observation gate should be able to start one MCC batch');
-    assert.equal(result.processState.completedCycles, 1, 'the MCC stage should stop after one completed batch');
+    assert.equal(result.processState.completedCycles, 1, 'three farmer batches should produce one completed tanker dispatch');
+    assert.equal(result.processState.completedFarmerBatches, 3, 'one dispatch must collect exactly three farmer batches');
+    assert.equal(result.processState.currentDispatchBatchCount, 0, 'the farmer counter should reset after tanker dispatch');
+    assert.equal(result.processState.farmersPerDispatch, 3, 'the collection tank should use the requested three-farmer threshold');
     assert.equal(result.processState.counterTopY, 1.87, 'sample props should rest on the fallback counter surface');
     assert.equal(result.processState.workstationInstalled, true, 'the modular MCC workstation should be installed');
-    assert.equal(result.processState.analyzerState, 'passed', 'the authored analyzer should finish with its PASS indicator active');
+    assert.equal(result.processState.analyzerState, 'passed', 'the analyzer should remain PASS until the next farmer begins');
     assert(
         result.pathValidation.technician2MaxX <= 7.151,
         `Technician 2 left the inside L-counter lane: x=${result.pathValidation.technician2MaxX}`,
@@ -376,18 +423,29 @@ try {
     assert.equal(result.processState.dumpMilkY, 1.22, 'the emptied dump tank surface should return to its authored floor');
     assert.equal(result.processState.dumpMilkVisible, false, 'the dump-tank liquid should no longer remain after transfer');
     assert.equal(result.processState.dumpMilkIntegratedVolume, true, 'milk must be one closed 3D volume with an integrated top face');
-    assert.deepEqual(result.processState.dumpMilkFootprint, [5.03, 3.09], 'the milk surface must fit the measured tank opening');
-    assert.deepEqual(result.processState.dumpMilkBottomFootprint, [3.59, 2.1], 'the milk volume must taper to the dump-tank floor');
+    assert.equal(typeof result.processState.dumpTankMeasuredFromVisual, 'boolean', 'the liquid debug state should report whether visual bounds were available');
+    assert(result.processState.dumpMilkFootprint[0] > result.processState.dumpMilkBottomFootprint[0], 'the milk volume must widen toward the sloped tank rim');
+    assert(result.processState.dumpMilkFootprint[1] > result.processState.dumpMilkBottomFootprint[1], 'the milk volume must taper to the dump-tank floor');
+    assert(result.processState.dumpTankMaxY < 1.93, `milk must stay below the lowered stainless rim: ${result.processState.dumpTankMaxY}`);
     assert.equal(result.processState.dumpMilkCapacityCans, 3, 'the scripted farmer’s three cans should reach the transfer threshold');
     assert.equal(result.processState.dumpMilkRippleCount, 3, 'the pour should provide three animated surface ripples');
     assert(
         result.pathValidation.dumpMilkIntermediateSteps >= 4,
         `dump-tank fill did not progress through enough visible steps: ${result.pathValidation.dumpMilkIntermediateSteps}`,
     );
+    assert(
+        result.pathValidation.maximumDumpLevel <= 0.334,
+        `one farmer must not fill the dump tank: ${result.pathValidation.maximumDumpLevel}`,
+    );
+    assert.deepEqual(
+        result.pathValidation.farmerBatchLevels,
+        [0.333, 0.667, 0],
+        'the collection tank should accumulate two partial farmer loads and dispatch only after the third',
+    );
     assert.deepEqual(
         result.pathValidation.completedCycleLevels,
         [0],
-        'the one-shot batch should complete only after the dump-to-silo transfer has drained the tank',
+        'the three-batch dispatch should complete only after the dump-to-silo transfer has drained the tank',
     );
     assert.equal(result.processState.collectionTankLevel, 0, 'the dispatch motor should drain the collection tank to the exterior tanker');
     assert.equal(result.processState.collectionGaugeMounted, true, 'the collection tank should carry an illuminated level gauge');
@@ -395,7 +453,8 @@ try {
     assert.equal(result.processState.outboundTransferComplete, true, 'MCC completion should require outbound tanker transfer');
     assert.equal(result.processState.transferStage, 'outbound-complete');
     assert.deepEqual(result.processState.lastCompletedBatch, {
-        cycle: 1,
+        cycle: 3,
+        dispatchBatch: 3,
         farmerGender: 'male',
         containerCount: 3,
         sensoryPassed: true,
@@ -404,6 +463,16 @@ try {
         collectionTransferComplete: true,
         outboundTransferred: true,
     });
+    assert.deepEqual(result.processState.lastCompletedDispatch, {
+        dispatch: 1,
+        farmerBatches: 3,
+        outboundTransferred: true,
+    });
+    assert.equal(result.processState.oneShot, false, 'the MCC farmer flow should continue after dispatch');
+    assert(result.continuedProcessState.cycle > 3, 'the next farmer should enter automatically after the first dispatch');
+    assert.equal(result.continuedProcessState.analyzerState !== 'passed' || result.continuedProcessState.tests.approved, true, 'PASS must clear when the next farmer begins testing');
+    assert.equal(result.indicatorStateAtDispatch['mcc-analyzer-quality']?.visible, true, 'the nearby analyzer PASS pill should remain visible until the next farmer');
+    assert(result.indicatorEvents.some((event) => event.id === 'mcc-farmer-testing' && event.stages?.some((stage) => stage.state === 'complete')), 'farmer testing should publish checkpoint milestones');
     assert(result.processObstacleCount >= 4, 'staff, supervisor, and chair should expose dynamic blockers');
     assert.equal(result.collision.hit, true, 'swept player collision should detect an NPC blocker');
     assert(result.collision.x < -0.89, `swept collision tunneled through the blocker: ${result.collision.x}`);
@@ -420,6 +489,8 @@ try {
     assert(result.parkedState.routePointCount > 20, 'the tanker route should not be a handful of straight node-to-node segments');
     assert.equal(result.parkedState.routeIndex, 1, 'departure should skip the old inside-to-road waypoint');
     assert.equal(result.dispatchState.state, 'arrived', 'the tanker should complete its route to the MPP');
+    assert.equal(result.dispatchState.parkingComplete, true, 'arrival should include the final MPP parking maneuver');
+    assert.deepEqual(result.dispatchState.parkingBay, [-151.7, 0.05, 8.5], 'the route should finish in the screenshot-derived MPP wall bay');
     assert.equal(result.dispatchState.routeIndex, result.dispatchState.routePointCount, 'the complete dispatch route should be consumed');
     assert(
         result.dispatchState.distanceToPlayer > 100,

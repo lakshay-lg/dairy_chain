@@ -8,6 +8,7 @@ export const GAMEPLAY_ACTIVITY_RADIUS = Object.freeze({
 const INTERIOR_WORKFLOW_BY_ID = Object.freeze({
     mccInterior: 'mccProcess',
     mppInterior: 'mppInterior',
+    gppInterior: 'gppInterior',
     coldStorageInterior: 'dcInterior',
 });
 

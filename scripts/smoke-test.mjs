@@ -47,8 +47,21 @@ try {
             canvasSize: canvas ? [canvas.width, canvas.height] : null,
             title: document.title,
             webgl: Boolean(canvas?.getContext('webgl2') || canvas?.getContext('webgl')),
+            mapSwitcherPresent: Boolean(document.getElementById('map-switcher-toggle')),
+            mapOptions: [...document.querySelectorAll('.map-switcher__option strong')]
+                .map((element) => element.textContent),
+            outfitLauncherVisible: Boolean(
+                document.getElementById('avatar-customizer-toggle')
+                && getComputedStyle(document.getElementById('avatar-customizer-toggle')).display !== 'none'
+            ),
         };
     });
+
+    if (!state.mapSwitcherPresent) issues.push('player-facing map switcher is missing');
+    if (state.mapOptions.join('|') !== 'Main Map|GCC Main') {
+        issues.push(`map switcher options are incorrect: ${state.mapOptions.join(', ')}`);
+    }
+    if (state.outfitLauncherVisible) issues.push('outfit launcher should not remain player-facing');
 
     // Vegetation draw-call and triangle ceilings.
     //

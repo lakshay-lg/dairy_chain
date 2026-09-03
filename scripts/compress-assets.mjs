@@ -31,18 +31,32 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const UASTC_SLOTS = '{normalTexture,occlusionTexture,metallicRoughnessTexture}';
 const ETC1S_SLOTS = '{baseColorTexture,emissiveTexture}';
 
+/**
+ * Draco quantises positions inside each primitive's own bounding box, so the
+ * world-space error is (extent x node scale) / 2^bits. The largest mesh in the
+ * main map spans ~746 m, which at Draco's default 14 bits is a 4.6 cm error --
+ * enough to move the ground under a capsule collider, since the world collider
+ * is built from these very triangles. 16 bits brings that to ~1.1 cm and costs
+ * only ~3% more bytes.
+ */
+const QUANTIZE_POSITION = 16;
+
 function parseArgs(argv) {
     const targets = [];
     let dryRun = false;
     let backupDir = null;
+    let textures = true;
+    let geometry = true;
     for (let i = 0; i < argv.length; i += 1) {
         const arg = argv[i];
         if (arg === '--dry-run') dryRun = true;
+        else if (arg === '--skip-textures') textures = false;
+        else if (arg === '--skip-geometry') geometry = false;
         else if (arg === '--backup-dir') { backupDir = argv[i + 1]; i += 1; }
         else targets.push(arg);
     }
     if (!targets.length) targets.push('public/assets/models');
-    return { targets, dryRun, backupDir };
+    return { targets, dryRun, backupDir, textures, geometry };
 }
 
 async function requireTool(command, args, hint) {
@@ -74,14 +88,35 @@ async function collectModels(targets) {
 }
 
 /** Estimated GPU bytes: uncompressed maps expand to RGBA, KTX2 stays ~0.5 B/px. */
+let readerPromise = null;
+
+/** A reader that can open Draco-compressed files, not just write them. */
+async function getReader() {
+    if (!readerPromise) {
+        readerPromise = (async () => {
+            const { NodeIO } = await import('@gltf-transform/core');
+            const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
+            const draco3d = (await import('draco3dgltf')).default;
+            // Registering KHR_draco_mesh_compression without its decoder makes
+            // every read of an already-compressed file throw, so re-running the
+            // pipeline would fail on its own output.
+            return new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({
+                'draco3d.decoder': await draco3d.createDecoderModule(),
+                'draco3d.encoder': await draco3d.createEncoderModule(),
+            });
+        })();
+    }
+    return readerPromise;
+}
+
 async function textureReport(file) {
-    const { NodeIO } = await import('@gltf-transform/core');
-    const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
-    const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
+    const io = await getReader();
     const doc = await io.read(file);
     let gpuBytes = 0;
     let ktx2 = 0;
     let count = 0;
+    const draco = doc.getRoot().listExtensionsUsed()
+        .some((e) => e.extensionName === 'KHR_draco_mesh_compression');
     for (const texture of doc.getRoot().listTextures()) {
         const size = texture.getSize();
         if (!size) continue;
@@ -90,28 +125,45 @@ async function textureReport(file) {
         if (compressed) ktx2 += 1;
         gpuBytes += size[0] * size[1] * (compressed ? 0.5 : 4) * 1.333;
     }
-    return { gpuBytes, ktx2, count, diskBytes: (await stat(file)).size };
+    return { gpuBytes, ktx2, count, draco, diskBytes: (await stat(file)).size };
 }
 
 const mb = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
 
-async function convert(file, scratch) {
-    const decoded = path.join(scratch, 'decoded.glb');
-    const withUastc = path.join(scratch, 'uastc.glb');
-    const encoded = path.join(scratch, 'encoded.glb');
+async function convert(file, scratch, { textures, geometry, needsTextures, needsGeometry }) {
+    let current = file;
+    let step = 0;
+    const next = (label) => path.join(scratch, `${step += 1}-${label}.glb`);
 
-    // The KTX encoder only reads PNG/JPEG, and these assets ship as WebP.
-    await run('gltf-transform', ['png', file, decoded, '--formats', '*']);
-    await run('gltf-transform', ['uastc', decoded, withUastc, '--slots', UASTC_SLOTS]);
-    await run('gltf-transform', ['etc1s', withUastc, encoded, '--slots', ETC1S_SLOTS]);
-    return encoded;
+    if (textures && needsTextures) {
+        // The KTX encoder only reads PNG/JPEG, and these assets ship as WebP.
+        const decoded = next('png');
+        await run('gltf-transform', ['png', current, decoded, '--formats', '*']);
+        const withUastc = next('uastc');
+        await run('gltf-transform', ['uastc', decoded, withUastc, '--slots', UASTC_SLOTS]);
+        const encoded = next('etc1s');
+        await run('gltf-transform', ['etc1s', withUastc, encoded, '--slots', ETC1S_SLOTS]);
+        current = encoded;
+    }
+    if (geometry && needsGeometry) {
+        const compressed = next('draco');
+        await run('gltf-transform', [
+            'draco', current, compressed,
+            '--quantize-position', String(QUANTIZE_POSITION),
+        ]);
+        current = compressed;
+    }
+    return current === file ? null : current;
 }
 
-const { targets, dryRun, backupDir } = parseArgs(process.argv.slice(2));
+const { targets, dryRun, backupDir, textures, geometry } = parseArgs(process.argv.slice(2));
 
 await requireTool('gltf-transform', ['--version'], 'npm i -g @gltf-transform/cli');
-await requireTool('ktx', ['--version'],
-    'Install KTX-Software and put `ktx` on PATH: https://github.com/KhronosGroup/KTX-Software/releases');
+// Only the texture stage shells out to the KTX encoder.
+if (textures) {
+    await requireTool('ktx', ['--version'],
+        'Install KTX-Software and put `ktx` on PATH: https://github.com/KhronosGroup/KTX-Software/releases');
+}
 
 const models = await collectModels(targets);
 console.log(`Scanning ${models.length} model(s)\n`);
@@ -129,18 +181,25 @@ for (const file of models) {
     beforeGpu += before.gpuBytes;
     beforeDisk += before.diskBytes;
 
-    if (!before.count || before.ktx2 === before.count) {
+    const needsTextures = before.count > 0 && before.ktx2 !== before.count;
+    const needsGeometry = !before.draco;
+    const todo = [
+        textures && needsTextures ? 'textures' : null,
+        geometry && needsGeometry ? 'geometry' : null,
+    ].filter(Boolean);
+
+    if (!todo.length) {
         skipped += 1;
         afterGpu += before.gpuBytes;
         afterDisk += before.diskBytes;
-        console.log(`  skip  ${relative} (${before.count ? 'already KTX2' : 'no textures'})`);
+        console.log(`  skip  ${relative} (already compressed)`);
         continue;
     }
     if (dryRun) {
         skipped += 1;
         afterGpu += before.gpuBytes;
         afterDisk += before.diskBytes;
-        console.log(`  would convert  ${relative}  GPU ${mb(before.gpuBytes)}`);
+        console.log(`  would compress ${todo.join(' + ')}  ${relative}  ${mb(before.diskBytes)}`);
         continue;
     }
 
@@ -151,14 +210,15 @@ for (const file of models) {
             await mkdir(path.dirname(backup), { recursive: true });
             await copyFile(file, backup);
         }
-        const encoded = await convert(file, scratch);
-        await copyFile(encoded, file);
+        const encoded = await convert(file, scratch,
+            { textures, geometry, needsTextures, needsGeometry });
+        if (encoded) await copyFile(encoded, file);
         const after = await textureReport(file);
         afterGpu += after.gpuBytes;
         afterDisk += after.diskBytes;
         converted += 1;
         console.log(
-            `  ok    ${relative}\n` +
+            `  ok    ${relative}  [${todo.join(' + ')}]\n` +
             `          GPU  ${mb(before.gpuBytes)} -> ${mb(after.gpuBytes)}` +
             `   disk ${mb(before.diskBytes)} -> ${mb(after.diskBytes)}`,
         );
