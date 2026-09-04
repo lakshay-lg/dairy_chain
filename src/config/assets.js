@@ -341,6 +341,8 @@ export const ASSETS = Object.freeze({
                         'GPP_STATIC_BATCH_TRAIN_A_PROCESSBLUE.004',
                         'GPP_STATIC_BATCH_TRAIN_A_PROCESSBLUE.005',
                         'GPP_STATIC_BATCH_TRAIN_A_PROCESSBLUE.006',
+                        'GPP_STATIC_BATCH_TRAIN_B_DARKSTRUCTURE.002',
+                        'GPP_STATIC_BATCH_TRAIN_B_EQUIPMENTSTEEL',
                         'MPP_STATIC_COLD_STORAGE.001',
                         'MPP_STATIC_IOT_AUTOMATION.001',
                         'MPP_STATIC_LAB',
@@ -348,6 +350,118 @@ export const ASSETS = Object.freeze({
                         'MPP_STATIC_PACKAGING.002',
                         'MPP_STATIC_RAW_RECEPTION',
                     ]),
+                    // The authored GPP proxy transforms are stale, and the rack
+                    // render meshes carry tens of thousands of triangles. These
+                    // lightweight boxes match current walls and equipment while
+                    // leaving the required doors and aisles open.
+                    runtimeColliders: Object.freeze([
+                        // Cream cold room. The south loading door and
+                        // east internal gate remain gaps between wall segments.
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_CREAM_COLD_WEST_WALL',
+                            position: Object.freeze([188.1946, 9.326, -44.6537]),
+                            size: Object.freeze([0.35, 18.583, 28.8295]),
+                        }),
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_CREAM_COLD_NORTH_WALL',
+                            position: Object.freeze([208.7953, 9.326, -30.2389]),
+                            size: Object.freeze([41.2013, 18.583, 0.35]),
+                        }),
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_CREAM_COLD_SOUTH_WALL_A',
+                            position: Object.freeze([191.9956, 9.326, -59.0684]),
+                            size: Object.freeze([7.6019, 18.583, 0.35]),
+                        }),
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_CREAM_COLD_SOUTH_WALL_B',
+                            position: Object.freeze([214.7207, 9.326, -59.0684]),
+                            size: Object.freeze([29.3504, 18.583, 0.35]),
+                        }),
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_CREAM_COLD_EAST_WALL_A',
+                            position: Object.freeze([229.3959, 9.326, -53.9938]),
+                            size: Object.freeze([0.35, 18.583, 10.1492]),
+                        }),
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_CREAM_COLD_EAST_WALL_B',
+                            position: Object.freeze([229.3959, 9.326, -36.3852]),
+                            size: Object.freeze([0.35, 18.583, 12.2925]),
+                        }),
+                        // Packed-ghee cold room. The south wall is split around
+                        // visible GHEE_COLD_DOOR opening used by the workflow.
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_PACKED_COLD_WEST_WALL',
+                            position: Object.freeze([268.3046, 9.326, 29.1679]),
+                            size: Object.freeze([0.35, 18.583, 18.4249]),
+                        }),
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_PACKED_COLD_EAST_WALL',
+                            position: Object.freeze([287.7574, 9.326, 29.1679]),
+                            size: Object.freeze([0.35, 18.583, 18.4249]),
+                        }),
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_PACKED_COLD_NORTH_WALL',
+                            position: Object.freeze([278.031, 9.326, 38.3803]),
+                            size: Object.freeze([19.4528, 18.583, 0.35]),
+                        }),
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_PACKED_COLD_SOUTH_WALL_A',
+                            position: Object.freeze([272.1056, 9.326, 19.9554]),
+                            size: Object.freeze([7.6019, 18.583, 0.35]),
+                        }),
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_PACKED_COLD_SOUTH_WALL_B',
+                            position: Object.freeze([283.9565, 9.326, 19.9554]),
+                            size: Object.freeze([7.6019, 18.583, 0.35]),
+                        }),
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_LAB_ENTRY',
+                            position: Object.freeze([300.084, 2.1, 23.269]),
+                            size: Object.freeze([2.2, 4.2, 0.35]),
+                        }),
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_COLD_RACK_WEST_01',
+                            position: Object.freeze([206.81, 3.75, -41.91]),
+                            size: Object.freeze([30, 7.5, 1.62]),
+                        }),
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_COLD_RACK_WEST_02',
+                            position: Object.freeze([206.81, 3.75, -48.16]),
+                            size: Object.freeze([30, 7.5, 1.62]),
+                        }),
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_COLD_RACK_WEST_03',
+                            position: Object.freeze([206.81, 3.75, -54.41]),
+                            size: Object.freeze([30, 7.5, 1.62]),
+                        }),
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_PACKED_RACK_01',
+                            position: Object.freeze([273.81, 3.75, 30.62]),
+                            size: Object.freeze([1.62, 7.5, 15.13]),
+                        }),
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_PACKED_RACK_02',
+                            position: Object.freeze([283.05, 3.75, 30.62]),
+                            size: Object.freeze([1.62, 7.5, 15.13]),
+                        }),
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_PACKER_BODY',
+                            position: Object.freeze([235.23, 2.875, 19.39]),
+                            size: Object.freeze([4.75, 5.75, 3.75]),
+                        }),
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_PACKER_OUTFEED',
+                            position: Object.freeze([235.23, 0.65, 22.27]),
+                            size: Object.freeze([3.44, 1.3, 2.5]),
+                        }),
+                        Object.freeze({
+                            name: 'COLLIDER_GPP_PACKAGING_INSPECTION',
+                            position: Object.freeze([238.64, 0.65, 24.51]),
+                            size: Object.freeze([14.37, 1.3, 1.75]),
+                        }),
+                    ]),
+                    exteriorExitPosition: Object.freeze([-88.1, 1, -63.3]),
+                    exteriorExitLookAt: Object.freeze([55.552, 1, -86.04]),
                     entryCameraOffset: Object.freeze([0, 2.2, 2]),
                     runtimeLighting: Object.freeze({
                         hemisphereSky: 0xeaf8ff,

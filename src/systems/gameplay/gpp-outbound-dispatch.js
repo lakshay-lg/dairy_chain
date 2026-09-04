@@ -194,7 +194,9 @@ export class GPPOutboundDispatchDirector {
             ...roadRoute.points.slice(1),
             ...exit.slice(1),
         ];
-        this.fadeStartIndex = departure.length + roadRoute.points.length - 2;
+        // Keep the truck visible for the whole public road, then fade only as
+        // it reaches the far exit connector at the opposite end of the map.
+        this.fadeStartIndex = Math.max(1, worldRoute.length - 7);
         this.vehicle.parent.updateMatrixWorld(true);
         this.route = worldRoute.map((worldPoint) => this.vehicle.parent.worldToLocal(worldPoint.clone()));
         this.routeNodeIds = [...roadRoute.ids];
@@ -282,7 +284,8 @@ export class GPPOutboundDispatchDirector {
                 material.opacity = opacity * (1 - this.fadeProgress);
                 material.depthWrite = this.fadeProgress < 0.3;
             }
-            if (this.fadeProgress >= 1) this.completeRoute();
+            // Route completion owns removal. Fading must never stop the truck
+            // halfway down the final road segment.
         }
     }
 

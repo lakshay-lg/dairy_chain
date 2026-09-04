@@ -1,4 +1,5 @@
 const GAME_SHELL_STYLE_ID = 'dairy-game-shell-styles';
+const RAD_TO_DEG = 180 / Math.PI;
 
 export const GAME_SHELL_STORAGE_KEY = 'dairyGameShellV1';
 
@@ -16,14 +17,14 @@ export const DEFAULT_TUTORIAL_STEPS = Object.freeze([
         title: 'Move through the dairy chain',
         body: 'Explore each facility in order, from milk collection to the final home delivery.',
         desktopHint: 'Use W A S D to move, Shift to run, and Space to jump.',
-        touchHint: 'Drag the left side to move. Use RUN and JUMP on the right.',
+        touchHint: 'Use the fixed left joystick to move. RUN sits above it; JUMP stays on the right.',
     }),
     Object.freeze({
         icon: '◉',
         title: 'Follow the current objective',
         body: 'The objective card stays at the top of the screen and updates as the journey progresses.',
         desktopHint: 'Press E when an interaction prompt appears.',
-        touchHint: 'Tap an interaction prompt when it appears.',
+        touchHint: 'Use Click to enter when the facility prompt appears at mid-right.',
     }),
     Object.freeze({
         icon: '◎',
@@ -133,7 +134,10 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
     background: linear-gradient(145deg, #78ead0, #32bda4);
     font-size: 15px;
     font-weight: 950;
+    transform: rotate(var(--shell-objective-direction, 0deg));
+    transition: transform 120ms ease-out;
 }
+.game-shell__objective-icon[data-guided='false'] { transform: none; }
 .game-shell__objective-copy { min-width: 0; }
 .game-shell__objective-eyebrow {
     display: block;
@@ -209,15 +213,24 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
 .game-shell__observe-label { flex: 1; }
 .game-shell__observe-value { color: #fff; }
 .game-shell__autopilot {
+    position: absolute;
+    left: 50%;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 24px);
+    width: min(310px, calc(100vw - 36px));
     min-height: 43px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
     padding: 6px 9px 6px 12px;
-    border-top: 1px solid rgba(124, 220, 201, .13);
+    border: 1px solid rgba(124, 220, 201, .3);
+    border-radius: 14px;
     color: #a9ccc4;
     background: rgba(8, 40, 44, .76);
+    box-shadow: 0 10px 28px rgba(0, 12, 15, .3);
+    backdrop-filter: blur(10px);
+    transform: translateX(-50%);
+    pointer-events: auto;
 }
 .game-shell__autopilot[data-active='true'] {
     color: #dffff7;
@@ -564,6 +577,10 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
 .game-shell__toast-icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; color: #062a27; background: #65dfc2; font-weight: 950; }
 .game-shell__toast[data-tone='warning'] .game-shell__toast-icon { color: #4b3100; background: #f4c45e; }
 .game-shell__toast[data-tone='error'] .game-shell__toast-icon { color: #4b170e; background: #f28f78; }
+.game-shell__toast[data-tone='reward'] { border-color: rgba(255,215,104,.62); background: linear-gradient(145deg,rgba(55,42,14,.97),rgba(15,45,39,.96)); box-shadow:0 16px 48px rgba(255,190,55,.16),0 16px 45px rgba(0,10,13,.43); }
+.game-shell__toast[data-tone='reward'] .game-shell__toast-icon { color:#4b3100;background:linear-gradient(145deg,#fff0a8,#ffc94e);box-shadow:0 0 20px rgba(255,202,73,.35); }
+.game-shell__toast[data-tone='reward'] .game-shell__toast-copy strong { color:#ffe79b;font-family:Georgia,"Times New Roman",serif;font-size:15px;letter-spacing:.025em; }
+.game-shell__toast[data-tone='reward'] .game-shell__toast-copy span { color:#f6e7b8;font-size:11px; }
 .game-shell__toast-copy { min-width: 0; }
 .game-shell__toast-copy strong { display: block; margin-bottom: 2px; font-size: 12px; }
 .game-shell__toast-copy span { display: block; overflow: hidden; color: #a8c9c2; font-size: 10px; line-height: 1.35; text-overflow: ellipsis; }
@@ -579,6 +596,13 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
 .game-shell__stat small { display: block; margin-top: 4px; color: #8db2aa; font-size: 9px; letter-spacing: .07em; text-transform: uppercase; }
 .game-shell__completion-reward { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 43px; margin-bottom: 17px; border: 1px solid rgba(255, 215, 104, .27); border-radius: 12px; color: #ffecb0; background: rgba(83, 63, 19, .37); font-size: 12px; font-weight: 800; }
 .game-shell__completion-actions { display: grid; grid-template-columns: 1.35fr 1fr; gap: 9px; }
+.game-shell__warning-panel { width:min(470px,100%); border-color:rgba(255,190,78,.48); background:linear-gradient(155deg,rgba(48,31,13,.98),rgba(9,31,34,.98)); box-shadow:0 28px 90px rgba(0,0,0,.62),0 0 0 1px rgba(255,203,105,.08) inset; }
+.game-shell__warning-mark { width:64px;height:64px;display:grid;place-items:center;margin:0 auto 16px;border:1px solid rgba(255,205,100,.52);border-radius:21px;color:#3e2900;background:linear-gradient(145deg,#ffe6a0,#f5b93f);box-shadow:0 12px 34px rgba(244,185,63,.18);font-size:30px;font-weight:950; }
+.game-shell__warning-copy { padding:26px 25px 19px;text-align:center; }
+.game-shell__warning-copy h2 { margin:0;font-size:25px; }
+.game-shell__warning-copy p { margin:11px auto 0;max-width:390px;color:#ecdcb9;font-size:13px;line-height:1.52; }
+.game-shell__warning-actions { display:grid;grid-template-columns:1.25fr 1fr;gap:9px;padding:0 22px 22px; }
+.game-shell__warning-exit { border-color:rgba(242,143,120,.38);color:#ffd9cf;background:rgba(91,36,27,.55); }
 
 @keyframes game-shell-spin { to { transform: rotate(360deg); } }
 @keyframes game-shell-loading { 0% { transform: translateX(-110%); } 55% { transform: translateX(185%); } 100% { transform: translateX(295%); } }
@@ -596,8 +620,9 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
     .game-shell__objective-button { grid-template-columns: 25px minmax(0, 1fr) auto; min-height: 52px; padding: 7px 9px; gap: 8px; }
     .game-shell__objective-icon { width: 25px; height: 25px; font-size: 13px; }
     .game-shell__objective-detail { padding: 0 10px 9px 42px; }
-    .game-shell__autopilot { min-height: 48px; padding-left: 10px; }
-    .game-shell__autopilot-button { min-width: 84px; min-height: 40px; }
+    .game-shell__autopilot { left:auto;right:calc(env(safe-area-inset-right, 0px) + 18px);bottom:calc(env(safe-area-inset-bottom, 0px) + 128px);width:132px;min-height:48px;padding:4px;transform:none; }
+    .game-shell__autopilot-status { display:none; }
+    .game-shell__autopilot-button { width:100%;min-width:84px;min-height:40px; }
     .game-shell__pause-trigger { top: calc(env(safe-area-inset-top, 0px) + 10px); right: auto; left: 50%; width: 52px; height: 52px; padding: 0; transform: translateX(-50%); }
     .game-shell__pause-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
     .game-shell__screen { padding: calc(env(safe-area-inset-top, 0px) + 14px) calc(env(safe-area-inset-right, 0px) + 14px) calc(env(safe-area-inset-bottom, 0px) + 14px) calc(env(safe-area-inset-left, 0px) + 14px); }
@@ -628,7 +653,7 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
     .game-shell__objective-eyebrow, .game-shell__objective-step { display: none; }
     .game-shell__objective { width: calc(100vw - 28px); }
     .game-shell__objective-title { font-size: 12px; }
-    .game-shell__settings-footer, .game-shell__completion-actions { grid-template-columns: 1fr; }
+    .game-shell__settings-footer, .game-shell__completion-actions, .game-shell__warning-actions { grid-template-columns: 1fr; }
     .game-shell__stats { grid-template-columns: 1fr 1fr; }
 }
 
@@ -656,6 +681,7 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
     .game-shell__objective { top: calc(env(safe-area-inset-top, 0px) + 10px); width: min(360px, calc(100vw - 260px)); }
     .game-shell__pause-trigger { right: calc(env(safe-area-inset-right, 0px) + 10px); left: auto; transform: none; }
     .game-shell__toast-region { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); width: min(420px, calc(100vw - 250px)); }
+    .game-shell__autopilot { left:auto;right:calc(env(safe-area-inset-right, 0px) + 104px);bottom:calc(env(safe-area-inset-bottom, 0px) + 10px);width:132px;transform:none; }
 }
 
 @media (pointer: coarse) {
@@ -770,6 +796,8 @@ export class GameShell {
         this.toastTimer = null;
         this.lastFocusedElement = null;
         this.completionCallbacks = null;
+        this.confirmationResolve = null;
+        this.objectiveDirection = null;
         this.autopilot = { available: false, active: false, arrived: false, distance: null };
         this.inertSiblings = new Map();
 
@@ -788,7 +816,7 @@ export class GameShell {
         this.element.innerHTML = `
             <aside class="game-shell__objective" data-shell-objective hidden data-expanded="false" aria-live="polite">
                 <button class="game-shell__objective-button" data-shell-objective-toggle type="button" aria-expanded="false">
-                    <span class="game-shell__objective-icon" aria-hidden="true">◉</span>
+                    <span class="game-shell__objective-icon" data-shell-objective-direction data-guided="false" aria-hidden="true">◉</span>
                     <span class="game-shell__objective-copy">
                         <span class="game-shell__objective-eyebrow" data-shell-objective-eyebrow>Current objective</span>
                         <strong class="game-shell__objective-title" data-shell-objective-title></strong>
@@ -800,12 +828,13 @@ export class GameShell {
                     <span class="game-shell__observe-label" data-shell-observe-label>Stand in the marked area</span>
                     <span class="game-shell__observe-value" data-shell-observe-value>0%</span>
                 </div>
-                <div class="game-shell__autopilot" data-shell-autopilot data-active="false" hidden>
-                    <span class="game-shell__autopilot-status"><span class="game-shell__autopilot-icon" aria-hidden="true">↗</span><span data-shell-autopilot-status>Target available</span></span>
-                    <button class="game-shell__autopilot-button" data-shell-autopilot-toggle type="button" aria-pressed="false">Autopilot</button>
-                </div>
                 <div class="game-shell__objective-progress" data-shell-objective-progress hidden><div class="game-shell__objective-progress-fill"></div></div>
             </aside>
+
+            <div class="game-shell__autopilot" data-shell-autopilot data-active="false" hidden>
+                <span class="game-shell__autopilot-status"><span class="game-shell__autopilot-icon" aria-hidden="true">↗</span><span data-shell-autopilot-status>Target available</span></span>
+                <button class="game-shell__autopilot-button" data-shell-autopilot-toggle type="button" aria-pressed="false">Autopilot</button>
+            </div>
 
             <button class="game-shell__pause-trigger" data-shell-pause-trigger type="button" aria-label="Pause game" hidden>
                 <span class="game-shell__pause-glyph" aria-hidden="true"></span><span class="game-shell__pause-label">Pause</span>
@@ -915,6 +944,22 @@ export class GameShell {
                 </div>
             </section>
 
+            <section class="game-shell__screen" data-shell-screen="confirm" role="alertdialog" aria-modal="true" aria-labelledby="game-shell-confirm-title" aria-describedby="game-shell-confirm-message">
+                <div class="game-shell__scrim"></div>
+                <div class="game-shell__panel game-shell__warning-panel">
+                    <div class="game-shell__warning-copy">
+                        <div class="game-shell__warning-mark" aria-hidden="true">!</div>
+                        <p class="game-shell__panel-eyebrow">Reward checkpoint</p>
+                        <h2 id="game-shell-confirm-title" data-shell-confirm-title>Leave before completion?</h2>
+                        <p id="game-shell-confirm-message" data-shell-confirm-message></p>
+                    </div>
+                    <div class="game-shell__warning-actions">
+                        <button class="game-shell__button" data-primary="true" data-shell-confirm-cancel type="button">Keep watching</button>
+                        <button class="game-shell__button game-shell__warning-exit" data-shell-confirm-accept type="button">Exit anyway</button>
+                    </div>
+                </div>
+            </section>
+
             <div class="game-shell__toast-region" aria-live="polite" aria-atomic="true"><div class="game-shell__toast" data-shell-toast hidden><span class="game-shell__toast-icon" data-shell-toast-icon aria-hidden="true">✓</span><span class="game-shell__toast-copy"><strong data-shell-toast-title></strong><span data-shell-toast-message></span></span><button class="game-shell__toast-action" data-shell-toast-action type="button" hidden></button></div></div>
 
             <section class="game-shell__loading" data-shell-loading role="status" aria-live="polite" aria-atomic="true" data-indeterminate="true">
@@ -952,6 +997,7 @@ export class GameShell {
             pauseTrigger: one('[data-shell-pause-trigger]'),
             objective: one('[data-shell-objective]'),
             objectiveToggle: one('[data-shell-objective-toggle]'),
+            objectiveDirection: one('[data-shell-objective-direction]'),
             objectiveEyebrow: one('[data-shell-objective-eyebrow]'),
             objectiveTitle: one('[data-shell-objective-title]'),
             objectiveDetail: one('[data-shell-objective-detail]'),
@@ -984,6 +1030,10 @@ export class GameShell {
             completionReward: one('[data-shell-completion-reward]'),
             completionPrimary: one('[data-shell-completion-primary]'),
             completionSecondary: one('[data-shell-completion-secondary]'),
+            confirmTitle: one('[data-shell-confirm-title]'),
+            confirmMessage: one('[data-shell-confirm-message]'),
+            confirmAccept: one('[data-shell-confirm-accept]'),
+            confirmCancel: one('[data-shell-confirm-cancel]'),
             toast: one('[data-shell-toast]'),
             toastIcon: one('[data-shell-toast-icon]'),
             toastTitle: one('[data-shell-toast-title]'),
@@ -1053,6 +1103,8 @@ export class GameShell {
         on('[data-shell-setting="masterVolume"]', 'input', (event) => this.#readSetting(event.currentTarget));
         on('[data-shell-completion-primary]', 'click', () => this.#closeCompletion('primary'));
         on('[data-shell-completion-secondary]', 'click', () => this.#closeCompletion('secondary'));
+        on('[data-shell-confirm-accept]', 'click', () => this.#closeConfirmation(true));
+        on('[data-shell-confirm-cancel]', 'click', () => this.#closeConfirmation(false));
 
         this.handleKeydown = (event) => {
             if (event.key === 'Tab' && this.screen) {
@@ -1060,7 +1112,8 @@ export class GameShell {
                 return;
             }
             if (event.key !== 'Escape' || event.repeat || this.loading) return;
-            if (this.screen === 'settings') this.closeSettings();
+            if (this.screen === 'confirm') this.#closeConfirmation(false);
+            else if (this.screen === 'settings') this.closeSettings();
             else if (this.screen === 'pause') this.resume();
             else if (!this.screen && this.started) this.pause();
         };
@@ -1178,6 +1231,7 @@ export class GameShell {
         const inGame = this.started && !this.screen && !this.loading && !this.externalOverlayActive;
         this.refs.pauseTrigger.hidden = !inGame;
         this.refs.objective.style.visibility = this.screen || this.loading || this.externalOverlayActive ? 'hidden' : '';
+        this.refs.autopilot.style.visibility = this.screen || this.loading || this.externalOverlayActive ? 'hidden' : '';
         const blocking = Boolean(this.screen || this.loading);
         document.body.dataset.gameShellBlocking = String(blocking);
         if (blocking) {
@@ -1220,6 +1274,13 @@ export class GameShell {
         if (action === 'primary') callSafely(callbacks?.onPrimary);
         else if (callbacks?.onSecondary) callSafely(callbacks.onSecondary);
         else this.showTitle({ canContinue: true });
+    }
+
+    #closeConfirmation(confirmed) {
+        const resolve = this.confirmationResolve;
+        this.confirmationResolve = null;
+        this.#setScreen(null);
+        resolve?.(Boolean(confirmed));
     }
 
     showTitle({ canContinue = this.canContinue, message = '' } = {}) {
@@ -1324,12 +1385,32 @@ export class GameShell {
         }
         if (value.observation) this.setObservation(value.observation);
         else this.setObservation(null);
+        if ('direction' in value) this.setObjectiveDirection(value.direction);
     }
 
     clearObjective() {
         this.refs.objective.hidden = true;
+        this.setObjectiveDirection(null);
         this.setObservation(null);
         this.setAutopilot(null);
+    }
+
+    setObjectiveDirection(direction = null) {
+        const numeric = Number(direction);
+        if (direction == null || !Number.isFinite(numeric)) {
+            if (this.objectiveDirection == null) return;
+            this.objectiveDirection = null;
+            this.refs.objectiveDirection.dataset.guided = 'false';
+            this.refs.objectiveDirection.textContent = '◉';
+            this.refs.objectiveDirection.style.removeProperty('--shell-objective-direction');
+            return;
+        }
+        const normalized = Math.atan2(Math.sin(numeric), Math.cos(numeric));
+        if (this.objectiveDirection != null && Math.abs(normalized - this.objectiveDirection) < 0.006) return;
+        this.objectiveDirection = normalized;
+        this.refs.objectiveDirection.dataset.guided = 'true';
+        this.refs.objectiveDirection.textContent = '↑';
+        this.refs.objectiveDirection.style.setProperty('--shell-objective-direction', `${RAD_TO_DEG * normalized}deg`);
     }
 
     setObservation(observation = null) {
@@ -1423,6 +1504,23 @@ export class GameShell {
         callSafely(this.callbacks.onScreenChange, this.getUiState());
     }
 
+    showConfirmation({
+        title = 'Leave before completion?',
+        message = 'You will lose this facility reward. Complete the whole process before exiting to earn it.',
+        confirmLabel = 'Exit anyway',
+        cancelLabel = 'Keep watching',
+    } = {}) {
+        if (this.confirmationResolve) this.confirmationResolve(false);
+        this.refs.confirmTitle.textContent = title;
+        this.refs.confirmMessage.textContent = message;
+        this.refs.confirmAccept.textContent = confirmLabel;
+        this.refs.confirmCancel.textContent = cancelLabel;
+        this.#setScreen('confirm');
+        return new Promise((resolve) => {
+            this.confirmationResolve = resolve;
+        });
+    }
+
     showToast({ title = '', message = '', tone = 'success', icon = null, duration = 5000, actionLabel = '', onAction = null } = {}) {
         clearTimeout(this.toastTimer);
         this.refs.toast.dataset.tone = tone;
@@ -1503,6 +1601,8 @@ export class GameShell {
 
     destroy() {
         clearTimeout(this.toastTimer);
+        this.confirmationResolve?.(false);
+        this.confirmationResolve = null;
         window.removeEventListener('keydown', this.handleKeydown, true);
         document.removeEventListener('visibilitychange', this.handleVisibilityChange);
         delete document.body.dataset.gameShellBlocking;

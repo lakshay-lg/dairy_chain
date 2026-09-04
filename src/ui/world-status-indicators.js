@@ -21,6 +21,11 @@ const STYLES = `
 .world-status-indicator[data-kind='assurance'] .world-status-indicator__heading{color:#9af3c5;text-transform:none;letter-spacing:.015em}
 .world-status-indicator[data-kind='assurance'] .world-status-indicator__dot{display:none}
 .world-status-indicator[data-kind='assurance'] .world-status-indicator__shield{display:block}
+.world-status-indicator[data-size='large']{max-width:min(390px,calc(100vw - 24px))}
+.world-status-indicator[data-size='large'] .world-status-indicator__card{border-width:2px;border-radius:18px;box-shadow:0 10px 34px rgba(0,0,0,.45),0 0 24px rgba(69,213,157,.13)}
+.world-status-indicator[data-size='large'] .world-status-indicator__heading{gap:11px;padding:13px 16px;font-size:14px;line-height:1.2}
+.world-status-indicator[data-size='large'] .world-status-indicator__shield{width:25px;height:28px}
+.world-status-indicator[data-size='large'] .world-status-indicator__lines{padding:0 16px 14px;font-size:12px}
 .world-status-indicator__stages{display:flex;align-items:flex-start;gap:0;padding:2px 10px 10px;min-width:250px}
 .world-status-indicator__stage{position:relative;flex:1;min-width:0;padding-top:18px;color:#688e86;font-size:8px;font-weight:750;line-height:1.15;text-align:center}
 .world-status-indicator__stage::before{content:'';position:absolute;top:4px;left:50%;width:9px;height:9px;border:2px solid #567b74;border-radius:50%;background:#102e2a;transform:translateX(-50%);z-index:1}
@@ -97,6 +102,10 @@ export class WorldStatusIndicatorSystem {
                 anchor: null,
                 visible: false,
                 kind: 'pill',
+                size: 'normal',
+                typewriter: false,
+                typewriterStart: null,
+                typedCharacters: -1,
                 title: '',
                 lineValues: [],
                 stageValues: [],
@@ -113,16 +122,22 @@ export class WorldStatusIndicatorSystem {
             entry.maxDistance = Math.max(1, Number(state.maxDistance) || DEFAULT_MAX_DISTANCE);
         }
         const kind = String(state.kind ?? entry.kind ?? 'pill');
+        const size = state.size === 'large' ? 'large' : (state.size === 'normal' ? 'normal' : entry.size);
+        const typewriter = 'typewriter' in state ? Boolean(state.typewriter) : entry.typewriter;
         const title = String(state.title ?? entry.title ?? '');
         const lines = Array.isArray(state.lines)
             ? state.lines.map((line) => String(line))
             : entry.lineValues;
         const stages = 'stages' in state ? normalizedStages(state.stages) : entry.stageValues;
         const contentChanged = entry.kind !== kind
+            || entry.size !== size
+            || entry.typewriter !== typewriter
             || entry.title !== title
             || JSON.stringify(entry.lineValues) !== JSON.stringify(lines)
             || JSON.stringify(entry.stageValues) !== JSON.stringify(stages);
         entry.kind = kind;
+        entry.size = size;
+        entry.typewriter = typewriter;
         entry.title = title;
         entry.lineValues = lines;
         entry.stageValues = stages;
@@ -132,13 +147,17 @@ export class WorldStatusIndicatorSystem {
 
     renderEntry(entry) {
         entry.element.dataset.kind = entry.kind;
+        entry.element.dataset.size = entry.size;
         entry.heading.textContent = entry.title;
         entry.lines.replaceChildren(...entry.lineValues.map((line) => {
             const row = this.document.createElement('div');
             row.className = 'world-status-indicator__line';
-            row.textContent = line;
+            row.dataset.fullText = line;
+            row.textContent = entry.typewriter ? '' : line;
             return row;
         }));
+        entry.typewriterStart = entry.typewriter ? null : 0;
+        entry.typedCharacters = entry.typewriter ? 0 : Number.POSITIVE_INFINITY;
         entry.lines.hidden = entry.lineValues.length === 0;
         entry.stages.replaceChildren(...entry.stageValues.map((stage) => {
             const item = this.document.createElement('span');
@@ -148,6 +167,28 @@ export class WorldStatusIndicatorSystem {
             return item;
         }));
         entry.stages.hidden = entry.stageValues.length === 0;
+    }
+
+    updateTypewriter(entry) {
+        if (!entry.typewriter || !entry.lineValues.length) return;
+        const reducedMotion = this.document.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        const now = this.document.defaultView?.performance?.now?.() ?? Date.now();
+        if (entry.typewriterStart == null) entry.typewriterStart = now;
+        const totalCharacters = entry.lineValues.reduce((total, line) => total + line.length, 0);
+        const target = reducedMotion
+            ? totalCharacters
+            : Math.min(totalCharacters, Math.floor((now - entry.typewriterStart) * 0.036));
+        if (target === entry.typedCharacters) return;
+        entry.typedCharacters = target;
+        let remaining = target;
+        const rows = entry.lines.querySelectorAll('.world-status-indicator__line');
+        rows.forEach((row, index) => {
+            const text = entry.lineValues[index] ?? '';
+            const count = Math.max(0, Math.min(text.length, remaining));
+            row.textContent = text.slice(0, count);
+            row.style.visibility = count > 0 || target >= totalCharacters ? 'visible' : 'hidden';
+            remaining -= count;
+        });
     }
 
     hide(id) {
@@ -201,6 +242,7 @@ export class WorldStatusIndicatorSystem {
                 : 1 - (distance - fadeStart) / Math.max(0.1, entry.maxDistance - fadeStart);
             const scale = 0.92 + Math.max(0, fade) * 0.08;
             entry.element.style.display = 'block';
+            this.updateTypewriter(entry);
             entry.element.style.left = `${(_screenPosition.x * 0.5 + 0.5) * width}px`;
             entry.element.style.top = `${(-_screenPosition.y * 0.5 + 0.5) * height}px`;
             entry.element.style.opacity = Math.max(0, fade).toFixed(2);
@@ -217,6 +259,8 @@ export class WorldStatusIndicatorSystem {
         return Object.fromEntries([...this.entries].map(([id, entry]) => [id, {
             visible: entry.visible,
             kind: entry.kind,
+            size: entry.size,
+            typewriter: entry.typewriter,
             title: entry.title,
             lines: [...entry.lineValues],
             stages: entry.stageValues.map((stage) => ({ ...stage })),

@@ -1870,8 +1870,8 @@ const GCC_FLOW = Object.freeze({
 });
 const GCC_FLOW_COPY = Object.freeze({
     [GCC_FLOW.MCC_OBSERVE]: Object.freeze([1, 'MCC Collection', 'Enter the MCC and observe the collection lane to welcome the first farmer.']),
-    [GCC_FLOW.MCC_RUNNING]: Object.freeze([1, 'MCC Collection', 'Watch three approved farmer batches fill the chilled collection tank.']),
-    [GCC_FLOW.MCC_COMPLETE]: Object.freeze([1, 'MCC Collection', 'The tanker is filled. Exit the MCC to continue the route.']),
+    [GCC_FLOW.MCC_RUNNING]: Object.freeze([1, 'MCC Collection', 'Watch three approved farmers complete the whole collection process.']),
+    [GCC_FLOW.MCC_COMPLETE]: Object.freeze([1, 'MCC Collection', 'Tanker filled · Exit the facility to claim your reward and begin dispatch.']),
     [GCC_FLOW.TANKER_OBSERVE]: Object.freeze([2, 'Tanker to Ghee Plant', 'Observe the tracked tanker outside MCC to dispatch it.']),
     [GCC_FLOW.TANKER_TRANSIT]: Object.freeze([2, 'Tanker to Ghee Plant', 'The tanker is travelling and parking automatically at the Ghee Processing Plant.']),
     [GCC_FLOW.TANKER_PARKED]: Object.freeze([3, 'Ghee Processing Plant', 'The chilled milk has arrived. Enter the Ghee Processing Plant.']),
@@ -1936,7 +1936,7 @@ function setGccFlowPhase(phase) {
             title: 'Ghee delivery dispatched',
             message: 'You followed collection, chilled tanker transport, plant arrival, and final cold-chain distribution across the GCC map.',
             stats: [
-                { value: '3', label: 'Farmer batches' },
+                { value: '3', label: 'Approved farmers' },
                 { value: '2', label: 'Tracked vehicles' },
                 { value: '100%', label: 'GCC route' },
             ],
@@ -2099,6 +2099,7 @@ const worldStatusIndicators = new WorldStatusIndicatorSystem();
 openWorldAutopilot = new OpenWorldAutopilot();
 const journeyObservationTarget = new THREE.Vector3();
 const autopilotEntryTarget = new THREE.Vector3();
+const objectiveCameraForward = new THREE.Vector3();
 let currentJourneyObservationGate = null;
 let lastAutopilotArrivalId = null;
 const AUTOPILOT_SPEED_MULTIPLIER = 1.15;
@@ -2227,6 +2228,8 @@ function syncOpenWorldAutopilot(target = resolveOpenWorldAutopilotTarget()) {
         if (openWorldAutopilot?.active) openWorldAutopilot.cancel('target-unavailable');
         lastAutopilotArrivalId = null;
         gameShell?.setAutopilot(null);
+        const localTarget = currentJourneyObservationGate?.position ?? null;
+        syncObjectiveDirection(localTarget);
         return null;
     }
     if (openWorldAutopilot?.active) {
@@ -2251,7 +2254,33 @@ function syncOpenWorldAutopilot(target = resolveOpenWorldAutopilotTarget()) {
             : directDistance,
         targetId: target.id,
     });
+    syncObjectiveDirection(target.position);
     return target;
+}
+
+function syncObjectiveDirection(targetPosition) {
+    if (!targetPosition || !playerCollider?.position || !camera) {
+        gameShell?.setObjectiveDirection(null);
+        return;
+    }
+    const dx = targetPosition.x - playerCollider.position.x;
+    const dz = targetPosition.z - playerCollider.position.z;
+    if (Math.hypot(dx, dz) < 0.75) {
+        gameShell?.setObjectiveDirection(null);
+        return;
+    }
+    camera.getWorldDirection(objectiveCameraForward);
+    objectiveCameraForward.y = 0;
+    if (objectiveCameraForward.lengthSq() < 1e-6) {
+        gameShell?.setObjectiveDirection(null);
+        return;
+    }
+    objectiveCameraForward.normalize();
+    const cameraBearing = Math.atan2(objectiveCameraForward.x, objectiveCameraForward.z);
+    const targetBearing = Math.atan2(dx, dz);
+    // Positive CSS rotation is clockwise, so target minus camera bearing
+    // turns the upward arrow toward the target as seen from the current view.
+    gameShell?.setObjectiveDirection(targetBearing - cameraBearing);
 }
 
 function stopOpenWorldAutopilot(reason = 'cancelled', { notify = false } = {}) {
@@ -2364,8 +2393,10 @@ function createMccJourneyDispatch() {
     void director.arm().then(() => {
         if (
             mccDispatchDirector === director
-            && exteriorSceneFile === SCENES.GCC_MAIN_MAP
-            && gccFlowPhase === GCC_FLOW.TANKER_TRANSIT
+            && (
+                (exteriorSceneFile === SCENES.GCC_MAIN_MAP && gccFlowPhase === GCC_FLOW.TANKER_TRANSIT)
+                || (exteriorSceneFile !== SCENES.GCC_MAIN_MAP && dairyJourneyDirector.phase === JOURNEY.TANKER_TRANSIT)
+            )
         ) director.beginDeparture();
     });
     return mccDispatchDirector;
@@ -3905,17 +3936,19 @@ facilityDoorPrompt.type = 'button';
 facilityDoorPrompt.hidden = true;
 facilityDoorPrompt.setAttribute('aria-live', 'polite');
 facilityDoorPrompt.style.cssText = [
-    'position:fixed', 'left:50%', 'bottom:calc(env(safe-area-inset-bottom, 0px) + 24px)',
-    'transform:translateX(-50%)', 'z-index:124', 'display:none', 'align-items:center',
+    'position:fixed', IS_TOUCH ? 'right:calc(env(safe-area-inset-right, 0px) + 18px)' : 'left:50%',
+    IS_TOUCH ? 'top:50%' : 'bottom:calc(env(safe-area-inset-bottom, 0px) + 24px)',
+    IS_TOUCH ? 'transform:translateY(-50%)' : 'transform:translateX(-50%)',
+    'z-index:124', 'display:none', 'align-items:center', 'justify-content:center',
     'gap:11px', 'min-height:48px', 'max-width:calc(100vw - 32px)', 'padding:9px 16px', 'border:1px solid rgba(121,225,239,.72)',
-    'border-radius:10px', 'background:rgba(7,24,32,.94)', 'color:#efffff',
+    'border-radius:999px', 'background:rgba(7,24,32,.88)', 'color:#efffff',
     'box-shadow:0 8px 26px rgba(0,0,0,.34)', 'font:600 14px/1.2 Inter,system-ui,sans-serif',
     'letter-spacing:.01em', 'cursor:pointer', 'pointer-events:auto',
 ].join(';');
 const facilityDoorKey = document.createElement('span');
 facilityDoorKey.textContent = IS_TOUCH ? 'TAP' : 'E';
 facilityDoorKey.style.cssText = [
-    'display:grid', 'place-items:center', `width:${IS_TOUCH ? 42 : 28}px`, 'height:28px',
+    `display:${IS_TOUCH ? 'none' : 'grid'}`, 'place-items:center', 'width:28px', 'height:28px',
     'border:1px solid rgba(214,253,255,.9)', 'border-radius:6px',
     'background:rgba(42,122,139,.7)', 'font-weight:900', 'font-size:14px',
 ].join(';');
@@ -3926,11 +3959,41 @@ document.body.appendChild(facilityDoorPrompt);
 function setFacilityDoorPrompt(interaction) {
     facilityDoorPrompt.hidden = !interaction;
     facilityDoorPrompt.style.display = interaction ? 'flex' : 'none';
-    facilityDoorLabel.textContent = interaction?.label ?? '';
+    facilityDoorLabel.textContent = interaction
+        ? (IS_TOUCH ? `Click to ${interaction.mode}` : interaction.label)
+        : '';
     facilityDoorPrompt.setAttribute(
         'aria-label',
-        interaction ? `${IS_TOUCH ? 'Tap' : 'Press E'} to ${interaction.label}` : '',
+        interaction ? (IS_TOUCH ? `Click to ${interaction.mode}` : `Press E to ${interaction.label}`) : '',
     );
+}
+
+function facilityFlowIsComplete(id) {
+    if (id === 'mccInterior') {
+        return Number(mccProcessDirector?.getDebugState()?.completedCycles) >= 1;
+    }
+    if (id === 'mppInterior') {
+        const state = mppInteriorWorkflowDirector?.getDebugState() ?? {};
+        const target = Math.max(1, Number(state.targetCrates) || 10);
+        return Boolean(state.packagingComplete) || Number(state.completedCrates) >= target;
+    }
+    if (id === 'gppInterior') {
+        return Boolean(gppInteriorWorkflowDirector?.getDebugState()?.workflowComplete);
+    }
+    if (id === 'coldStorageInterior') {
+        return Number(dcInteriorWorkflowDirector?.getDebugState()?.completedDeliveryCycles) >= 1;
+    }
+    return true;
+}
+
+function showFacilityRewardExitCue(facilityLabel) {
+    gameShell?.showToast({
+        title: 'Reward ready — exit to claim',
+        message: `${facilityLabel} is complete. Exit the facility to claim your reward and continue the journey.`,
+        tone: 'reward',
+        icon: '★',
+        duration: 9000,
+    });
 }
 
 interiorTransition = new FacilityInteriorTransition({
@@ -3941,6 +4004,15 @@ interiorTransition = new FacilityInteriorTransition({
         activeGraphicsProfile.maxAnisotropy,
     ),
     interiors: ASSETS.models.facilities,
+    beforeExit: ({ id }) => {
+        if (facilityFlowIsComplete(id)) return true;
+        return gameShell?.showConfirmation({
+            title: 'Leave before completion?',
+            message: 'You will lose this facility reward if you leave now. Complete the whole flow to earn it — or exit anyway and return later.',
+            confirmLabel: 'Exit anyway',
+            cancelLabel: 'Keep watching',
+        }) ?? true;
+    },
     enterEnvironment: async () => {
         disposeCurrentEnvironment();
         currentBgScene = null;
@@ -4018,7 +4090,7 @@ interiorTransition = new FacilityInteriorTransition({
                 if (exteriorSceneFile === SCENES.GCC_MAIN_MAP) {
                     setGccFlowPhase(
                         Number(mccState?.completedCycles) >= 1
-                            ? GCC_FLOW.TANKER_OBSERVE
+                            ? GCC_FLOW.TANKER_TRANSIT
                             : GCC_FLOW.MCC_OBSERVE,
                     );
                 }
@@ -4034,17 +4106,22 @@ interiorTransition = new FacilityInteriorTransition({
                         Number(mccState?.completedCycles) >= 1
                     )
                 ) {
-                    dairyJourneyDirector.setPhase(JOURNEY.TANKER_OBSERVE, { completeChapter: 'mcc' });
+                    dairyJourneyDirector.setPhase(JOURNEY.TANKER_TRANSIT, { completeChapter: 'mcc' });
                 }
             }
             if (
                 activeId === 'gppInterior'
                 && exteriorSceneFile === SCENES.GCC_MAIN_MAP
                 && gccFlowPhase === GCC_FLOW.GPP_INSIDE
-                && !pendingGppOutboundDeparture
             ) {
-                pendingGppOutboundDeparture = true;
-                setGccFlowPhase(GCC_FLOW.OUTBOUND_TRANSIT);
+                if (gppState?.workflowComplete && !pendingGppOutboundDeparture) {
+                    pendingGppOutboundDeparture = true;
+                    setGccFlowPhase(GCC_FLOW.OUTBOUND_TRANSIT);
+                } else if (!gppState?.workflowComplete) {
+                    // An early exit is allowed, but the finished-goods truck
+                    // remains parked and the plant stays available to replay.
+                    setGccFlowPhase(GCC_FLOW.TANKER_PARKED);
+                }
             }
             if (activeId === 'mppInterior') {
                 const targetCrates = Math.max(1, Number(mppState?.targetCrates) || 10);
@@ -4075,8 +4152,8 @@ interiorTransition = new FacilityInteriorTransition({
             const completedFlow = activeId === 'mccInterior'
                 ? (
                     (exteriorSceneFile === SCENES.GCC_MAIN_MAP
-                        ? gccFlowPhase === GCC_FLOW.TANKER_OBSERVE
-                        : dairyJourneyDirector.phase === JOURNEY.TANKER_OBSERVE)
+                        ? [GCC_FLOW.TANKER_OBSERVE, GCC_FLOW.TANKER_TRANSIT].includes(gccFlowPhase)
+                        : [JOURNEY.TANKER_OBSERVE, JOURNEY.TANKER_TRANSIT].includes(dairyJourneyDirector.phase))
                     || Number(mccState?.completedCycles) >= 1
                 )
                 : true;
@@ -4119,9 +4196,13 @@ interiorTransition = new FacilityInteriorTransition({
                     statusIndicators: worldStatusIndicators,
                     onDispatchComplete: () => {
                         if (exteriorSceneFile === SCENES.GCC_MAIN_MAP) {
+                            const firstCompletion = gccFlowPhase !== GCC_FLOW.MCC_COMPLETE;
                             setGccFlowPhase(GCC_FLOW.MCC_COMPLETE);
+                            if (firstCompletion) showFacilityRewardExitCue('MCC collection');
                         } else {
+                            const firstCompletion = dairyJourneyDirector.phase !== JOURNEY.MCC_COMPLETE;
                             dairyJourneyDirector.setPhase(JOURNEY.MCC_COMPLETE, { completeChapter: 'mcc' });
+                            if (firstCompletion) showFacilityRewardExitCue('MCC collection');
                         }
                     },
                 });
@@ -4142,10 +4223,7 @@ interiorTransition = new FacilityInteriorTransition({
                     voiceBaseUrl: ASSETS.audio.gppStoryline,
                     getVolume: () => (gameShell?.settings.masterVolume ?? 72) / 100,
                     onComplete: () => {
-                        gameShell?.showToast({
-                            title: 'Ghee batch ready',
-                            message: 'Nine quality-assured crates are now stored under controlled conditions. Exit when you are ready to follow dispatch.',
-                        });
+                        showFacilityRewardExitCue('Ghee processing');
                     },
                 });
                 void gppInteriorWorkflowDirector.init();
@@ -4171,6 +4249,7 @@ interiorTransition = new FacilityInteriorTransition({
                     onPackagingComplete: () => {
                         mppPackagingComplete = true;
                         dairyJourneyDirector.setPhase(JOURNEY.MPP_COMPLETE, { completeChapter: 'mpp' });
+                        showFacilityRewardExitCue('Milk processing');
                     },
                 });
                 void mppInteriorWorkflowDirector.init();
@@ -4189,6 +4268,7 @@ interiorTransition = new FacilityInteriorTransition({
                     },
                     onOrderComplete: () => {
                         dairyJourneyDirector.setPhase(JOURNEY.HOME_DELIVERY_OBSERVE, { completeChapter: 'dc' });
+                        showFacilityRewardExitCue('Cold-storage fulfilment');
                     },
                 });
                 void dcInteriorWorkflowDirector.init();

@@ -10,13 +10,17 @@ export const MOBILE_STYLES = `
 }
 #mobile-ui * { -webkit-tap-highlight-color: transparent; }
 #mobile-move-zone {
-    position: absolute; left: 0; top: 0; width: 42%; height: 100%;
+    position: absolute;
+    left: calc(env(safe-area-inset-left, 0px) + 16px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+    width: 148px; height: 148px;
     pointer-events: auto; touch-action: none;
 }
 #mobile-joystick {
-    position: absolute; width: 120px; height: 120px; margin: -60px 0 0 -60px;
+    position: absolute; left: 14px; top: 14px; width: 120px; height: 120px;
     border-radius: 50%; background: rgba(255,255,255,0.10);
-    border: 2px solid rgba(255,255,255,0.35); display: none;
+    border: 2px solid rgba(255,255,255,0.35); display: block;
+    box-shadow: inset 0 0 24px rgba(0,0,0,.18), 0 8px 24px rgba(0,0,0,.18);
 }
 #mobile-joystick-knob {
     position: absolute; left: 50%; top: 50%; width: 54px; height: 54px;
@@ -27,7 +31,7 @@ export const MOBILE_STYLES = `
     position: absolute; pointer-events: none;
     right: calc(env(safe-area-inset-right, 0px) + 24px);
     bottom: calc(env(safe-area-inset-bottom, 0px) + 32px);
-    display: flex; flex-direction: column-reverse; gap: 18px; align-items: center;
+    display: flex; flex-direction: column; gap: 18px; align-items: center;
 }
 .mobile-btn {
     pointer-events: auto; touch-action: none;
@@ -38,6 +42,11 @@ export const MOBILE_STYLES = `
 }
 .mobile-btn:active, .mobile-btn.active { background: rgba(255,255,255,0.35); }
 #mobile-run, #mobile-jump { width: 78px; height: 78px; }
+#mobile-run {
+    position: absolute;
+    left: calc(env(safe-area-inset-left, 0px) + 51px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 174px);
+}
 #mobile-debug {
     position: absolute; width: 52px; height: 52px; font-size: 22px;
     /* Keep the gear below lil-gui's collapsed "Controls" header. */

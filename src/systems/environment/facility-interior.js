@@ -43,6 +43,7 @@ const DEFAULT_CONTRACT = Object.freeze({
     disabledColliderNames: Object.freeze([]),
     colliderAllowlist: null,
     visualColliderNames: Object.freeze([]),
+    runtimeColliders: Object.freeze([]),
 });
 
 function isCollider(object) {
@@ -213,6 +214,64 @@ function createRuntimeLighting(config) {
     return rig;
 }
 
+// Some combined facility exports retain useful visual geometry after their
+// authored collider transforms have gone stale. Contracts can add a small set
+// of primitive proxies at the current world-space positions instead of making
+// high-detail render meshes part of the movement collider.
+function createColliderFromDefinition(definition) {
+    const position = definition?.position;
+    if (!definition?.name || !Array.isArray(position) || position.length < 3) return null;
+
+    let geometry = null;
+    if (definition.shape === 'cylinder') {
+        const radius = Number(definition.radius);
+        const height = Number(definition.height);
+        if (!(radius > 0) || !(height > 0)) return null;
+        geometry = new THREE.CylinderGeometry(
+            radius,
+            radius,
+            height,
+            Math.max(6, Number(definition.radialSegments) || 12),
+        );
+    } else {
+        const size = definition.size;
+        if (!Array.isArray(size) || size.length < 3) return null;
+        const dimensions = size.map((value) => Number(value));
+        if (!dimensions.every((value) => value > 0)) return null;
+        geometry = new THREE.BoxGeometry(...dimensions);
+    }
+
+    const material = new THREE.MeshBasicMaterial({ visible: false });
+    const collider = new THREE.Mesh(geometry, material);
+    collider.name = definition.name;
+    collider.position.fromArray(position);
+    if (Array.isArray(definition.rotation)) {
+        collider.rotation.set(
+            Number(definition.rotation[0]) || 0,
+            Number(definition.rotation[1]) || 0,
+            Number(definition.rotation[2]) || 0,
+        );
+    }
+    collider.castShadow = false;
+    collider.receiveShadow = false;
+    collider.userData.assetRole = 'collision';
+    collider.userData.ignoreCollision = false;
+    collider.userData.ignoreEditorSelection = true;
+    collider.userData.runtimeCollider = true;
+    return collider;
+}
+
+function createRuntimeColliders(parent, definitions = []) {
+    const colliders = [];
+    for (const definition of definitions) {
+        const collider = createColliderFromDefinition(definition);
+        if (!collider) continue;
+        parent.add(collider);
+        colliders.push(collider);
+    }
+    return colliders;
+}
+
 // Some authored doors are prepared for later animation but need to begin open
 // in the current gameplay build. Keep that decision in the per-asset contract:
 // collision and visuals change together, while pivots remain discoverable for
@@ -240,43 +299,8 @@ function applyOpenPassages(core, visual, passages = []) {
             hiddenVisualNames.push(name);
         }
         for (const replacement of passage.replacementColliders ?? []) {
-            const size = replacement.size;
-            const position = replacement.position;
-            if (!replacement.name || !Array.isArray(position)) continue;
-            let geometry = null;
-            if (replacement.shape === 'cylinder') {
-                const radius = Number(replacement.radius);
-                const height = Number(replacement.height);
-                if (!(radius > 0) || !(height > 0)) continue;
-                geometry = new THREE.CylinderGeometry(
-                    radius,
-                    radius,
-                    height,
-                    Math.max(6, Number(replacement.radialSegments) || 12),
-                );
-            } else {
-                if (!Array.isArray(size)) continue;
-                geometry = new THREE.BoxGeometry(
-                    Number(size[0]) || 0.01,
-                    Number(size[1]) || 0.01,
-                    Number(size[2]) || 0.01,
-                );
-            }
-            const material = new THREE.MeshBasicMaterial({ visible: false });
-            const collider = new THREE.Mesh(geometry, material);
-            collider.name = replacement.name;
-            collider.position.fromArray(position);
-            if (Array.isArray(replacement.rotation)) {
-                collider.rotation.set(
-                    Number(replacement.rotation[0]) || 0,
-                    Number(replacement.rotation[1]) || 0,
-                    Number(replacement.rotation[2]) || 0,
-                );
-            }
-            collider.castShadow = false;
-            collider.receiveShadow = false;
-            collider.userData.ignoreCollision = false;
-            collider.userData.ignoreEditorSelection = true;
+            const collider = createColliderFromDefinition(replacement);
+            if (!collider) continue;
             core.add(collider);
             replacementColliders.push(collider);
             replacementColliderNames.push(collider.name);
@@ -370,6 +394,7 @@ export class FacilityInterior {
         this.openPassages = [];
         this.hiddenVisualNames = [];
         this.visualColliderNames = [];
+        this.runtimeColliderNames = [];
         this.disabledColliderNames = [];
         this.prunedColliders = [];
         this.spawn = null;
@@ -479,6 +504,12 @@ export class FacilityInterior {
 
         this.group.add(core);
         if (visual) this.group.add(visual);
+        const runtimeColliders = createRuntimeColliders(
+            core,
+            this.contract.runtimeColliders,
+        );
+        this.colliders.push(...runtimeColliders);
+        this.runtimeColliderNames = runtimeColliders.map((collider) => collider.name);
         this.lighting = createRuntimeLighting(this.contract.runtimeLighting);
         if (this.lighting) this.group.add(this.lighting);
         this.visualEnhancement = new FacilityInteriorVisualEnhancement({
@@ -585,6 +616,7 @@ export class FacilityInterior {
             visualEnhancement: this.visualEnhancement?.getDebugState() ?? null,
             hiddenVisualNames: [...this.hiddenVisualNames],
             visualColliderNames: [...this.visualColliderNames],
+            runtimeColliderNames: [...this.runtimeColliderNames],
             disabledColliderNames: [...this.disabledColliderNames],
             prunedColliderNames: [
                 ...this.disabledColliderNames,
@@ -622,6 +654,7 @@ export class FacilityInterior {
         this.openPassages = [];
         this.hiddenVisualNames = [];
         this.visualColliderNames = [];
+        this.runtimeColliderNames = [];
         this.disabledColliderNames = [];
         this.prunedColliders = [];
         this.spawn = null;
@@ -669,6 +702,7 @@ export class FacilityInteriorTransition {
         enterEnvironment,
         exitEnvironment,
         placePlayer,
+        beforeExit = () => true,
         onStateChange = () => {},
         onInteractionChange = () => {},
     }) {
@@ -679,6 +713,7 @@ export class FacilityInteriorTransition {
         this.enterEnvironment = enterEnvironment;
         this.exitEnvironment = exitEnvironment;
         this.placePlayer = placePlayer;
+        this.beforeExit = beforeExit;
         this.onStateChange = onStateChange;
         this.onInteractionChange = onInteractionChange;
 
@@ -792,6 +827,16 @@ export class FacilityInteriorTransition {
         if (this.disposed || this.locked || !this.nearbyInteraction) return false;
         const interaction = this.nearbyInteraction;
         this.setNearbyInteraction(null);
+        if (interaction.mode === 'exit') {
+            const allowed = await this.beforeExit?.({
+                id: interaction.id,
+                interior: this.interior,
+            });
+            // A declined confirmation is a handled interaction, not a failed
+            // facility load. The proximity prompt is restored on the next
+            // update while the player remains safely inside.
+            if (allowed === false) return null;
+        }
         return interaction.mode === 'enter'
             ? this.enter(interaction.id)
             : this.exit();

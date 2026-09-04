@@ -51,9 +51,11 @@ export function createTouchControls(callbacks = {}) {
 
     const jumpBtn = makeButton('mobile-jump', 'JUMP');
     const runBtn = makeButton('mobile-run', 'RUN');
-    actions.appendChild(jumpBtn); // column-reverse => JUMP sits lowest
-    actions.appendChild(runBtn);
+    actions.appendChild(jumpBtn);
     root.appendChild(actions);
+    // RUN belongs to the movement cluster. Keeping it directly above the
+    // fixed stick makes the left thumb controls predictable on every launch.
+    root.appendChild(runBtn);
 
     // --- Debug toggle + transform cluster ---
     const debugBtn = makeButton('mobile-debug', '⚙'); // gear
@@ -89,34 +91,38 @@ export function createTouchControls(callbacks = {}) {
     const resetStick = () => {
         activeId = null;
         input.moveX = input.moveY = input.magnitude = 0;
-        joystick.style.display = 'none';
         knob.style.transform = 'translate(0px, 0px)';
+    };
+
+    const updateStick = (clientX, clientY) => {
+        let dx = clientX - originX;
+        let dy = clientY - originY;
+        const len = Math.hypot(dx, dy);
+        const clamped = Math.min(len, JOYSTICK_RADIUS);
+        if (len > 0) {
+            dx = (dx / len) * clamped;
+            dy = (dy / len) * clamped;
+        }
+        knob.style.transform = `translate(${dx}px, ${dy}px)`;
+        input.moveX = dx / JOYSTICK_RADIUS;
+        input.moveY = -dy / JOYSTICK_RADIUS;
+        input.magnitude = clamped / JOYSTICK_RADIUS;
     };
 
     moveZone.addEventListener('pointerdown', (e) => {
         if (activeId !== null) return;
         activeId = e.pointerId;
-        originX = e.clientX;
-        originY = e.clientY;
-        joystick.style.display = 'block';
-        joystick.style.left = originX + 'px';
-        joystick.style.top = originY + 'px';
-        knob.style.transform = 'translate(0px, 0px)';
+        const bounds = joystick.getBoundingClientRect();
+        originX = bounds.left + bounds.width / 2;
+        originY = bounds.top + bounds.height / 2;
+        updateStick(e.clientX, e.clientY);
         try { moveZone.setPointerCapture(e.pointerId); } catch (_) {}
         e.preventDefault();
     });
 
     moveZone.addEventListener('pointermove', (e) => {
         if (e.pointerId !== activeId) return;
-        let dx = e.clientX - originX;
-        let dy = e.clientY - originY;
-        const len = Math.hypot(dx, dy);
-        const clamped = Math.min(len, JOYSTICK_RADIUS);
-        if (len > 0) { dx = (dx / len) * clamped; dy = (dy / len) * clamped; }
-        knob.style.transform = `translate(${dx}px, ${dy}px)`;
-        input.moveX = dx / JOYSTICK_RADIUS;      // right = +strafe
-        input.moveY = -dy / JOYSTICK_RADIUS;     // up = +forward
-        input.magnitude = clamped / JOYSTICK_RADIUS;
+        updateStick(e.clientX, e.clientY);
         e.preventDefault();
     });
 
@@ -150,6 +156,7 @@ export function createTouchControls(callbacks = {}) {
         const controlsHidden = suspended || (debugActive && itemMode);
         moveZone.style.display = controlsHidden ? 'none' : 'block';
         actions.style.display = controlsHidden ? 'none' : 'flex';
+        runBtn.style.display = controlsHidden ? 'none' : 'flex';
         if (controlsHidden) {
             input.run = false;
             runBtn.classList.remove('active');

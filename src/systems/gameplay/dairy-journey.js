@@ -70,8 +70,8 @@ const CHAPTERS = Object.freeze([
 
 const PHASE_COPY = Object.freeze({
     [P.MCC_OBSERVE]: ['mcc', 'Observe the MCC collection lane to welcome the farmer.'],
-    [P.MCC_RUNNING]: ['mcc', 'Watch weighing, testing, approval, and milk collection.'],
-    [P.MCC_COMPLETE]: ['mcc', 'MCC batch complete. Exit to meet the tanker.'],
+    [P.MCC_RUNNING]: ['mcc', 'Watch three farmers complete weighing, testing, approval, and collection.'],
+    [P.MCC_COMPLETE]: ['mcc', 'Tanker filled. Exit the facility to claim your reward and begin dispatch.'],
     [P.TANKER_OBSERVE]: ['tanker', 'Observe the parked tanker outside the MCC to dispatch it.'],
     [P.TANKER_TRANSIT]: ['tanker', 'The tanker is carrying the approved milk to the MPP.'],
     [P.MPP_RECEIVING_OBSERVE]: ['tanker', 'Observe the tanker at MPP receiving for sample collection.'],

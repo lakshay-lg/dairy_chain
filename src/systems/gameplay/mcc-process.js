@@ -809,7 +809,7 @@ export class MCCProcessDirector {
                 this.workstationSource = workstation.scene;
                 this.buildRuntime();
                 this.ready = true;
-                this.setStatus('MCC COLLECTION READY', 'Observe the collection lane to begin today’s milk batch.');
+                this.setStatus('MCC COLLECTION READY', 'Observe the collection lane to welcome the first farmer.');
                 if (this.autoStart) this.startCycle();
                 return true;
             })
@@ -1339,7 +1339,7 @@ export class MCCProcessDirector {
             anchor: this.activeFarmer.root,
             visible,
             kind: 'checkpoint',
-            title: `Batch ${this.currentDispatchBatchCount + 1}/${this.farmersPerDispatch} · Testing`,
+            title: `Farmer ${this.currentDispatchBatchCount + 1}/${this.farmersPerDispatch} · Testing`,
             stages: this.testingStages(),
             offsetY: 2.35,
             maxDistance: 15,
@@ -1610,11 +1610,11 @@ export class MCCProcessDirector {
             {
                 kind: 'wait', duration: 1.2, pose: 'idle',
                 label: `FARMER ARRIVING • ${this.containerCount} CAN${this.containerCount > 1 ? 'S' : ''}`,
-                detail: 'The next milk batch is entering the collection centre.',
+                detail: 'The next farmer is bringing milk into the collection centre.',
             },
             {
                 kind: 'move', path: PATHS.farmerToScale, speed: 1.15,
-                label: 'COLLECTIVE WEIGHING', detail: 'The complete batch is moving onto the weighing platform.',
+                label: 'COLLECTIVE WEIGHING', detail: 'All of this farmer’s containers are moving onto the weighing platform.',
                 onUpdate: () => this.updateTrolleyFromFarmer(),
                 onEnd: () => {
                     this.trolleyAttached = false;
@@ -1625,7 +1625,7 @@ export class MCCProcessDirector {
             },
             {
                 kind: 'wait', duration: 3.2, pose: 'weigh',
-                label: 'BATCH WEIGHED', detail: 'All containers are being recorded as one batch.',
+                label: 'MILK WEIGHED', detail: 'All containers are recorded together for this farmer.',
                 onEnd: () => this.startTechnician1(),
             },
             {
@@ -1638,12 +1638,12 @@ export class MCCProcessDirector {
             },
             {
                 kind: 'wait', duration: 1.7, pose: 'approved',
-                label: 'BATCH APPROVED', detail: 'All checks passed. The milk can now be poured into the dump tank.',
+                label: 'FARMER APPROVED', detail: 'All checks passed. The milk can now be poured into the dump tank.',
                 onEnd: () => this.hideFarmerTestingIndicator(),
             },
             {
                 kind: 'move', path: PATHS.farmerCollect, speed: 1.05,
-                label: 'COLLECTING THE BATCH', detail: 'The farmer returns to the weighed containers.',
+                label: 'COLLECTING THE MILK', detail: 'The farmer returns to the weighed containers.',
                 onEnd: () => {
                     this.trolleyAttached = true;
                     this.updateTrolleyFromFarmer();
@@ -1651,19 +1651,19 @@ export class MCCProcessDirector {
             },
             {
                 kind: 'move', path: PATHS.farmerToDump, speed: 1.0,
-                label: 'MOVING TO DUMP TANK', detail: 'The approved batch is following the marked process lane.',
+                label: 'MOVING TO DUMP TANK', detail: 'The approved milk is following the marked process lane.',
                 onUpdate: () => this.updateTrolleyFromFarmer(),
             },
             ...this.createPourStages(),
             {
                 kind: 'wait', duration: 0.08, pose: 'idle',
-                label: 'FARMER BATCH POURED • TRANSFER STARTING',
-                detail: 'The last can is empty. This partial dump-tank batch immediately starts moving through the filter, pump, and plate heat exchanger.',
+                label: 'FARMER MILK POURED • TRANSFER STARTING',
+                detail: 'The last can is empty. The milk immediately starts moving through the filter, pump, and plate heat exchanger.',
                 onStart: () => this.startCollectionTransfer(),
             },
             {
                 kind: 'move', path: PATHS.farmerExit, speed: 1.12,
-                label: 'FARMER DEPARTING', detail: 'The farmer leaves with the empty cans while the approved batch is chilled and transferred.',
+                label: 'FARMER DEPARTING', detail: 'The farmer leaves with the empty cans while the approved milk is chilled and transferred.',
                 onUpdate: () => this.updateTrolleyFromFarmer(),
                 onEnd: () => {
                     this.activeFarmer.setActive(false);
@@ -1674,7 +1674,7 @@ export class MCCProcessDirector {
             {
                 kind: 'condition', pose: 'idle', test: () => this.batchTransferComplete,
                 label: 'MILK TRANSFER IN PROGRESS',
-                detail: 'The farmer leaves only after this batch is safely inside the chilled collection system.',
+                detail: 'The farmer leaves only after the milk is safely inside the chilled collection system.',
             },
             { kind: 'wait', duration: 0.4, pose: 'idle' },
         ];
@@ -1713,7 +1713,7 @@ export class MCCProcessDirector {
                 this.cycleCooldown = 2.2;
                 this.setStatus(
                     'MCC COLLECTION DISPATCHED',
-                    `${this.farmersPerDispatch} approved farmer batches are in the exterior tanker. The collection lane will continue with the next group.`,
+                    `${this.farmersPerDispatch} approved farmers have filled the exterior tanker. The collection lane will continue for later arrivals.`,
                 );
                 this.onDispatchComplete?.({
                     ...this.lastCompletedDispatch,
@@ -1724,7 +1724,7 @@ export class MCCProcessDirector {
                 this.cycleCooldown = 1.4;
                 const percent = Math.round(this.collectionTankLevel * 100);
                 this.setStatus(
-                    `FARMER BATCH COMPLETE • COLLECTION ${percent}%`,
+                    `FARMER COMPLETE • COLLECTION ${percent}%`,
                     'The dump tank is empty and ready for the next farmer.',
                 );
             }
@@ -1815,13 +1815,13 @@ export class MCCProcessDirector {
             {
                 kind: 'move', path: PATHS.technician1ToSample, speed: 1.2, carrying: true,
                 label: 'TECHNICIAN 1 • REPRESENTATIVE SAMPLING',
-                detail: 'The clean sampling kit is moving to the collectively weighed batch.',
+                detail: 'The clean sampling kit is moving to the collectively weighed milk.',
             },
             ...Array.from({ length: this.containerCount }, (_, index) => ({
                 kind: 'wait', duration: 1.9, pose: 'sample',
                 faceTarget: PLACEMENTS.scaleTrolley,
                 label: `COMPOSITE SAMPLE • CAN ${index + 1}/${this.containerCount}`,
-                detail: 'A small portion is drawn from each milk can into one representative batch sample.',
+                detail: 'A small portion is drawn from each milk can into one representative sample.',
             })),
             {
                 kind: 'move', path: PATHS.technician1Home, speed: 1.18, carrying: true,
@@ -2032,14 +2032,14 @@ export class MCCProcessDirector {
         const sequence = new MCCSequence(this, supervisor, [{
             kind: 'wait', duration: 1.8, pose: 'approved',
             label: 'SUPERVISOR REVIEW',
-            detail: 'Both reception and analyzer results are confirmed before the batch is released.',
+            detail: 'Both reception and analyzer results are confirmed before the farmer’s milk is released.',
         }], () => {
             this.testsComplete = true;
             this.approvalInProgress = false;
             this.setTestingMilestone('approval');
             supervisor.action = 'supervise';
             supervisor.actionProgress = 0.5;
-            this.setStatus('ALL TESTS PASSED', 'The supervisor has cleared this batch for the dump tank.');
+            this.setStatus('ALL TESTS PASSED', 'The supervisor has cleared this farmer’s milk for the dump tank.');
         });
         this.sequences.add(sequence);
     }
@@ -2147,7 +2147,7 @@ export class MCCProcessDirector {
             ] : [{
                 kind: 'wait', duration: 0.35, pose: 'supervise',
                 label: `COLLECTION TANK • ${Math.round(collectionTarget * 100)}%`,
-                detail: 'This chilled farmer batch is secure. The dump tank is clear for the next farmer.',
+                detail: 'This farmer’s chilled milk is secure. The dump tank is clear for the next farmer.',
             }]),
         ];
         this.sequences.add(new MCCSequence(this, supervisor, stages, () => {

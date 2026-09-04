@@ -10,6 +10,27 @@ import {
 } from '../src/systems/gameplay/gpp-workflow.js';
 
 const AUDIO_DIRECTORY = 'public/assets/audio/gpp-storyline';
+const GPP_INTERIOR_ASSET = 'public/assets/models/facilities/gpp_interior.glb';
+
+const gppInteriorBytes = fs.readFileSync(GPP_INTERIOR_ASSET);
+assert.equal(gppInteriorBytes.subarray(0, 4).toString('ascii'), 'glTF', 'GPP interior should be a GLB');
+const gppJsonChunkLength = gppInteriorBytes.readUInt32LE(12);
+const gppAsset = JSON.parse(
+    gppInteriorBytes.subarray(20, 20 + gppJsonChunkLength).toString('utf8'),
+);
+const gppExtensions = new Set(gppAsset.extensionsUsed ?? []);
+assert(gppExtensions.has('KHR_draco_mesh_compression'), 'GPP interior should use Draco geometry');
+assert(gppExtensions.has('KHR_texture_basisu'), 'GPP interior should use KTX2 textures');
+assert((gppAsset.images ?? []).length > 0, 'GPP interior should contain textures');
+assert(
+    gppAsset.images.every((image) => image.mimeType === 'image/ktx2'),
+    'all embedded GPP interior textures should be KTX2',
+);
+assert(
+    gppInteriorBytes.byteLength < 4 * 1024 * 1024,
+    `optimized GPP interior should remain below 4 MiB: ${gppInteriorBytes.byteLength} bytes`,
+);
+
 const audioFiles = fs.readdirSync(AUDIO_DIRECTORY)
     .filter((entry) => entry.endsWith('.mp3'))
     .sort();
@@ -75,6 +96,24 @@ assert.equal(narration.getState().complete, true);
 assert.equal(narrationHudStates.at(-1).state, 'complete');
 narration.dispose();
 
+let visualHandoffReady = false;
+const gatedAudio = new FakeAudio();
+const gatedNarration = new GPPNarrationPlayer({
+    baseUrl: '/public/assets/audio/gpp-storyline',
+    hud: { setAudioToggle() {}, setNarration() {}, update() {} },
+    audioFactory: () => gatedAudio,
+    canAdvance: () => visualHandoffReady,
+});
+gatedNarration.start();
+assert.equal(gatedNarration.advance(), false, 'narration should wait when its visual handoff is incomplete');
+assert.equal(gatedNarration.getState().waitingForVisual, true);
+assert.equal(gatedAudio.paused, true);
+visualHandoffReady = true;
+gatedNarration.update();
+assert.equal(gatedNarration.getState().waitingForVisual, false);
+assert.equal(gatedNarration.getState().cue, 2, 'narration should resume with the next supplied voice line');
+gatedNarration.dispose();
+
 const characterProfiles = {};
 const characterFactory = ({ name, profile }) => {
     characterProfiles[name] = profile;
@@ -122,9 +161,24 @@ const director = new GPPInteriorWorkflowDirector({
 });
 
 assert.equal(await director.init(), true);
+const initialCreamPositions = director.creamCrates.map((crate) => crate.position.clone());
+const separatorPosition = new THREE.Vector3(234.2, 0.08, -8.8);
+const churnerPosition = new THREE.Vector3(217.4, 0.08, 1.1);
+assert(initialCreamPositions.every((position) => (
+    position.x >= 239.2
+    && position.z <= -10.05
+    && position.distanceTo(separatorPosition) < position.distanceTo(churnerPosition)
+)), `all six cream crates must originate at the separator staging side: ${JSON.stringify(initialCreamPositions.map((position) => position.toArray()))}`);
 let frames = 0;
+let creamStoredPositions = null;
 for (; frames < 4_000 && !director.workflowComplete; frames += 1) {
     director.update(1 / 60, new THREE.Vector3(1_000, 0, 1_000));
+    if (
+        !creamStoredPositions
+        && director.creamStoredCount === GPP_WORKFLOW_COUNTS.creamCrates
+    ) {
+        creamStoredPositions = director.creamCrates.map((crate) => crate.position.toArray());
+    }
 }
 
 const state = director.getDebugState();
@@ -153,15 +207,42 @@ assert.deepEqual(
 assert.equal(state.workflowComplete, true, `GPP storyline stalled after ${frames} accelerated frames`);
 assert.equal(completionCount, 1, 'completion should be announced exactly once');
 assert.equal(state.staffing.coldStorageWorkers, 3);
-assert.equal(state.staffing.finalTransferWorkers, 4);
+assert.equal(state.staffing.finalTransferWorkers, 3);
+assert(state.navigation.plannedRoutes > 0, 'GPP workers should use collision-aware waypoint routes');
+assert(
+    state.navigation.minimumActorClearance >= -0.02,
+    `GPP workers should not overlap: ${JSON.stringify(state.navigation.minimumActorClearancePair)}`,
+);
+assert(
+    Object.values(state.actors).every((actor) => Math.abs(actor.position[1] - 0.08) < 1e-6),
+    'NPC roots should remain on the GPP floor while interacting with raised props',
+);
 assert.equal(Object.keys(characterProfiles).length, 8);
 assert(hudEvents.some(({ title }) => title.includes('GPP BATCH COMPLETE')));
+assert(creamStoredPositions, 'cream crates should complete their cold-storage transfer');
+assert(creamStoredPositions.every(([x, , z]) => (
+    x > 188.2 && x < 229.4 && z > -59.1 && z < -30.2
+)), `cream crates should use the west cold room: ${JSON.stringify(creamStoredPositions)}`);
+const packedStoragePositions = director.packedCrates.map((crate) => crate.position.toArray());
+assert(packedStoragePositions.every(([x, , z]) => (
+    x > 268.3 && x < 287.8 && z > 19.9 && z < 38.4
+)), `packed crates should use the east cold room: ${JSON.stringify(packedStoragePositions)}`);
 
 for (const id of ['gpp-cold-gate-cream-hygiene', 'gpp-cold-gate-packed-hygiene']) {
     const indicator = indicatorStates.get(id);
     assert.equal(indicator?.kind, 'assurance');
     assert.equal(indicator?.title, 'Hygiene maintained');
 }
+assert.deepEqual(
+    indicatorStates.get('gpp-cold-gate-cream-hygiene').anchor.position.toArray(),
+    [229.35, 3.2, -45.7],
+    'the cream-flow indicator should mark the west cold room',
+);
+assert.deepEqual(
+    indicatorStates.get('gpp-cold-gate-packed-hygiene').anchor.position.toArray(),
+    [278.05, 3.2, 19.85],
+    'the packed-ghee indicator should mark the east cold room',
+);
 const crateAssurance = indicatorStates.get('gpp-packed-crate-assurance');
 assert.equal(crateAssurance?.kind, 'assurance');
 assert.equal(crateAssurance?.title, 'Test quality assured');

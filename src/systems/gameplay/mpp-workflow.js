@@ -654,6 +654,7 @@ class MPPActor {
     }
 
     get navigationRadius() { return this.radius + this.carryRadius; }
+    get occupiedRadius() { return this.radius + (this.carrying ? this.carryRadius : 0); }
 
     setActive(value) {
         this.active = Boolean(value);
@@ -772,15 +773,41 @@ export class MPPSequence {
         this.stage.onStart?.(this.director, this.actor, this.data);
         if (this.stage.kind === 'move') {
             const authoredPath = this.stage.path ?? [];
-            const destination = this.stage.destination ?? authoredPath[authoredPath.length - 1];
-            this.data.destination = destination;
+            this.data.authoredPath = authoredPath;
+            this.data.authoredWaypoint = 0;
+            const destination = this.stage.navigateEach
+                ? authoredPath[0]
+                : this.stage.destination ?? authoredPath[authoredPath.length - 1];
+            this.data.destination = destination ?? null;
             this.data.stalledFor = 0;
-            this.data.path = this.stage.navigate && destination
+            this.data.path = (this.stage.navigate || this.stage.navigateEach) && destination
                 ? this.director.planActorPath(this.actor, destination)
                 : [...authoredPath];
             this.data.routeFailed = this.data.path.length === 0;
         }
         if (this.stage.label) this.director.setStatus(this.stage.label, this.stage.detail ?? '');
+    }
+
+    startNextAuthoredLeg() {
+        if (!this.stage?.navigateEach) return false;
+        const nextWaypoint = this.data.authoredWaypoint + 1;
+        const destination = this.data.authoredPath[nextWaypoint];
+        if (!destination) return false;
+        this.data.authoredWaypoint = nextWaypoint;
+        this.data.destination = destination;
+        this.data.path = this.director.planActorPath(this.actor, destination);
+        this.data.waypoint = 0;
+        this.data.routeFailed = this.data.path.length === 0;
+        this.data.stalledFor = 0;
+        return true;
+    }
+
+    replanCurrentLeg() {
+        if (!this.data.destination) return;
+        this.data.path = this.director.planActorPath(this.actor, this.data.destination);
+        this.data.waypoint = 0;
+        this.data.routeFailed = this.data.path.length === 0;
+        this.data.stalledFor = 0;
     }
 
     update(delta) {
@@ -795,15 +822,16 @@ export class MPPSequence {
             const target = this.data.path[this.data.waypoint];
             if (!target) {
                 this.actor.moving = false;
-                if (this.data.routeFailed && this.stage.navigate) {
+                if (
+                    this.data.routeFailed
+                    && (this.stage.navigate || this.stage.navigateEach)
+                    && this.stage.replanOnStall !== false
+                ) {
                     this.data.stalledFor += delta;
                     if (this.data.stalledFor >= 0.5) {
-                        this.data.path = this.director.planActorPath(this.actor, this.data.destination);
-                        this.data.waypoint = 0;
-                        this.data.routeFailed = this.data.path.length === 0;
-                        this.data.stalledFor = 0;
+                        this.replanCurrentLeg();
                     }
-                } else {
+                } else if (!this.startNextAuthoredLeg()) {
                     this.advance();
                 }
                 return;
@@ -815,14 +843,17 @@ export class MPPSequence {
             )) {
                 this.data.stalledFor = 0;
                 this.data.waypoint += 1;
-                if (this.data.waypoint >= this.data.path.length) this.advance();
-            } else if (this.stage.navigate) {
+                if (
+                    this.data.waypoint >= this.data.path.length
+                    && !this.startNextAuthoredLeg()
+                ) this.advance();
+            } else if (
+                (this.stage.navigate || this.stage.navigateEach)
+                && this.stage.replanOnStall !== false
+            ) {
                 this.data.stalledFor = this.actor.moving ? 0 : this.data.stalledFor + delta;
                 if (this.data.stalledFor >= 0.5) {
-                    this.data.path = this.director.planActorPath(this.actor, this.data.destination);
-                    this.data.waypoint = 0;
-                    this.data.routeFailed = this.data.path.length === 0;
-                    this.data.stalledFor = 0;
+                    this.replanCurrentLeg();
                 }
             }
             return;
@@ -861,6 +892,7 @@ export class MPPBaseDirector {
         this.navigation = null;
         this.routeHistory = [];
         this.minimumActorClearance = Infinity;
+        this.minimumActorClearancePair = null;
         this.minimumPlayerClearance = Infinity;
         this.playerBlocker = null;
         this.ready = false;
@@ -932,6 +964,10 @@ export class MPPBaseDirector {
         return obstacles;
     }
 
+    planningObstacles(actor) {
+        return this.localObstacles(actor);
+    }
+
     attach(actor, prop, position = new THREE.Vector3(0, 1.05, 0.38)) {
         actor.root.add(prop);
         prop.position.copy(position);
@@ -959,7 +995,7 @@ export class MPPBaseDirector {
 
     planActorPath(actor, destination) {
         const start = actor.root.position.clone();
-        const blockers = this.localObstacles(actor);
+        const blockers = this.planningObstacles(actor);
         const path = this.navigation
             ? this.navigation.plan(start, destination, actor.navigationRadius + NAV_MARGIN, blockers)
             : [destination.clone()];
@@ -1014,8 +1050,14 @@ export class MPPBaseDirector {
                 const clearance = Math.hypot(
                     a.root.position.x - b.root.position.x,
                     a.root.position.z - b.root.position.z,
-                ) - a.navigationRadius - b.navigationRadius;
-                this.minimumActorClearance = Math.min(this.minimumActorClearance, clearance);
+                ) - a.occupiedRadius - b.occupiedRadius;
+                if (clearance < this.minimumActorClearance) {
+                    this.minimumActorClearance = clearance;
+                    this.minimumActorClearancePair = {
+                        actors: [a.id, b.id],
+                        positions: [a.root.position.toArray(), b.root.position.toArray()],
+                    };
+                }
             }
             if (this.playerBlocker?.enabled) {
                 const actor = active[left];
@@ -1028,11 +1070,14 @@ export class MPPBaseDirector {
         }
     }
 
+    resolveActorOverlaps() {}
+
     updateRuntime(delta) {
         for (const sequence of [...this.sequences]) {
             sequence.update(delta);
             if (sequence.complete) this.sequences.delete(sequence);
         }
+        this.resolveActorOverlaps();
         for (const actor of this.actors.values()) actor.update(delta);
         this.updateMinimumActorClearance();
     }

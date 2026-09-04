@@ -50,6 +50,12 @@ const GPP_MATERIAL_TREATMENT = Object.freeze({
     IOT_MAT_Atlas: Object.freeze({ emissiveIntensity: 1.35 }),
 });
 
+const GPP_COLD_ROOM_WALLS = Object.freeze([
+    Object.freeze({ name: 'Cube.003', id: 'CREAM' }),
+    Object.freeze({ name: 'Cube.004', id: 'PACKED' }),
+]);
+const GPP_COLD_ROOM_WALL_COLOR = 0xc8e4e9;
+
 function applyMaterialProperties(material, properties) {
     if (properties.color != null && material.color) material.color.setHex(properties.color);
     if (properties.emissive != null && material.emissive) material.emissive.setHex(properties.emissive);
@@ -76,6 +82,64 @@ function applyMaterialTreatment(visual, treatment) {
         }
     });
     return [...adjusted].map((material) => material.name).sort();
+}
+
+function applyGppColdRoomWallTreatment(visual) {
+    const objectNames = [];
+    const materialNames = [];
+    const replacedMaterials = new Set();
+
+    for (const definition of GPP_COLD_ROOM_WALLS) {
+        const wall = visual.getObjectByName(definition.name)
+            ?? visual.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(definition.name));
+        if (!wall) continue;
+        let wallMeshCount = 0;
+        wall.traverse((object) => {
+            if (!object.isMesh || !object.material) return;
+            const sourceMaterials = Array.isArray(object.material)
+                ? object.material
+                : [object.material];
+            const treatedMaterials = sourceMaterials.map((source, index) => {
+                replacedMaterials.add(source);
+                const material = source.clone();
+                material.name = `GPP_MAT_COLD_ROOM_WALL_${definition.id}${
+                    sourceMaterials.length > 1 ? `_${index + 1}` : ''
+                }`;
+                applyMaterialProperties(material, {
+                    color: GPP_COLD_ROOM_WALL_COLOR,
+                    roughness: 0.78,
+                    metalness: 0.02,
+                });
+                // The source shells contain only inward/outward boundary
+                // surfaces, not wall thickness. Double-sided shading keeps
+                // their insulated finish visible from inside both rooms.
+                material.side = THREE.DoubleSide;
+                material.shadowSide = THREE.DoubleSide;
+                material.needsUpdate = true;
+                materialNames.push(material.name);
+                return material;
+            });
+            object.material = Array.isArray(object.material)
+                ? treatedMaterials
+                : treatedMaterials[0];
+            wallMeshCount += 1;
+        });
+        if (wallMeshCount) objectNames.push(definition.name);
+    }
+
+    // GLTFLoader may share its fallback material between unmaterialed nodes.
+    // Dispose it only when replacing the cold-room walls made it unreachable.
+    const activeMaterials = new Set();
+    visual.traverse((object) => {
+        if (!object.material) return;
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of materials) activeMaterials.add(material);
+    });
+    for (const material of replacedMaterials) {
+        if (!activeMaterials.has(material)) material.dispose();
+    }
+
+    return { objectNames, materialNames };
 }
 
 function createGppHygienicTextures() {
@@ -267,6 +331,8 @@ export class FacilityInteriorVisualEnhancement {
         this.time = 0;
         this.adjustedMaterialNames = [];
         this.texturedMaterialNames = [];
+        this.coldRoomWallNames = [];
+        this.coldRoomWallMaterialNames = [];
         this.generatedTextures = [];
         this.atmosphere = null;
 
@@ -282,6 +348,9 @@ export class FacilityInteriorVisualEnhancement {
             const hygienicSurface = applyGppHygienicTexture(visual);
             this.texturedMaterialNames = hygienicSurface.materialNames;
             this.generatedTextures = hygienicSurface.textures;
+            const coldRoomWalls = applyGppColdRoomWallTreatment(visual);
+            this.coldRoomWallNames = coldRoomWalls.objectNames;
+            this.coldRoomWallMaterialNames = coldRoomWalls.materialNames;
         }
 
         this.atmosphere = createColdAtmosphere(this.config.coldAtmosphere);
@@ -303,6 +372,8 @@ export class FacilityInteriorVisualEnhancement {
             adjustedMaterialCount: this.adjustedMaterialNames.length,
             adjustedMaterialNames: [...this.adjustedMaterialNames],
             texturedMaterialNames: [...this.texturedMaterialNames],
+            coldRoomWallNames: [...this.coldRoomWallNames],
+            coldRoomWallMaterialNames: [...this.coldRoomWallMaterialNames],
             coldAtmosphere: Boolean(this.atmosphere),
             particleCount: this.atmosphere?.particleCount ?? 0,
             coldLightCount: this.atmosphere?.lights.length ?? 0,
@@ -316,6 +387,8 @@ export class FacilityInteriorVisualEnhancement {
         this.visual = null;
         this.adjustedMaterialNames = [];
         this.texturedMaterialNames = [];
+        this.coldRoomWallNames = [];
+        this.coldRoomWallMaterialNames = [];
         // FacilityInterior owns and disposes the material-bound textures with
         // the rest of the visual. Clear references here without double-dispose.
         this.generatedTextures = [];

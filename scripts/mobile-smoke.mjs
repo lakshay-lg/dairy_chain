@@ -140,25 +140,63 @@ try {
     assert(t1.viewportMeta.includes('user-scalable=no'), `viewport meta missing user-scalable=no: "${t1.viewportMeta}"`);
 
     // === Task 2 checks: overlay + joystick math ===
-    const overlayOk = await page.evaluate(() => ({
-        hasController: !!window.__farmTouch,
-        hasMoveZone: !!document.getElementById('mobile-move-zone'),
-        joystickHidden: getComputedStyle(document.getElementById('mobile-joystick')).display === 'none',
-    }));
+    const overlayOk = await page.evaluate(() => {
+        const rectFor = (id) => {
+            const rect = document.getElementById(id)?.getBoundingClientRect();
+            return rect ? { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom } : null;
+        };
+        const overlaps = (a, b) => Boolean(
+            a && b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+        );
+        window.__gameShell?.setAutopilot({ available: true, active: false, distance: 80 });
+        const joystick = rectFor('mobile-joystick');
+        const run = rectFor('mobile-run');
+        const jump = rectFor('mobile-jump');
+        const autopilotRect = document.querySelector('[data-shell-autopilot]')?.getBoundingClientRect();
+        const autopilot = autopilotRect
+            ? { left: autopilotRect.left, top: autopilotRect.top, right: autopilotRect.right, bottom: autopilotRect.bottom }
+            : null;
+        return {
+            hasController: !!window.__farmTouch,
+            hasMoveZone: !!document.getElementById('mobile-move-zone'),
+            joystickVisible: getComputedStyle(document.getElementById('mobile-joystick')).display !== 'none',
+            runAboveJoystick: run?.bottom <= joystick?.top,
+            autopilotInLowerHalf: autopilot?.top > window.innerHeight / 2,
+            autopilotClear: !overlaps(autopilot, joystick) && !overlaps(autopilot, run) && !overlaps(autopilot, jump),
+            joystick,
+        };
+    });
     assert(overlayOk.hasController, 'window.__farmTouch missing');
     assert(overlayOk.hasMoveZone, 'move zone not in DOM');
-    assert(overlayOk.joystickHidden, 'joystick should start hidden');
+    assert(overlayOk.joystickVisible, 'fixed joystick should remain visible during gameplay');
+    assert(overlayOk.runAboveJoystick, 'RUN should sit above the fixed joystick');
+    assert(overlayOk.autopilotInLowerHalf, 'Autopilot should sit in the lower half of the Android viewport');
+    assert(overlayOk.autopilotClear, 'Autopilot must not overlap RUN, JUMP, or the fixed joystick');
 
-    // Drag the joystick upward (forward) inside the left move zone.
-    await page.touchscreen.touchStart(80, 600);
-    await page.touchscreen.touchMove(80, 520);
+    // Drag the fixed joystick upward (forward).
+    const joystickCenter = await page.evaluate(() => {
+        const box = document.getElementById('mobile-joystick').getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    });
+    await page.touchscreen.touchStart(joystickCenter.x, joystickCenter.y);
+    await page.touchscreen.touchMove(joystickCenter.x, joystickCenter.y - 54);
     const stick = await page.evaluate(() => ({ ...window.__farmTouch.input }));
     await page.touchscreen.touchEnd();
     assert(stick.moveY > 0.3, `joystick forward moveY should be >0.3, got ${stick.moveY}`);
     assert(stick.magnitude > 0.3, `joystick magnitude should be >0.3, got ${stick.magnitude}`);
 
-    const afterRelease = await page.evaluate(() => ({ ...window.__farmTouch.input }));
-    assert(afterRelease.magnitude === 0, `joystick should reset on release, got ${afterRelease.magnitude}`);
+    const afterRelease = await page.evaluate(() => {
+        const box = document.getElementById('mobile-joystick').getBoundingClientRect();
+        return {
+            input: { ...window.__farmTouch.input },
+            joystick: { left: box.left, top: box.top, right: box.right, bottom: box.bottom },
+        };
+    });
+    assert(afterRelease.input.magnitude === 0, `joystick should reset on release, got ${afterRelease.input.magnitude}`);
+    assert(
+        JSON.stringify(afterRelease.joystick) === JSON.stringify(overlayOk.joystick),
+        'fixed joystick should not move when the touch is released',
+    );
 
     // Pause is reachable with one large Android-safe target and freezes touch.
     await page.click('[data-shell-pause-trigger]');

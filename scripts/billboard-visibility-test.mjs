@@ -43,8 +43,8 @@ assert.match(source, /GHEE_BILLBOARD_DEFINITIONS/);
 assert.deepEqual(
     GHEE_BILLBOARD_DEFINITIONS.map(({ id, position }) => [id, [...position]]),
     [
-        ['mcc', [-13.5, 1, -106.3]],
-        ['gpp', [-42.5, 1, -66.4]],
+        ['mcc', [-13.5, 0, -106.3]],
+        ['gpp', [-42.5, 0, -66.4]],
     ],
     'the GCC billboards should use the requested world positions',
 );
