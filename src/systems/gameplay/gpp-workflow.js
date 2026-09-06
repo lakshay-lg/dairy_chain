@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { registerNavigationPoints } from './npc-navigation.js';
 import {
     InteriorNavigation,
     MPPBaseDirector,
@@ -122,7 +123,7 @@ const P = Object.freeze({
     pheControl: point(253.1, -40.1),
     separatorControl: point(234.2, -8.8),
     separatorWait: point(237.6, -6.2),
-    separatorCrateStaging: point(239.2, -11.5, 0.82),
+    separatorCrateStaging: new THREE.Vector3(257.2, 1.0, -36.4),
     // Cream is conditioned in the large west cold room.
     creamGateOuter: point(231, -45.7),
     creamGateInner: point(227.8, -45.7),
@@ -257,6 +258,7 @@ export class GPPWorkflowHUD {
             muted: '\u{1f507} Voice off',
             playing: '\u{1f50a} Voice on',
             waiting: '\u23f3 Following process',
+            paused: '\u23f8 Voice paused',
             complete: '\u2713 Voice complete',
             ready: '\u25b6 Voice',
         };
@@ -267,7 +269,8 @@ export class GPPWorkflowHUD {
 
     update() {
         if (!this.caption || !this.captionText) return;
-        const reducedMotion = this.document.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        const reducedMotion = this.document.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+            || this.document.querySelector('.game-shell')?.dataset.reducedMotion === 'true';
         const now = this.document.defaultView?.performance?.now?.() ?? Date.now();
         const characters = reducedMotion
             ? this.captionText.length
@@ -308,6 +311,9 @@ export class GPPNarrationPlayer {
         this.muted = false;
         this.waitingForVisual = false;
         this.disposed = false;
+        this.paused = false;
+        this.pendingAdvance = false;
+        this.playRequest = 0;
         this.playbackRate = 1;
         this.onEnded = () => this.advance();
         this.onError = () => this.advance();
@@ -325,10 +331,12 @@ export class GPPNarrationPlayer {
     syncHud(forcedState = null) {
         const state = forcedState ?? (
             this.complete ? 'complete'
-                : this.muted ? 'muted'
-                    : this.blocked ? 'blocked'
-                        : this.started ? 'playing'
-                            : 'ready'
+                : this.paused ? 'paused'
+                    : this.muted ? 'muted'
+                        : this.blocked ? 'blocked'
+                            : this.waitingForVisual ? 'waiting'
+                                : this.started ? 'playing'
+                                    : 'ready'
         );
         this.hud?.setNarration?.({
             index: this.index,
@@ -362,16 +370,38 @@ export class GPPNarrationPlayer {
         this.audio.playbackRate = this.playbackRate;
         this.audio.load?.();
         this.syncHud();
+        if (!this.paused) this.playAudio();
+    }
+
+    playAudio() {
+        const request = ++this.playRequest;
         const result = this.audio.play?.();
         result?.catch?.(() => {
-            if (this.disposed) return;
+            if (this.disposed || this.paused || request !== this.playRequest) return;
             this.blocked = true;
             this.syncHud('blocked');
         });
     }
 
+    setPaused(value) {
+        const paused = Boolean(value);
+        if (this.disposed || this.paused === paused) return;
+        this.paused = paused;
+        if (paused) {
+            this.playRequest += 1;
+            this.audio.pause?.();
+        } else if (this.pendingAdvance) {
+            this.pendingAdvance = false;
+            this.advance();
+        } else if (this.started && !this.complete && !this.waitingForVisual && !this.blocked) {
+            this.playAudio();
+        }
+        this.syncHud();
+    }
+
     advance() {
         if (this.disposed || this.complete) return;
+        if (this.paused) { this.pendingAdvance = true; return false; }
         if (!this.canAdvance?.(this.index)) {
             this.waitingForVisual = true;
             this.audio.pause?.();
@@ -383,17 +413,14 @@ export class GPPNarrationPlayer {
     }
 
     toggle() {
-        if (this.disposed || this.complete) return false;
+        if (this.disposed || this.complete || this.paused) return false;
         if (this.waitingForVisual) return false;
         if (this.blocked || this.audio.paused) {
             this.blocked = false;
             this.muted = false;
             this.audio.muted = false;
-            const result = this.audio.play?.();
-            result?.then?.(() => this.syncHud('playing')).catch?.(() => {
-                this.blocked = true;
-                this.syncHud('blocked');
-            });
+            this.playAudio();
+            this.syncHud();
             return true;
         }
         this.muted = !this.muted;
@@ -410,6 +437,7 @@ export class GPPNarrationPlayer {
     update() {
         if (this.disposed) return;
         this.audio.volume = clamp01(Number(this.getVolume?.()) || 0);
+        if (this.paused) return;
         if (this.waitingForVisual && this.canAdvance?.(this.index)) {
             this.playCue(this.index + 1);
         }
@@ -426,6 +454,7 @@ export class GPPNarrationPlayer {
             complete: this.complete,
             blocked: this.blocked,
             muted: this.muted,
+            paused: this.paused,
             waitingForVisual: this.waitingForVisual,
             cue: this.index + 1,
             total: GPP_NARRATION_CAPTIONS.length,
@@ -684,6 +713,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             movementSpeedMultiplier: options.movementSpeedMultiplier ?? 1.55,
         });
         this.statusIndicators = statusIndicators;
+        registerNavigationPoints(this, P);
         this.voiceBaseUrl = voiceBaseUrl;
         this.getVolume = getVolume;
         this.audioFactory = audioFactory;

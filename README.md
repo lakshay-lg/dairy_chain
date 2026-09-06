@@ -11,6 +11,8 @@ npm run dev
 
 Open `http://127.0.0.1:4173`. The Three.js and lil-gui browser modules are currently loaded from unpkg, so the first page load requires internet access.
 
+The game opens directly in the map with a brief, optional controls hint on your first visit. **Esc → How to play** reopens the guide. New sessions start at noon with a 48-minute day/night cycle; real-clock lighting remains available in the debug controls.
+
 Useful checks:
 
 ```powershell
@@ -34,6 +36,7 @@ npm run test:smoke
 - `C`: open or close the Character Studio
 - Mouse drag: orbit camera
 - `Shift+G`: toggle debug/edit mode
+- **Editor Mode → NPC Navigation** (off by default): search, move, and set the facing of animation points. Save directly into the project; saved layouts load automatically in gameplay. See [navigation authoring](docs/npc-navigation-editor.md).
 - In **World, Road & River Editor**, choose item, road, or river authoring modes
 - Item edit: click a mesh; `T`, `R`, and `S` select translate, rotate, and scale
 - Placeable bridge: under **Placeable Arch Bridge**, use **Add at View Center**. It is selected automatically; `T` moves it, `R` rotates it, and `S` scales its span (X), height (Y), and width (Z). It is saved with the current scene and participates in collision/export.

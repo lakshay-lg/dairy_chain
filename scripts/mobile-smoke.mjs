@@ -46,10 +46,10 @@ try {
         { timeout: 120_000 },
     );
 
-    // Player-facing startup must own input until the player explicitly begins.
+    // Direct spawning must release movement without a title or tutorial gate.
     const titleState = await page.evaluate(() => {
         const shell = document.querySelector('.game-shell');
-        const primary = document.querySelector('[data-shell-title-primary]');
+        const primary = document.querySelector('[data-shell-pause-trigger]');
         const box = primary?.getBoundingClientRect();
         return {
             bootRemoved: !document.getElementById('game-boot-splash'),
@@ -59,15 +59,17 @@ try {
             primaryTargetHeight: box?.height ?? 0,
         };
     });
-    assert(titleState.bootRemoved, 'static boot splash should hand off to the interactive title');
-    assert(titleState.screen === 'title', `expected title screen, got ${titleState.screen}`);
-    assert(titleState.suspended === true, 'touch movement must be suspended on the title screen');
-    assert(titleState.noHorizontalOverflow, 'title shell must not overflow the Android viewport');
+    assert(titleState.bootRemoved, 'static boot splash should hand off to gameplay');
+    assert(titleState.screen === null, `expected direct gameplay, got ${titleState.screen}`);
+    assert(titleState.suspended === false, 'touch movement must be available after direct spawning');
+    assert(titleState.noHorizontalOverflow, 'game shell must not overflow the Android viewport');
     assert(titleState.primaryTargetHeight >= 48, `primary touch target is too small: ${titleState.primaryTargetHeight}px`);
 
-    await page.click('[data-shell-title-primary]');
+    await page.click('[data-shell-pause-trigger]');
+    await page.click('[data-shell-pause-tutorial]');
     await page.waitForFunction(() => window.__gameShell?.getUiState().screen === 'tutorial');
     await page.click('[data-shell-tutorial-skip]');
+    await page.click('.game-shell__menu [data-shell-resume]');
     await page.waitForFunction(() => window.__gameShell?.getUiState().started === true);
 
     // The compact Android top bar must keep rewards, pause, wardrobe, and the
@@ -215,13 +217,15 @@ try {
     // === Task 3 checks: RUN + JUMP buttons ===
     const runBox = await page.evaluate(() => {
         const b = document.getElementById('mobile-run').getBoundingClientRect();
-        return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+        const x = b.x + b.width / 2;
+        const y = b.y + b.height / 2;
+        return { x, y, hit: document.elementFromPoint(x, y)?.outerHTML.slice(0, 180) };
     });
     await page.touchscreen.touchStart(runBox.x, runBox.y);
     const runState = await page.evaluate(() => window.__farmTouch.input.run);
     await page.touchscreen.touchEnd();
     const runReleased = await page.evaluate(() => window.__farmTouch.input.run);
-    assert(runState === true, 'RUN should be true while held');
+    assert(runState === true, `RUN should be true while held: ${JSON.stringify(runBox)}`);
     assert(runReleased === false, 'RUN should release');
 
     // JUMP: one-shot. The running game loop also drains consumeJump() every

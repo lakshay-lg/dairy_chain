@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { registerNavigationPoints, registerNavigationSequence, navigationHeading } from './npc-navigation.js';
 import { resolveCircleMovementXZ } from '../../core/dynamic-obstacles.js';
 import { RiggedCharacter } from '../../characters/rigged-character.js';
 import { buildRoadVehicleRoute } from './road-vehicle-route.js';
@@ -338,10 +339,10 @@ class DCActor {
     }
 
     faceTowards(target, delta) {
-        const heading = Math.atan2(
+        const heading = navigationHeading(target, this.navigationHeading ?? Math.atan2(
             target.x - this.root.position.x,
             target.z - this.root.position.z,
-        );
+        ));
         this.root.rotation.y = dampAngle(this.root.rotation.y, heading, 8, delta);
         return Math.abs(Math.atan2(
             Math.sin(heading - this.root.rotation.y),
@@ -424,6 +425,7 @@ class DCSequence {
         this.director = director;
         this.actor = actor;
         this.stages = stages;
+        registerNavigationSequence(this);
         this.onComplete = onComplete;
         this.index = -1;
         this.stage = null;
@@ -504,6 +506,7 @@ class DCBaseDirector {
     }) {
         this.root = root;
         this.loader = loader;
+        if (groupName?.includes('INTERIOR')) registerNavigationPoints(this, INTERIOR);
         this.propAssetUrl = propAssetUrl;
         this.hud = hud;
         this.timeScale = timeScale;

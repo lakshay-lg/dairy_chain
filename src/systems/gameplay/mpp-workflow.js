@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { registerNavigationPoints, registerNavigationSequence, navigationHeading } from './npc-navigation.js';
 import { resolveCircleMovementXZ } from '../../core/dynamic-obstacles.js';
 import { RiggedCharacter } from '../../characters/rigged-character.js';
 import { MCC_DISPATCH_VEHICLE_SOURCE_NAME } from './mcc-dispatch.js';
@@ -679,7 +680,7 @@ class MPPActor {
     }
 
     faceTowards(target, delta) {
-        const heading = Math.atan2(target.x - this.root.position.x, target.z - this.root.position.z);
+        const heading = navigationHeading(target, this.navigationHeading ?? Math.atan2(target.x - this.root.position.x, target.z - this.root.position.z));
         this.root.rotation.y = dampAngle(this.root.rotation.y, heading, 8, delta);
     }
 
@@ -741,6 +742,7 @@ export class MPPSequence {
         this.director = director;
         this.actor = actor;
         this.stages = stages;
+        registerNavigationSequence(this);
         this.onComplete = onComplete;
         this.index = -1;
         this.stage = null;
@@ -881,6 +883,7 @@ export class MPPBaseDirector {
         this.timeScale = timeScale;
         this.movementSpeedMultiplier = Math.max(0.1, Number(movementSpeedMultiplier) || 1.45);
         this.actorNamePrefix = actorNamePrefix;
+        if (actorNamePrefix === 'MPP_RUNTIME' && groupName?.includes('INTERIOR')) registerNavigationPoints(this, INTERIOR);
         this.characterFactory = characterFactory;
         this.group = new THREE.Group();
         this.group.name = groupName;
@@ -1441,6 +1444,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
         };
         this.points.crateLoading.y = INTERIOR.crateLoading.y;
         this.points.crateDrop = point(this.points.crateLoading.x + 1.35, this.points.crateLoading.z);
+        registerNavigationPoints(this, this.points, 'workstations');
 
         const npc1 = this.createActor('npc1IntakeCourier', {
             profile: 'delivery',

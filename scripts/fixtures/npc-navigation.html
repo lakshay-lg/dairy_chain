@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>NPC navigation editor fixture</title>
+<script type="importmap">
+{"imports":{"three":"/node_modules/three/build/three.module.js","three/examples/jsm/":"/node_modules/three/examples/jsm/","lil-gui":"https://unpkg.com/lil-gui@0.19.1/dist/lil-gui.esm.min.js"}}
+</script>
+<canvas id="viewport" width="640" height="480"></canvas>
+<script type="module">
+import * as THREE from 'three';
+import GUI from 'lil-gui';
+import { NPCNavigationEditor } from '/src/editor/npc-navigation-editor.js';
+import * as nav from '/src/systems/gameplay/npc-navigation.js';
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(50, 640 / 480, 0.1, 100);
+const root = new THREE.Group();
+scene.add(root);
+const director = { root };
+nav.registerNavigationPoints(director, { stops: [new THREE.Vector3(1, 0, 2), new THREE.Vector3(3, 0, 4)] });
+nav.setNavigationAuthoringEnabled(true, [director]);
+const editor = new NPCNavigationEditor({
+    scene, camera, domElement: document.querySelector('canvas'),
+    getDirectors: () => [director], onDragging: () => {},
+});
+editor.installGui(new GUI());
+editor.setDebugEnabled(true);
+editor.update(camera);
+window.testNavigation = { editor, nav, camera, director };
+</script>
+</html>

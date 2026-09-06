@@ -81,6 +81,15 @@ const narration = new GPPNarrationPlayer({
     audioFactory: () => narrationAudio,
 });
 assert.equal(narration.start(), true);
+narrationAudio.currentTime = 2.5;
+narration.setPaused(true);
+assert.equal(narrationAudio.paused, true, 'pausing gameplay must stop the voice');
+assert.equal(narration.toggle(), false, 'voice controls must not restart a paused workflow');
+narration.update();
+assert.equal(narrationAudio.currentTime, 2.5);
+narration.setPaused(false);
+assert.equal(narrationAudio.paused, false);
+assert.equal(narrationAudio.currentTime, 2.5, 'resuming must preserve the current cue position');
 const narrationUrls = [narrationAudio.src];
 for (let index = 1; index < GPP_WORKFLOW_COUNTS.voiceLines; index += 1) {
     narration.advance();
@@ -109,10 +118,32 @@ assert.equal(gatedNarration.advance(), false, 'narration should wait when its vi
 assert.equal(gatedNarration.getState().waitingForVisual, true);
 assert.equal(gatedAudio.paused, true);
 visualHandoffReady = true;
+gatedNarration.setPaused(true);
+gatedNarration.update();
+assert.equal(gatedNarration.getState().cue, 1, 'visual gates must not advance during pause');
+gatedNarration.setPaused(false);
 gatedNarration.update();
 assert.equal(gatedNarration.getState().waitingForVisual, false);
 assert.equal(gatedNarration.getState().cue, 2, 'narration should resume with the next supplied voice line');
 gatedNarration.dispose();
+
+const interruptedAudio = new FakeAudio();
+let rejectPlayback;
+interruptedAudio.play = () => new Promise((resolve, reject) => { rejectPlayback = reject; });
+const interruptedNarration = new GPPNarrationPlayer({ audioFactory: () => interruptedAudio });
+interruptedNarration.start();
+interruptedNarration.setPaused(true);
+rejectPlayback(new Error('Playback interrupted by pause'));
+await Promise.resolve();
+assert.equal(interruptedNarration.blocked, false, 'an interrupted play request is not an autoplay failure');
+interruptedNarration.advance();
+assert.equal(interruptedNarration.index, 0, 'late audio completion must wait while gameplay is paused');
+interruptedAudio.play = FakeAudio.prototype.play;
+interruptedNarration.setPaused(false);
+assert.equal(interruptedNarration.index, 1, 'resume must consume a deferred completion once');
+interruptedNarration.setPaused(false);
+assert.equal(interruptedNarration.index, 1);
+interruptedNarration.dispose();
 
 const characterProfiles = {};
 const characterFactory = ({ name, profile }) => {
@@ -162,13 +193,14 @@ const director = new GPPInteriorWorkflowDirector({
 
 assert.equal(await director.init(), true);
 const initialCreamPositions = director.creamCrates.map((crate) => crate.position.clone());
-const separatorPosition = new THREE.Vector3(234.2, 0.08, -8.8);
-const churnerPosition = new THREE.Vector3(217.4, 0.08, 1.1);
-assert(initialCreamPositions.every((position) => (
-    position.x >= 239.2
-    && position.z <= -10.05
-    && position.distanceTo(separatorPosition) < position.distanceTo(churnerPosition)
-)), `all six cream crates must originate at the separator staging side: ${JSON.stringify(initialCreamPositions.map((position) => position.toArray()))}`);
+assert.equal(initialCreamPositions.length, 6);
+initialCreamPositions.forEach((position, index) => {
+    assert.deepEqual(position.toArray(), [
+        257.2 + (index % 3) * 1.55,
+        1.0,
+        -36.4 + Math.floor(index / 3) * 1.45,
+    ], `cream crate ${index + 1} must spawn in the requested staging grid before cold storage`);
+});
 let frames = 0;
 let creamStoredPositions = null;
 for (; frames < 4_000 && !director.workflowComplete; frames += 1) {

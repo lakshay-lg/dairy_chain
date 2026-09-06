@@ -25,16 +25,13 @@ const MAP_SWITCHER_STYLES = `
     touch-action: manipulation;
 }
 #map-switcher-toggle::before {
-    content: '';
+    content: '⇌';
     width: 25px;
     height: 25px;
     flex: 0 0 auto;
-    border-radius: 8px;
-    background:
-        linear-gradient(135deg, transparent 46%, rgba(255,255,255,.82) 47% 53%, transparent 54%),
-        linear-gradient(45deg, #71e2c8 0 46%, #247e83 47% 100%);
-    box-shadow: inset 0 0 0 2px rgba(255,255,255,.42);
-    transform: rotate(-5deg);
+    color: #91efda;
+    font: 30px/25px system-ui, sans-serif;
+    text-align: center;
 }
 #map-switcher-toggle:hover:not(:disabled) {
     border-color: rgba(128, 238, 216, .8);
@@ -43,6 +40,7 @@ const MAP_SWITCHER_STYLES = `
 #map-switcher-toggle:active:not(:disabled) { transform: translateY(1px); }
 #map-switcher-toggle:disabled { cursor: progress; opacity: .58; }
 #map-switcher-toggle:focus-visible { outline: 3px solid #78ead9; outline-offset: 2px; }
+#map-switcher-toggle[hidden] { display: none !important; }
 
 @media (max-width: 680px) {
     #map-switcher-toggle {

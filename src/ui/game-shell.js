@@ -555,7 +555,7 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
 .game-shell__toast-region {
     position: absolute;
     left: 50%;
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 24px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 88px);
     width: min(460px, calc(100vw - 32px));
     transform: translateX(-50%);
     pointer-events: none;
@@ -571,7 +571,7 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
     background: rgba(8, 35, 40, .95);
     box-shadow: 0 16px 45px rgba(0, 10, 13, .43);
     backdrop-filter: blur(12px);
-    pointer-events: auto;
+    pointer-events: none;
     animation: game-shell-toast-in 180ms ease-out both;
 }
 .game-shell__toast-icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; color: #062a27; background: #65dfc2; font-weight: 950; }
@@ -584,7 +584,7 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
 .game-shell__toast-copy { min-width: 0; }
 .game-shell__toast-copy strong { display: block; margin-bottom: 2px; font-size: 12px; }
 .game-shell__toast-copy span { display: block; overflow: hidden; color: #a8c9c2; font-size: 10px; line-height: 1.35; text-overflow: ellipsis; }
-.game-shell__toast-action { min-height: 38px; padding: 0 11px; border: 1px solid rgba(129, 225, 204, .24); border-radius: 10px; color: #dff8f2; background: #19474a; font-size: 10px; font-weight: 850; cursor: pointer; }
+.game-shell__toast-action { pointer-events: auto; min-height: 38px; padding: 0 11px; border: 1px solid rgba(129, 225, 204, .24); border-radius: 10px; color: #dff8f2; background: #19474a; font-size: 10px; font-weight: 850; cursor: pointer; }
 
 .game-shell__completion-hero { padding: 28px 25px 19px; text-align: center; }
 .game-shell__completion-mark { width: 76px; height: 76px; display: grid; place-items: center; margin: 0 auto 17px; border: 2px solid rgba(255, 224, 139, .6); border-radius: 50%; color: #563a00; background: radial-gradient(circle at 38% 28%, #fff0ae, #ffd164 46%, #d9911a); box-shadow: 0 12px 34px rgba(233, 172, 47, .22); font-size: 34px; font-weight: 950; }
@@ -636,7 +636,7 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
     .game-shell__tutorial-footer .game-shell__button { min-width: 0; }
     .game-shell__setting-row { gap: 10px; }
     .game-shell__select { width: 100%; }
-    .game-shell__toast-region { bottom: calc(env(safe-area-inset-bottom, 0px) + 220px); }
+    .game-shell__toast-region { bottom: calc(env(safe-area-inset-bottom, 0px) + 268px); }
     /* Reward, pause, and map switcher stay in separate Android top-bar slots. */
     body[data-game-shell-mounted='true'] .reward-ui__hud {
         width: 48px;
@@ -803,6 +803,7 @@ export class GameShell {
 
         const stored = readStoredState(storage, storageKey);
         this.tutorialSeen = Boolean(stored?.tutorialSeen);
+        this.controlsHintSeen = Boolean(stored?.controlsHintSeen);
         this.settings = normalizeSettings({
             ...DEFAULT_GAME_SETTINGS,
             ...initialSettings,
@@ -1114,6 +1115,10 @@ export class GameShell {
             if (event.key !== 'Escape' || event.repeat || this.loading) return;
             if (this.screen === 'confirm') this.#closeConfirmation(false);
             else if (this.screen === 'settings') this.closeSettings();
+            else if (this.screen === 'tutorial') {
+                if (this.pendingStartMode) this.#completeTutorial();
+                else this.#setScreen(this.tutorialReturnScreen);
+            }
             else if (this.screen === 'pause') this.resume();
             else if (!this.screen && this.started) this.pause();
         };
@@ -1132,6 +1137,24 @@ export class GameShell {
             return;
         }
         this.#finishStart(mode);
+    }
+
+    spawnDirectly() {
+        if (this.started || !this.startEnabled) return;
+        const firstVisit = !this.canContinue && !this.controlsHintSeen && !this.tutorialSeen;
+        this.#finishStart(this.canContinue ? 'continue' : 'new');
+        if (firstVisit) {
+            const touch = globalThis.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+            this.showToast({
+                title: 'Explore the dairy',
+                message: touch ? 'Move with the joystick. Drag on the right to look around. Follow the objective arrow.'
+                    : 'WASD to move · Drag to look · Shift to run · Esc to pause. Follow the objective arrow.',
+                icon: '↗', duration: 12000, actionLabel: 'How to play',
+                onAction: () => this.showTutorial({ force: true, returnScreen: null }),
+            });
+            this.controlsHintSeen = true;
+            this.#persist();
+        }
     }
 
     #finishStart(mode) {
@@ -1200,6 +1223,7 @@ export class GameShell {
             this.storage?.setItem(this.storageKey, JSON.stringify({
                 schemaVersion: 1,
                 tutorialSeen: this.tutorialSeen,
+                controlsHintSeen: this.controlsHintSeen,
                 settings: this.settings,
             }));
         } catch {
@@ -1232,6 +1256,7 @@ export class GameShell {
         this.refs.pauseTrigger.hidden = !inGame;
         this.refs.objective.style.visibility = this.screen || this.loading || this.externalOverlayActive ? 'hidden' : '';
         this.refs.autopilot.style.visibility = this.screen || this.loading || this.externalOverlayActive ? 'hidden' : '';
+        this.#syncToastVisibility();
         const blocking = Boolean(this.screen || this.loading);
         document.body.dataset.gameShellBlocking = String(blocking);
         if (blocking) {
@@ -1263,6 +1288,14 @@ export class GameShell {
             event.preventDefault();
             first.focus();
         }
+    }
+
+    #syncToastVisibility() {
+        // A failed map load returns to the title; its recovery action must remain usable.
+        const recoveryOnTitle = this.screen === 'title' && this.refs.toast.dataset.tone === 'error';
+        this.refs.toast.parentElement.hidden = Boolean(
+            (this.screen && !recoveryOnTitle) || this.loading || this.externalOverlayActive,
+        );
     }
 
     #closeCompletion(action) {
@@ -1531,6 +1564,7 @@ export class GameShell {
         this.refs.toastAction.textContent = actionLabel;
         this.refs.toastAction.hidden = !actionLabel;
         this.refs.toast.hidden = false;
+        this.#syncToastVisibility();
         this.refs.toastAction.onclick = actionLabel
             ? () => { callSafely(onAction); this.hideToast(); }
             : null;

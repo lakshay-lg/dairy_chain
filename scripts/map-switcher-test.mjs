@@ -53,7 +53,8 @@ try {
         const afterSecondClick = switcher.getDebugState();
         const secondLabel = toggle.textContent;
         switcher.setAvailable(false);
-        const hiddenWhenUnavailable = toggle.hidden && toggle.disabled;
+        const hiddenWhenUnavailable = toggle.hidden && toggle.disabled
+            && getComputedStyle(toggle).display === 'none' && toggle.getClientRects().length === 0;
         switcher.destroy();
         return {
             bounds: {

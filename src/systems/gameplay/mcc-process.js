@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { registerNavigationPoints, registerNavigationSequence, navigationHeading } from './npc-navigation.js';
 import { resolveCircleMovementXZ, segmentIntersectsCircleXZ } from '../../core/dynamic-obstacles.js';
 import { RiggedCharacter } from '../../characters/rigged-character.js';
 
@@ -322,6 +323,7 @@ class MCCActor {
         const distance = Math.hypot(dx, dz);
         if (distance < 0.035) {
             this.root.position.x = target.x;
+            this.root.position.y = target.y;
             this.root.position.z = target.z;
             this.moving = false;
             return true;
@@ -330,7 +332,7 @@ class MCCActor {
         const step = Math.min(distance, Math.max(0, speed) * delta);
         const next = new THREE.Vector3(
             this.root.position.x + dx / distance * step,
-            this.root.position.y,
+            this.root.position.y + (target.y - this.root.position.y) * step / distance,
             this.root.position.z + dz / distance * step,
         );
         if (!this.director.canActorMove(this, next)) {
@@ -342,7 +344,7 @@ class MCCActor {
         this.blocked = false;
         this.moving = true;
         this.root.position.copy(next);
-        const heading = Math.atan2(dx, dz);
+        const heading = navigationHeading(target, this.navigationHeading ?? Math.atan2(dx, dz));
         this.root.rotation.y = dampAngle(this.root.rotation.y, heading, 10, delta);
         return distance <= step + 0.04;
     }
@@ -352,7 +354,7 @@ class MCCActor {
         const dx = target.x - this.root.position.x;
         const dz = target.z - this.root.position.z;
         if (Math.hypot(dx, dz) < 0.001) return 0;
-        const heading = Math.atan2(dx, dz);
+        const heading = navigationHeading(target, this.navigationHeading ?? Math.atan2(dx, dz));
         this.root.rotation.y = dampAngle(this.root.rotation.y, heading, 12, delta);
         return Math.abs(Math.atan2(
             Math.sin(this.root.rotation.y - heading),
@@ -588,6 +590,7 @@ class MCCSequence {
         this.director = director;
         this.actor = actor;
         this.stages = stages;
+        registerNavigationSequence(this);
         this.onComplete = onComplete;
         this.index = -1;
         this.stage = null;
@@ -722,6 +725,7 @@ export class MCCProcessDirector {
     }) {
         this.root = root;
         this.loader = loader;
+        registerNavigationPoints(this, { PATHS, PLACEMENTS });
         this.assetUrl = assetUrl;
         this.workstationAssetUrl = workstationAssetUrl;
         this.random = random;

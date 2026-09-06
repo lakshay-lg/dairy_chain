@@ -1,7 +1,9 @@
 import http from 'node:http';
 import path from 'node:path';
 import { createReadStream } from 'node:fs';
-import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, stat, unlink, writeFile, rename } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { validateNavigation } from '../src/systems/gameplay/npc-navigation.js';
 import { pathToFileURL } from 'node:url';
 
 const MIME_TYPES = {
@@ -66,6 +68,27 @@ export function createStaticServer(rootDirectory = process.cwd()) {
         try {
             const requestUrl = new URL(request.url ?? '/', 'http://localhost');
             const pathname = decodeURIComponent(requestUrl.pathname);
+            if (pathname === '/api/npc-navigation') {
+                if (request.method !== 'POST') return sendText(response, 405, 'Method not allowed');
+                if ((request.headers.origin && new URL(request.headers.origin).host !== request.headers.host)
+                    || request.headers['sec-fetch-site'] === 'cross-site'
+                    || !request.headers['content-type']?.startsWith('application/json')) {
+                    return sendText(response, 403, 'Same-origin JSON requests required');
+                }
+                const payload = await readJsonBody(request);
+                try { validateNavigation(payload); }
+                catch (error) { return sendText(response, 400, error.message); }
+                const directory = path.join(root, 'public', 'assets', 'scene-edits');
+                await mkdir(directory, { recursive: true });
+                const temporary = path.join(directory, `npc-navigation-${randomUUID()}.tmp`);
+                try {
+                    await writeFile(temporary, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+                    await rename(temporary, path.join(directory, 'npc-navigation.json'));
+                } finally {
+                    await unlink(temporary).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+                }
+                return sendJson(response, 200, { saved: true });
+            }
             const editMatch = pathname.match(/^\/api\/scene-edits\/([a-z0-9][a-z0-9-]{0,100})$/);
             if (editMatch) {
                 const key = editMatch[1];

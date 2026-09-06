@@ -43,6 +43,8 @@ import {
 } from './core/gameplay-activation.js';
 import { EditorViewport } from './editor/editor-viewport.js';
 import { SceneEditor } from './editor/scene-editor.js';
+import { NPCNavigationEditor } from './editor/npc-navigation-editor.js';
+import { setNavigationAuthoringEnabled, loadProjectNavigation } from './systems/gameplay/npc-navigation.js';
 import { WeatherSystem, CONDITIONS } from './systems/environment/weather.js';
 import {
     AdvertisingBillboardSystem,
@@ -106,6 +108,10 @@ import {
 import { JourneyObservationMarker } from './systems/gameplay/journey-observation-marker.js';
 import { buildRoadVehicleRoute } from './systems/gameplay/road-vehicle-route.js';
 import { RewardExperience } from './systems/rewards/reward-experience.js';
+
+// Apply project-authored navigation before any workflow creates its anchors or routes.
+try { await loadProjectNavigation(); }
+catch (error) { console.error('Using default NPC navigation:', error); }
 import { freezeSceneRoot, freezeStaticTransforms } from './core/static-transforms.js';
 import { createGltfLoader, initTextureTranscoder } from './core/gltf-loader.js';
 
@@ -382,9 +388,15 @@ function capturesGameplayInput() {
     return Boolean(gameShell?.capturesInput() || capturesNonShellGameplayInput());
 }
 
+function isEditingText(target) {
+    return Boolean(target?.isContentEditable || target?.closest?.('input, textarea, select'));
+}
+
 function syncGameplayInputAvailability() {
     gameShell?.setExternalOverlayActive(capturesNonShellGameplayInput());
     const captured = capturesGameplayInput();
+    // Pause audio immediately: hidden tabs can stop rendering before the next frame.
+    gppInteriorWorkflowDirector?.narration?.setPaused(captured || document.hidden || Boolean(npcNavigationEditor?.paused));
     if (captured) {
         clearGameplayInput();
         if (openWorldAutopilot?.active) {
@@ -613,7 +625,7 @@ window.buddyGuideToMarker = (name) => {
 };
 
 window.addEventListener('keydown', (event) => {
-    if (capturesGameplayInput()) return;
+    if (event.defaultPrevented || isEditingText(event.target) || capturesGameplayInput()) return;
     switch (event.key.toLowerCase()) {
         case 'w': keys.w = true; break;
         case 'a': keys.a = true; break;
@@ -635,6 +647,9 @@ window.addEventListener('keyup', (event) => {
     }
 });
 window.addEventListener('blur', clearGameplayInput);
+document.addEventListener('focusin', (event) => {
+    if (isEditingText(event.target)) clearGameplayInput();
+});
 
 // Look at the player initially
 controls.target.copy(playerMesh.position);
@@ -644,6 +659,8 @@ let isDebugMode = false;
 let gui = null;
 let stats = null;
 let sceneEditor = null;
+let npcNavigationEditor = null;
+let npcNavigationGuiFolder = null;
 let rewardExperience = null;
 let touchControls = null;
 let gameShell = null;
@@ -683,8 +700,8 @@ const cameraSettings = {
 
 const timeSettings = {
     timeOfDay: 12.0,
-    realtimeSync: true,
-    timeMultiplier: 120.0 // readable twelve-minute day/night cycle when realtime sync is off
+    realtimeSync: false,
+    timeMultiplier: 30.0 // Start in daylight; a full day/night cycle takes 48 minutes.
 };
 const envSettings = {
     sceneFile: DEFAULT_SCENE,
@@ -931,6 +948,8 @@ function toggleDebugMode() {
 
         if (!gui) {
             gui = new GUI();
+            gui.domElement.style.top = 'calc(env(safe-area-inset-top, 0px) + 132px)';
+            gui.domElement.style.maxHeight = 'calc(100dvh - env(safe-area-inset-top, 0px) - 144px)';
 
             const timeFolder = gui.addFolder('Time & Day/Night');
             timeFolder.add(timeSettings, 'timeOfDay', 0.0, 24.0).name('Time of Day').listen();
@@ -1118,6 +1137,7 @@ function toggleDebugMode() {
 
             const editorFolder = gui.addFolder('World, Road & River Editor');
             sceneEditor?.installGui(editorFolder);
+            npcNavigationGuiFolder = editorFolder;
             
             const vfxFolder = gui.addFolder('VFX (Fireflies)');
             vfxFolder.add(vfxSettings, 'fireflyCount', 0, 150).step(1).name('Count').onChange(val => {
@@ -2021,6 +2041,7 @@ function showJourneyCompletion(state) {
 }
 
 gameShell = createGameShell({
+    autoShowTitle: false,
     canContinue: hasJourneyProgress(journeyInitialState),
     initialSettings: {
         graphicsQuality: initialGraphicsChoice,
@@ -2678,6 +2699,7 @@ function resolveDairyJourneyObservationGate() {
 }
 
 function updateActiveGameplayDirectors(delta, playerPosition) {
+    if (npcNavigationEditor?.paused) return;
     const transitionState = interiorTransition?.state ?? 'exterior';
     const interiorWorkflow = selectInteriorWorkflow(
         transitionState,
@@ -3876,6 +3898,7 @@ function loadScene(filename) {
             lastGraphicsRenderTime = -Infinity;
             syncJourneyObjective();
             gameShell?.setStartEnabled(true);
+            gameShell?.spawnDirectly();
             gameShell?.hideLoading();
             syncGameplayInputAvailability();
         }, (progressEvent) => {
@@ -3913,8 +3936,39 @@ sceneEditor = new SceneEditor({
         if (capturing) clearGameplayInput();
         syncGameplayInputAvailability();
     },
+    onModeChange: setNPCNavigationMode,
 });
 sceneEditor.setDebugEnabled(isDebugMode);
+function getNPCNavigationDirectors() {
+    return [mccProcessDirector, mppExteriorWorkflowDirector, mppInteriorWorkflowDirector,
+        gppInteriorWorkflowDirector, dcExteriorWorkflowDirector, dcInteriorWorkflowDirector];
+}
+
+function setNPCNavigationMode(mode) {
+    const enabled = isDebugMode && mode === 'NPC Navigation';
+    setNavigationAuthoringEnabled(enabled, getNPCNavigationDirectors());
+    if (enabled && !npcNavigationEditor) {
+        npcNavigationEditor = new NPCNavigationEditor({
+            scene, camera, domElement: renderer.domElement,
+            getDirectors: getNPCNavigationDirectors,
+            onDragging: (dragging) => {
+                editorViewport.setTransformDragging(dragging);
+                controls.enabled = !dragging && !capturesGameplayInput();
+            },
+            onFocus: (marker) => {
+                const target = marker.getWorldPosition(new THREE.Vector3());
+                editorViewport.controls.target.copy(target);
+                editorViewport.camera.position.copy(target).add(new THREE.Vector3(4, 6, 6));
+                editorViewport.camera.lookAt(target);
+            },
+        });
+        if (npcNavigationGuiFolder) npcNavigationEditor.installGui(npcNavigationGuiFolder);
+        window.__farmNPCNavigationEditor = npcNavigationEditor;
+    }
+    npcNavigationEditor?.setDebugEnabled(enabled);
+    syncGameplayInputAvailability();
+}
+window.__farmNPCNavigationEditor = npcNavigationEditor;
 window.__farmEditorViewport = editorViewport;
 
 // --- facility interiors -------------------------------------------------
@@ -4304,7 +4358,7 @@ function activateFacilityDoorInteraction(event = null) {
 
 window.addEventListener('keydown', (event) => {
     if (event.code !== 'KeyE' || event.repeat) return;
-    if (capturesGameplayInput()) return;
+    if (event.defaultPrevented || isEditingText(event.target) || capturesGameplayInput()) return;
     activateFacilityDoorInteraction(event);
 }, true);
 facilityDoorPrompt.addEventListener('click', () => activateFacilityDoorInteraction());
@@ -4777,6 +4831,7 @@ function animate() {
     const frameDelta = Math.min(clock.getDelta(), 0.1);
     renderElapsedTime += frameDelta;
     const editorCapturesInput = capturesGameplayInput();
+    gppInteriorWorkflowDirector?.narration?.setPaused(editorCapturesInput || document.hidden || Boolean(npcNavigationEditor?.paused));
     const delta = editorCapturesInput ? 0 : frameDelta;
     if (!editorCapturesInput) gameplayElapsedTime += frameDelta;
     const elapsedTime = gameplayElapsedTime;
@@ -5067,6 +5122,7 @@ function animate() {
         moving: isMoving,
         authoredWaterActive,
     });
+    if (npcNavigationEditor?.enabled) npcNavigationEditor.update(renderCamera);
     originalPlayerVisual.position.y = -playerWaterSubmerge;
     updatePlayerContactShadow(playerWaterSubmerge);
 
@@ -5201,12 +5257,15 @@ function printPlayerPosition() {
 }
 
 window.addEventListener('keydown', (event) => {
-    if (capturesGameplayInput()) return;
+    if (event.defaultPrevented || isEditingText(event.target)) return;
     // Debug toggle: Shift + G
     if (event.shiftKey && event.key.toLowerCase() === 'g') {
+        if (event.repeat || gameShell?.capturesInput() || avatarCustomizer?.isOpen) return;
+        event.preventDefault();
         toggleDebugMode();
         return;
     }
+    if (capturesGameplayInput()) return;
 
     switch (event.key.toLowerCase()) {
         case 't':

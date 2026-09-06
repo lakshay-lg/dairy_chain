@@ -8,6 +8,7 @@ import { thawTransforms } from '../core/static-transforms.js';
 const EDIT_VERSION = 1;
 const MODE_TO_ROAD_MODE = Object.freeze({
     Play: 'off',
+    'NPC Navigation': 'off',
     'Edit Items': 'off',
     'Build Roads': 'build',
     'Move Road Nodes': 'move',
@@ -20,6 +21,7 @@ const MODE_TO_ROAD_MODE = Object.freeze({
 });
 const MODE_TO_RIVER_MODE = Object.freeze({
     Play: 'off',
+    'NPC Navigation': 'off',
     'Edit Items': 'off',
     'Build Roads': 'off',
     'Move Road Nodes': 'off',
@@ -32,6 +34,7 @@ const MODE_TO_RIVER_MODE = Object.freeze({
 });
 const MODE_TO_VEGETATION_MODE = Object.freeze({
     Play: 'off',
+    'NPC Navigation': 'off',
     'Edit Items': 'off',
     'Build Roads': 'off',
     'Move Road Nodes': 'off',
@@ -122,6 +125,7 @@ export class SceneEditor {
         onGeometryChanged = () => {},
         onRequestReload = () => {},
         onCaptureChange = () => {},
+        onModeChange = () => {},
     }) {
         if (!viewport?.camera || !viewport?.controls) {
             throw new Error('SceneEditor requires a dedicated EditorViewport');
@@ -135,6 +139,7 @@ export class SceneEditor {
         this.onGeometryChanged = onGeometryChanged;
         this.onRequestReload = onRequestReload;
         this.onCaptureChange = onCaptureChange;
+        this.onModeChange = onModeChange;
         this.debugEnabled = false;
         this.sceneId = null;
         this.root = null;
@@ -504,6 +509,8 @@ export class SceneEditor {
         }
         const editorNavigation = nextMode !== 'Play';
         this.setNavigationCaptured(editorNavigation);
+        this.transformControl.enabled = editorNavigation && nextMode !== 'NPC Navigation';
+        this.onModeChange(nextMode);
         for (const controller of this.controllers) controller.updateDisplay?.();
     }
 
@@ -679,6 +686,7 @@ export class SceneEditor {
 
     detachScene() {
         this.loadToken += 1;
+        if (this.settings.mode === 'NPC Navigation') this.setMode('Play');
         this.setNavigationCaptured(false);
         this.transformControl.detach();
         clearTimeout(this.geometryChangeTimer);
