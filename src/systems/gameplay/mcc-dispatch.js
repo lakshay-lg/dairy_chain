@@ -128,6 +128,7 @@ export class MCCDispatchDirector {
         routeProfile = MCC_DISPATCH_ROUTE_PROFILES.farm,
         statusIndicators = null,
         onArrive = null,
+        resumeState = null,
     }) {
         this.getEnvironmentRoot = getEnvironmentRoot;
         this.getRoadNetwork = getRoadNetwork;
@@ -154,6 +155,7 @@ export class MCCDispatchDirector {
         this.routeProfile = routeProfile ?? MCC_DISPATCH_ROUTE_PROFILES.farm;
         this.statusIndicators = statusIndicators;
         this.onArrive = onArrive;
+        this.resumeState = resumeState;
         this.arrivalNotified = false;
         this.parkingComplete = false;
         this.hud.hide();
@@ -246,6 +248,7 @@ export class MCCDispatchDirector {
                     'FOLLOW THE MILK TANKER',
                     `Approach the parked tanker when you are ready to send it to the ${this.routeProfile.destinationLabel}.`,
                 );
+                this.restoreTravelState();
                 return true;
             })
             .catch((error) => {
@@ -326,6 +329,32 @@ export class MCCDispatchDirector {
         return true;
     }
 
+    captureTravelState() {
+        if (!this.vehicle?.parent || !['waiting-player', 'horn', 'moving', 'arrived'].includes(this.state)) return null;
+        return {
+            profile: this.routeProfile.id, state: this.state,
+            position: this.vehicle.getWorldPosition(new THREE.Vector3()).toArray(),
+            quaternion: this.vehicle.getWorldQuaternion(new THREE.Quaternion()).toArray(),
+            route: this.route.map((point) => point.toArray()), routeIndex: this.routeIndex,
+            speed: this.speed, hornTimer: this.hornTimer, arrivalTimer: this.arrivalTimer,
+            parkingComplete: this.parkingComplete, arrivalNotified: this.arrivalNotified,
+            timeScale: this.timeScale,
+        };
+    }
+
+    restoreTravelState() {
+        const saved = this.resumeState;
+        if (!saved || saved.profile !== this.routeProfile.id) return;
+        this.resumeState = null;
+        this.route = saved.route.map((point) => new THREE.Vector3().fromArray(point));
+        for (const key of ['state', 'routeIndex', 'speed', 'hornTimer', 'arrivalTimer',
+            'parkingComplete', 'arrivalNotified', 'timeScale']) this[key] = saved[key];
+        this.vehicle.position.copy(this.vehicle.parent.worldToLocal(new THREE.Vector3().fromArray(saved.position)));
+        this.vehicle.quaternion.copy(this.vehicle.parent.getWorldQuaternion(new THREE.Quaternion()).invert()
+            .multiply(new THREE.Quaternion().fromArray(saved.quaternion)));
+        if (this.state !== 'waiting-player') this.hud.hide();
+    }
+
     getObservationTarget(target = new THREE.Vector3()) {
         if (!this.vehicle?.parent) return null;
         return this.vehicle.getWorldPosition(target);
@@ -350,6 +379,7 @@ export class MCCDispatchDirector {
                     'FOLLOW THE INSULATED MILK TANKER',
                     `Approach the parked tanker when you are ready to send it to the ${this.routeProfile.destinationLabel}.`,
                 );
+                this.restoreTravelState();
             }
             return;
         }
@@ -388,11 +418,14 @@ export class MCCDispatchDirector {
         if (!target || !this.vehicle) return;
         this.vehicle.getWorldPosition(_world);
         const heading = Math.atan2(target.x - _world.x, target.z - _world.z);
-        const difference = Math.atan2(
-            Math.sin(heading - this.vehicle.rotation.y),
-            Math.cos(heading - this.vehicle.rotation.y),
+        // Keep steering in quaternion space. Euler Y folds beyond ±90 degrees,
+        // so modifying it alone can turn the cab away from the route.
+        _desiredWorldQuaternion.setFromAxisAngle(_worldUp, heading);
+        this.vehicle.parent.getWorldQuaternion(_parentWorldQuaternion).invert();
+        this.vehicle.quaternion.slerp(
+            _parentWorldQuaternion.multiply(_desiredWorldQuaternion),
+            1 - Math.exp(-responsiveness * delta),
         );
-        this.vehicle.rotation.y += difference * (1 - Math.exp(-responsiveness * delta));
     }
 
     updateMovement(delta, playerPosition) {
@@ -446,16 +479,17 @@ export class MCCDispatchDirector {
         const rate = targetSpeed > this.speed ? 1.15 : 3.5;
         this.speed += (targetSpeed - this.speed) * (1 - Math.exp(-rate * delta));
         const next = this.route[this.routeIndex];
-        const ndx = next.x - this.vehicle.position.x;
-        const ndy = next.y - this.vehicle.position.y;
-        const ndz = next.z - this.vehicle.position.z;
+        const ndx = next.x - _world.x;
+        const ndy = next.y - _world.y;
+        const ndz = next.z - _world.z;
         const remaining = Math.hypot(ndx, ndz);
         if (remaining > 0.001) {
             const step = Math.min(remaining, this.speed * delta);
             const amount = step / remaining;
-            this.vehicle.position.x += ndx / remaining * step;
-            this.vehicle.position.y += ndy * amount;
-            this.vehicle.position.z += ndz / remaining * step;
+            _world.x += ndx / remaining * step;
+            _world.y += ndy * amount;
+            _world.z += ndz / remaining * step;
+            this.vehicle.position.copy(this.vehicle.parent.worldToLocal(_world));
         }
     }
 

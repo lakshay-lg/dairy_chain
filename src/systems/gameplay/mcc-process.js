@@ -146,6 +146,7 @@ const PLACEMENTS = Object.freeze({
     inspectionCupPrep: new THREE.Vector3(3.76, COUNTER_FALLBACK_Y, -0.1),
     analyzerCupPrep: new THREE.Vector3(3.98, COUNTER_FALLBACK_Y, -0.1),
     dispatchIot: new THREE.Vector3(-2.47, 1.79, 6.76),
+    workflowStart: point(-0.6, -0.3),
 });
 
 const DUMP_TANK_FALLBACK = Object.freeze({
@@ -1739,7 +1740,7 @@ export class MCCProcessDirector {
 
     getObservationTarget(target = new THREE.Vector3()) {
         this.group.updateWorldMatrix(true, false);
-        return this.group.localToWorld(target.copy(PLACEMENTS.scaleTrolley));
+        return this.group.localToWorld(target.copy(PLACEMENTS.workflowStart));
     }
 
     resetSamples() {

@@ -1868,6 +1868,9 @@ let mapSignpostSystem = null;
 let interiorTransition = null;
 let mccProcessDirector = null;
 let mccDispatchDirector = null;
+// Lightweight, session-only transport checkpoints. Never retain inactive map meshes.
+const mapTankerProgress = new Map();
+let gccOutboundProgress = null;
 let gppOutboundDispatchDirector = null;
 let gppInteriorWorkflowDirector = null;
 let mppExteriorWorkflowDirector = null;
@@ -2063,7 +2066,21 @@ gameShell = createGameShell({
         onPauseChange: () => syncGameplayInputAvailability(),
         onScreenChange: () => syncGameplayInputAvailability(),
         onRestartRequest: () => {
-            dairyJourneyDirector.restart();
+            if (exteriorSceneFile === SCENES.GCC_MAIN_MAP) {
+                mapTankerProgress.delete(SCENES.GCC_MAIN_MAP);
+                gccOutboundProgress = null;
+                resetGccFlow();
+                mccDispatchDirector?.dispose();
+                mccDispatchDirector = null;
+                gppOutboundDispatchDirector?.dispose();
+                gppOutboundDispatchDirector = null;
+                if (interiorTransition?.state === 'interior') {
+                    void interiorTransition.exit().then(() => {
+                        resetGccFlow();
+                        loadScene(SCENES.GCC_MAIN_MAP);
+                    }).catch(showSceneLoadFailure);
+                } else loadScene(SCENES.GCC_MAIN_MAP);
+            } else dairyJourneyDirector.restart();
             gameShell.showToast({
                 title: 'Journey restarted',
                 message: 'Today’s route has been reset to milk collection at the MCC.',
@@ -2080,15 +2097,15 @@ mapSwitcher = new MapSwitcher({
     options: [
         {
             id: SCENES.OPTIMIZED_MAIN_MAP,
-            label: 'Main Map',
-            buttonLabel: 'Main Map',
+            label: 'Milk Process',
+            buttonLabel: 'Milk Process',
             kicker: 'Farm-to-home journey',
             description: 'Explore the optimized dairy world and follow the complete milk journey.',
         },
         {
             id: SCENES.GCC_MAIN_MAP,
-            label: 'GCC Main',
-            buttonLabel: 'GCC Main',
+            label: 'Ghee Process',
+            buttonLabel: 'Ghee Process',
             kicker: 'Ghee production route',
             description: 'Follow milk collection, tanker transport, ghee processing, and dispatch.',
         },
@@ -2393,8 +2410,10 @@ window.__gameShell = gameShell;
 function createMccJourneyDispatch() {
     if (mccDispatchDirector || !currentBgScene) return mccDispatchDirector;
     const gccMap = exteriorSceneFile === SCENES.GCC_MAIN_MAP;
+    const mapId = exteriorSceneFile;
+    const environment = currentBgScene;
     mccDispatchDirector = new MCCDispatchDirector({
-        getEnvironmentRoot: () => currentBgScene,
+        getEnvironmentRoot: () => environment,
         getRoadNetwork: () => sceneEditor?.roadEditor?.network ?? null,
         loader,
         vehicleAssetUrl: facilityAssets.mppExterior.vehicles,
@@ -2402,8 +2421,10 @@ function createMccJourneyDispatch() {
             ? MCC_DISPATCH_ROUTE_PROFILES.gcc
             : MCC_DISPATCH_ROUTE_PROFILES.farm,
         statusIndicators: worldStatusIndicators,
+        resumeState: mapTankerProgress.get(mapId) ?? null,
         onArrive: () => {
-            if (exteriorSceneFile === SCENES.GCC_MAIN_MAP) {
+            if (currentBgScene !== environment || exteriorSceneFile !== mapId) return;
+            if (gccMap) {
                 setGccFlowPhase(GCC_FLOW.TANKER_PARKED);
             } else {
                 dairyJourneyDirector.setPhase(JOURNEY.MPP_RECEIVING_OBSERVE);
@@ -2411,6 +2432,7 @@ function createMccJourneyDispatch() {
         },
     });
     const director = mccDispatchDirector;
+    director.mapId = mapId;
     void director.arm().then(() => {
         if (
             mccDispatchDirector === director
@@ -2429,15 +2451,18 @@ function createGppOutboundDispatch() {
         || !currentBgScene
         || exteriorSceneFile !== SCENES.GCC_MAIN_MAP
     ) return gppOutboundDispatchDirector;
+    const environment = currentBgScene;
     const director = new GPPOutboundDispatchDirector({
-        getEnvironmentRoot: () => currentBgScene,
+        getEnvironmentRoot: () => environment,
         getRoadNetwork: () => sceneEditor?.roadEditor?.network ?? null,
         loader,
         vehicleAssetUrl: facilityAssets.mppExterior.vehicles,
         statusIndicators: worldStatusIndicators,
+        resumeState: gccOutboundProgress,
         onComplete: () => {
             if (gppOutboundDispatchDirector !== director) return;
             pendingGppOutboundDeparture = false;
+            gccOutboundProgress = null;
             setGccFlowPhase(GCC_FLOW.COMPLETE);
         },
     });
@@ -2509,7 +2534,7 @@ function createDcJourneyExterior({ enableReceiving, incomingTruckName = null } =
 function syncExteriorJourneyDirectors() {
     if (!currentBgScene || interiorTransition?.state !== 'exterior') return;
     if (exteriorSceneFile === SCENES.GCC_MAIN_MAP) {
-        if ([GCC_FLOW.TANKER_OBSERVE, GCC_FLOW.TANKER_TRANSIT].includes(gccFlowPhase)) {
+        if ([GCC_FLOW.TANKER_OBSERVE, GCC_FLOW.TANKER_TRANSIT, GCC_FLOW.TANKER_PARKED].includes(gccFlowPhase)) {
             createMccJourneyDispatch();
         }
         if (pendingGppOutboundDeparture || gccFlowPhase === GCC_FLOW.OUTBOUND_TRANSIT) {
@@ -2518,7 +2543,9 @@ function syncExteriorJourneyDirectors() {
         syncGccObjective();
         return;
     }
-    let phase = dairyJourneyDirector.restoreCheckpoint();
+    const savedTanker = mapTankerProgress.get(exteriorSceneFile);
+    let phase = savedTanker && dairyJourneyDirector.phase === JOURNEY.TANKER_TRANSIT
+        ? dairyJourneyDirector.phase : dairyJourneyDirector.restoreCheckpoint();
     const completed = new Set(dairyJourneyDirector.getState().completed);
     const recoverableMccPhase = [
         JOURNEY.MCC_OBSERVE,
@@ -2557,7 +2584,8 @@ function syncExteriorJourneyDirectors() {
     if (recoverableDcPhase && completed.has('dc')) {
         phase = dairyJourneyDirector.setPhase(JOURNEY.HOME_DELIVERY_OBSERVE, { completeChapter: 'dc' });
     }
-    if (phase === JOURNEY.TANKER_OBSERVE || phase === JOURNEY.TANKER_TRANSIT) {
+    if (phase === JOURNEY.TANKER_OBSERVE || phase === JOURNEY.TANKER_TRANSIT
+        || (savedTanker && phase === JOURNEY.MPP_RECEIVING_OBSERVE)) {
         createMccJourneyDispatch();
     }
     if (phase === JOURNEY.FLATBED_OBSERVE || phase === JOURNEY.FLATBED_TRANSIT) {
@@ -2619,7 +2647,7 @@ function resolveDairyJourneyObservationGate() {
         return null;
     }
     if (phase === JOURNEY.MCC_OBSERVE) {
-        return journeyGate(phase, 'mcc-collection-lane', mccProcessDirector?.getObservationTarget(journeyObservationTarget), 8, () => {
+        return journeyGate(phase, 'mcc-collection-lane', mccProcessDirector?.getObservationTarget(journeyObservationTarget), 1, () => {
             if (!mccProcessDirector?.startCycle()) return false;
             dairyJourneyDirector.setPhase(JOURNEY.MCC_RUNNING);
             return true;
@@ -2717,17 +2745,12 @@ function updateActiveGameplayDirectors(delta, playerPosition) {
     } else if (interiorWorkflow === 'dcInterior') {
         dcInteriorWorkflowDirector?.update(delta, playerPosition);
     } else if (transitionState === 'exterior') {
-        const nearMcc = isPlayerNearExteriorSite('MCC', playerPosition);
         const nearMpp = isPlayerNearExteriorSite('MPP', playerPosition);
         const nearDc = isPlayerNearExteriorSite('COLD_STORAGE', playerPosition);
 
-        // Parked/waiting vehicles are site-scoped. Once a route begins it keeps
-        // advancing even if the player falls behind, preserving delivery semantics.
-        if (
-            nearMcc ||
-            nearMpp ||
-            isTransitWorkflowState('mccDispatch', mccDispatchDirector?.state)
-        ) mccDispatchDirector?.update(delta, playerPosition);
+        // Dispatch owns its movement, including asset/road preparation after a
+        // map return. Distance must not strand a restored vehicle in waiting-road.
+        mccDispatchDirector?.update(delta, playerPosition);
 
         // The GPP outbound run is deliberately independent of player distance:
         // exiting the plant is the one-shot trigger and the delivery completes
@@ -2736,10 +2759,7 @@ function updateActiveGameplayDirectors(delta, playerPosition) {
 
         if (nearMpp) mppExteriorWorkflowDirector?.update(delta, playerPosition);
 
-        if (
-            nearMpp ||
-            isTransitWorkflowState('mppDispatch', mppDispatchDirector?.state)
-        ) mppDispatchDirector?.update(delta, playerPosition);
+        mppDispatchDirector?.update(delta, playerPosition);
 
         // A DC delivery travels all the way to the city. Keep only that active route
         // alive away from the facility; idle unloaders remain paused off-site.
@@ -3290,6 +3310,10 @@ function attachSceneEditor(sceneId, root) {
 // two can never drift apart. GLB geometry is intentionally NOT disposed here —
 // the loader caches source scenes and they are reused across loads.
 function disposeCurrentEnvironment() {
+    const tankerProgress = mccDispatchDirector?.captureTravelState();
+    if (tankerProgress) mapTankerProgress.set(mccDispatchDirector.mapId, tankerProgress);
+    const outboundProgress = gppOutboundDispatchDirector?.captureTravelState();
+    if (outboundProgress) gccOutboundProgress = outboundProgress;
     colliderDebugOverlay.clear();
     openWorldAutopilot?.cancel('environment-change');
     currentJourneyObservationGate = null;
@@ -3381,14 +3405,8 @@ function loadScene(filename) {
         console.warn('[scene] Unknown scene; loading the default map.', filename);
         filename = DEFAULT_SCENE;
     }
-    const previousExteriorScene = exteriorSceneFile;
     const requestedLoad = ++sceneLoadToken;
     const returningOutside = interiorTransition?.state === 'exiting';
-    if (
-        !returningOutside
-        && filename === SCENES.GCC_MAIN_MAP
-        && previousExteriorScene !== SCENES.GCC_MAIN_MAP
-    ) resetGccFlow();
     envSettings.sceneFile = filename;
     exteriorSceneFile = filename;
     mapSwitcher?.setActiveScene(filename);
@@ -3874,9 +3892,15 @@ function loadScene(filename) {
                     ? configuredSpawn
                     : configuredSpawn.position;
                 const [x, authoredY, z] = coordinates;
-                const lookAt = !Array.isArray(configuredSpawn) && configuredSpawn.lookAtAnchor
-                    ? currentBgScene.getObjectByName(configuredSpawn.lookAtAnchor)
-                        ?.getWorldPosition(new THREE.Vector3()) ?? null
+                const lookAt = !Array.isArray(configuredSpawn)
+                    ? configuredSpawn.lookAtPosition?.length >= 3
+                        ? configuredSpawn.lookAtPosition
+                        : configuredSpawn.lookAt?.length >= 3
+                            ? configuredSpawn.lookAt
+                            : configuredSpawn.lookAtAnchor
+                                ? currentBgScene.getObjectByName(configuredSpawn.lookAtAnchor)
+                                    ?.getWorldPosition(new THREE.Vector3()) ?? null
+                                : null
                     : null;
                 placePlayerAtWorldPosition(
                     new THREE.Vector3(x, authoredY, z),
@@ -4383,6 +4407,13 @@ dairyJourneyDirector.subscribe((state, type) => {
     lastJourneyPhase = state.phase;
 
     if (type !== 'restart' && type !== 'daily-reset') return;
+    for (const mapId of mapTankerProgress.keys()) {
+        if (isFarmMainScene(mapId)) mapTankerProgress.delete(mapId);
+    }
+    // A reset of the farm journey must not restart or unload the GCC transport.
+    if (exteriorSceneFile === SCENES.GCC_MAIN_MAP) return;
+    mccDispatchDirector?.dispose();
+    mccDispatchDirector = null;
     mppSampleReady = false;
     mppPackagingComplete = false;
     gameShell?.showToast({

@@ -96,10 +96,10 @@ export const ASSETS = Object.freeze({
                         'DISPLAY_DC_',
                         'DC_LOGISTICS_COMPUTER_SCREEN',
                     ]),
-                    spawnPosition: Object.freeze([11.5, 2.2, -2.4]),
+                    spawnPosition: Object.freeze([12.2, 2.2, -2.4]),
                     // Frame the receiving door and the insulated cold-room
                     // door together instead of looking into a nearby wall.
-                    spawnLookAt: Object.freeze([5.2, 1.6, 1.7]),
+                    spawnLookAt: Object.freeze([8.4, 2.2, 5.7]),
                     exteriorExitPosition: Object.freeze([-226.3, 1.1, -152.1]),
                     exteriorExitLookAt: Object.freeze([-105, 1.1, -237]),
                     // Keep the player clear of the overlapping exit trigger and
@@ -638,8 +638,8 @@ export const SCENES = Object.freeze({
 });
 
 export const SCENE_OPTIONS = Object.freeze({
-    'Optimized Main Map': SCENES.OPTIMIZED_MAIN_MAP,
-    'GCC / Ghee Main Map': SCENES.GCC_MAIN_MAP,
+    'Milk Processing': SCENES.OPTIMIZED_MAIN_MAP,
+    'Ghee Processing': SCENES.GCC_MAIN_MAP,
 });
 
 export const EXPERIMENTAL_SCENE_OPTIONS = Object.freeze({
@@ -668,6 +668,11 @@ export const SCENE_SPAWNS = Object.freeze({
         position: Object.freeze([46.1, 1.1, -91.1]),
         lookAtAnchor: 'MCC_ENTRY_GATE',
     }),
+    [SCENES.OPTIMIZED_MAIN_MAP]: Object.freeze({
+        position: Object.freeze([48.4, 1.1, -123.5]),
+        lookAtPosition: Object.freeze([22.8, 1.0, -117.6]),
+    }),
 });
 
-export const DEFAULT_SCENE = SCENES.OPTIMIZED_MAIN_MAP;
+
+export const DEFAULT_SCENE = SCENES.GCC_MAIN_MAP;

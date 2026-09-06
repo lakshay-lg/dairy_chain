@@ -54,6 +54,23 @@ await director.arm();
 assert.equal(director.state, 'moving', 'GPP exit should start the outbound run without a player proximity gate');
 assert.equal(director.vehicle?.name, 'GPP_OUTBOUND_DELIVERY_TRUCK_RUNTIME');
 assert.equal(director.vehicle?.userData.dispatchSourceName, 'MPP_DELIVERY_TRUCK_01');
+for (let frame = 0; frame < 20; frame += 1) director.update(1 / 60);
+const outboundCheckpoint = director.captureTravelState();
+const resumedOutbound = new GPPOutboundDispatchDirector({
+    getEnvironmentRoot: () => environment,
+    hud: { show() {}, hide() {}, dispose() {} }, resumeState: outboundCheckpoint,
+});
+resumedOutbound.vehicle = new THREE.Group();
+environment.add(resumedOutbound.vehicle);
+resumedOutbound.route = director.route.map((point) => point.clone());
+assert.equal(resumedOutbound.beginRoute(), true);
+assert.deepEqual(resumedOutbound.vehicle.position.toArray(), director.vehicle.position.toArray());
+assert.equal(resumedOutbound.routeIndex, director.routeIndex);
+assert.equal(resumedOutbound.speed, director.speed);
+resumedOutbound.update(1 / 60);
+assert.notDeepEqual(resumedOutbound.vehicle.position.toArray(), outboundCheckpoint.position,
+    'resumed outbound vehicle must continue without a player-follow gate');
+resumedOutbound.dispose();
 
 let observedFade = false;
 for (let frame = 0; frame < 1500 && director.state !== 'complete'; frame += 1) {

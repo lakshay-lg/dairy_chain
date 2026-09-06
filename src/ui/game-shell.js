@@ -80,6 +80,7 @@ body[data-game-shell-blocking='true'] #avatar-customizer-toggle,
 body[data-game-shell-blocking='true'] #map-switcher-toggle,
 body[data-game-shell-blocking='true'] .reward-ui__hud,
 body[data-game-shell-blocking='true'] #facility-door-prompt,
+body[data-game-shell-blocking='true'] .gpp-workflow-hud,
 body[data-game-shell-blocking='true'] #mobile-ui {
     visibility: hidden !important;
     pointer-events: none !important;
@@ -103,7 +104,7 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
     border: 1px solid var(--shell-border);
     border-radius: 15px;
     color: var(--shell-ink);
-    background: rgba(7, 31, 37, .92);
+    background: rgba(7, 31, 37, .70);
     box-shadow: 0 10px 32px rgba(0, 10, 13, .32);
     backdrop-filter: blur(11px);
     transform: translateX(-50%);
@@ -609,7 +610,7 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
 @keyframes game-shell-pulse { 50% { opacity: .55; transform: scale(.82); } }
 @keyframes game-shell-toast-in { from { opacity: 0; transform: translateY(12px) scale(.98); } }
 
-@media (max-width: 760px) {
+@media (max-width: 760px), (pointer: coarse) {
     .game-shell__title-layout { grid-template-columns: 1fr; gap: 27px; }
     .game-shell__title-copy { text-align: center; }
     .game-shell__brand-mark { width: 58px; height: 58px; margin: 0 auto 16px; border-radius: 19px; }
@@ -620,8 +621,9 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
     .game-shell__objective-button { grid-template-columns: 25px minmax(0, 1fr) auto; min-height: 52px; padding: 7px 9px; gap: 8px; }
     .game-shell__objective-icon { width: 25px; height: 25px; font-size: 13px; }
     .game-shell__objective-detail { padding: 0 10px 9px 42px; }
-    .game-shell__autopilot { left:auto;right:calc(env(safe-area-inset-right, 0px) + 18px);bottom:calc(env(safe-area-inset-bottom, 0px) + 128px);width:132px;min-height:48px;padding:4px;transform:none; }
-    .game-shell__autopilot-status { display:none; }
+    .game-shell__autopilot { left:auto;right:calc(env(safe-area-inset-right, 0px) + 18px);bottom:calc(env(safe-area-inset-bottom, 0px) + 35px);width:125px;min-height:48px;padding:2px;transform:none; }
+    .game-shell__autopilot-status { display:flex; width:100%; justify-content:center; font-size:10px; white-space:normal; }
+    .game-shell__autopilot { width:156px; flex-direction:column; gap:4px; padding:6px; border-radius:22px; }
     .game-shell__autopilot-button { width:100%;min-width:84px;min-height:40px; }
     .game-shell__pause-trigger { top: calc(env(safe-area-inset-top, 0px) + 10px); right: auto; left: 50%; width: 52px; height: 52px; padding: 0; transform: translateX(-50%); }
     .game-shell__pause-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -639,22 +641,32 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
     .game-shell__toast-region { bottom: calc(env(safe-area-inset-bottom, 0px) + 268px); }
     /* Reward, pause, and map switcher stay in separate Android top-bar slots. */
     body[data-game-shell-mounted='true'] .reward-ui__hud {
-        width: 48px;
-        min-width: 48px;
-        grid-template-columns: 34px;
-        padding: 7px;
+        width: 124px;
+        min-width: 124px;
+        grid-template-columns: 30px minmax(0, 1fr);
+        gap: 6px;
+        padding: 6px 9px;
     }
     body[data-game-shell-mounted='true'] .reward-ui__hud-copy {
-        display: none;
+        display: grid;
     }
+    body[data-game-shell-mounted='true'] .reward-ui__coin-wrap,
+    body[data-game-shell-mounted='true'] .reward-ui__coin { width:30px; height:30px; }
+    body[data-game-shell-mounted='true'] .reward-ui__balance { font-size:10px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    body[data-game-shell-mounted='true'] .reward-ui__hud-meta { display:none; }
+    .game-shell__objective-title { white-space:normal; }
 }
 
 @media (max-width: 390px) {
-    .game-shell__objective-eyebrow, .game-shell__objective-step { display: none; }
+    .game-shell__objective-eyebrow, .game-shell__objective-step { display: block; font-size:8px; }
     .game-shell__objective { width: calc(100vw - 28px); }
     .game-shell__objective-title { font-size: 12px; }
     .game-shell__settings-footer, .game-shell__completion-actions, .game-shell__warning-actions { grid-template-columns: 1fr; }
     .game-shell__stats { grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width:350px) {
+    body[data-game-shell-mounted='true'] .reward-ui__hud { width:112px;min-width:112px;gap:4px;padding:6px; }
 }
 
 @media (max-height: 520px) and (orientation: landscape) {
@@ -679,9 +691,14 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
     .game-shell__completion-hero { padding: 17px 21px 12px; }
     .game-shell__completion-mark { width: 52px; height: 52px; margin-bottom: 9px; font-size: 25px; }
     .game-shell__objective { top: calc(env(safe-area-inset-top, 0px) + 10px); width: min(360px, calc(100vw - 260px)); }
-    .game-shell__pause-trigger { right: calc(env(safe-area-inset-right, 0px) + 10px); left: auto; transform: none; }
+    .game-shell__pause-trigger { right:auto;left:calc(env(safe-area-inset-left, 0px) + 150px);transform:none;width:48px;height:48px; }
     .game-shell__toast-region { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); width: min(420px, calc(100vw - 250px)); }
     .game-shell__autopilot { left:auto;right:calc(env(safe-area-inset-right, 0px) + 104px);bottom:calc(env(safe-area-inset-bottom, 0px) + 10px);width:132px;transform:none; }
+}
+
+@media (max-height:520px) and (orientation:landscape) and (max-width:740px) {
+    .game-shell__objective { top:72px; width:calc(100vw - 32px); }
+    .game-shell__pause-trigger { left:50%;transform:translateX(-50%); }
 }
 
 @media (pointer: coarse) {
@@ -974,6 +991,16 @@ export class GameShell {
         // blank canvas or two overlapping title screens.
         if (bootSplashId) document.getElementById(bootSplashId)?.remove();
         this.refs = this.#collectRefs();
+        // Keep the process card below the objective even when its text wraps or expands.
+        this.updateWorkflowTop = () => {
+            const bottom = this.refs.objective.getBoundingClientRect().bottom;
+            document.documentElement.style.setProperty('--mobile-workflow-top', `${Math.max(72, bottom + 8)}px`);
+        };
+        if (globalThis.ResizeObserver) {
+            this.objectiveObserver = new ResizeObserver(this.updateWorkflowTop);
+            this.objectiveObserver.observe(this.refs.objective);
+        }
+        window.addEventListener('resize', this.updateWorkflowTop);
         this.refs.title.textContent = title;
         this.refs.kicker.textContent = kicker;
         this.refs.subtitle.textContent = subtitle;
@@ -1634,6 +1661,9 @@ export class GameShell {
     }
 
     destroy() {
+        this.objectiveObserver?.disconnect();
+        window.removeEventListener('resize', this.updateWorkflowTop);
+        document.documentElement.style.removeProperty('--mobile-workflow-top');
         clearTimeout(this.toastTimer);
         this.confirmationResolve?.(false);
         this.confirmationResolve = null;

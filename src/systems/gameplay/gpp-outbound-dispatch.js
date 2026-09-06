@@ -46,6 +46,7 @@ export class GPPOutboundDispatchDirector {
         hud = new MCCProcessHUD(),
         timeScale = 1,
         onComplete = null,
+        resumeState = null,
     }) {
         this.getEnvironmentRoot = getEnvironmentRoot;
         this.getRoadNetwork = getRoadNetwork;
@@ -55,6 +56,7 @@ export class GPPOutboundDispatchDirector {
         this.hud = hud;
         this.timeScale = timeScale;
         this.onComplete = onComplete;
+        this.resumeState = resumeState;
         this.state = 'idle';
         this.vehicle = null;
         this.vehicleLoadPromise = null;
@@ -212,11 +214,28 @@ export class GPPOutboundDispatchDirector {
         if (!this.vehicle?.parent || this.route.length < 2) return false;
         this.state = 'moving';
         this.speed = 0;
+        if (this.resumeState) {
+            const saved = this.resumeState;
+            this.resumeState = null;
+            for (const key of ['routeIndex', 'speed', 'fadeProgress', 'timeScale']) this[key] = saved[key];
+            this.route = saved.route.map((point) => new THREE.Vector3().fromArray(point));
+            this.vehicle.position.fromArray(saved.position);
+            this.vehicle.quaternion.fromArray(saved.quaternion);
+        }
         this.hud.show(
             'GHEE DELIVERY DEPARTING',
             'The tracked cold-chain vehicle is following the GCC road toward the market.',
         );
         return true;
+    }
+
+    captureTravelState() {
+        if (!this.vehicle?.parent || this.state !== 'moving') return null;
+        return {
+            position: this.vehicle.position.toArray(), quaternion: this.vehicle.quaternion.toArray(),
+            route: this.route.map((point) => point.toArray()), routeIndex: this.routeIndex,
+            speed: this.speed, fadeProgress: this.fadeProgress, timeScale: this.timeScale,
+        };
     }
 
     faceNextRoutePoint(delta, responsiveness = 4.6) {

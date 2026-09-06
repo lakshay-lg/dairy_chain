@@ -17,20 +17,20 @@ export const MOBILE_STYLES = `
     pointer-events: auto; touch-action: none;
 }
 #mobile-joystick {
-    position: absolute; left: 14px; top: 14px; width: 120px; height: 120px;
+    position: absolute; left: 30px; top:  -95px; width: 120px; height: 120px;
     border-radius: 50%; background: rgba(255,255,255,0.10);
     border: 2px solid rgba(255,255,255,0.35); display: block;
     box-shadow: inset 0 0 24px rgba(0,0,0,.18), 0 8px 24px rgba(0,0,0,.18);
 }
 #mobile-joystick-knob {
-    position: absolute; left: 50%; top: 50%; width: 54px; height: 54px;
-    margin: -27px 0 0 -27px; border-radius: 50%;
+    position: absolute; left: 50%; top: 50%; width: 45px; height: 45px;
+    margin: -24px 0 0 -24px; border-radius: 50%;
     background: rgba(255,255,255,0.45); border: 2px solid rgba(255,255,255,0.7);
 }
 #mobile-actions {
     position: absolute; pointer-events: none;
     right: calc(env(safe-area-inset-right, 0px) + 24px);
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 32px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 135px);
     display: flex; flex-direction: column; gap: 18px; align-items: center;
 }
 .mobile-btn {
@@ -41,11 +41,11 @@ export const MOBILE_STYLES = `
     font-size: 15px; letter-spacing: 0.5px;
 }
 .mobile-btn:active, .mobile-btn.active { background: rgba(255,255,255,0.35); }
-#mobile-run, #mobile-jump { width: 78px; height: 78px; }
+#mobile-run, #mobile-jump { width: 60px; height: 60px; }
 #mobile-run {
     position: absolute;
-    left: calc(env(safe-area-inset-left, 0px) + 51px);
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 174px);
+    left: calc(env(safe-area-inset-left, 0px) + 10px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 274px);
 }
 #mobile-debug {
     position: absolute; width: 52px; height: 52px; font-size: 22px;
@@ -69,4 +69,11 @@ export const MOBILE_STYLES = `
 #farm-bounds-debug { display: none !important; }
 /* Touch-friendly debug panels */
 .lil-gui.root { --width: 320px; --widget-height: 30px; font-size: 15px; }
+@media(max-height:520px) and (orientation:landscape){
+    #mobile-move-zone{width:124px;height:124px;bottom:14px}
+    #mobile-joystick{left:14px;top:14px;width:96px;height:96px}
+    #mobile-run{bottom:150px}
+    #mobile-actions{bottom:24px}
+    #facility-door-prompt{top:132px!important;transform:none!important}
+}
 `;

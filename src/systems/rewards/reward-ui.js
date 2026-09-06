@@ -91,6 +91,7 @@ const REWARD_UI_STYLES = `
     animation: reward-ui-pulse 1s ease-in-out infinite;
 }
 .reward-ui__hud-copy { display: grid; gap: 2px; text-align: left; }
+.reward-ui__hud-label { font-size: 13px; font-weight: 850; letter-spacing: .04em; }
 .reward-ui__balance { font-size: 17px; font-weight: 850; line-height: 1; letter-spacing: -.01em; }
 .reward-ui__hud-meta { color: var(--reward-muted); font-size: 10px; font-weight: 700; letter-spacing: .06em; }
 .reward-ui[data-eligibility-status]:not([data-eligibility-status='eligible']) .reward-ui__hud {
@@ -523,7 +524,7 @@ export class RewardUI {
         this.element.innerHTML = `
             <button class="reward-ui__hud" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Open rewards">
                 <span class="reward-ui__coin-wrap" aria-hidden="true"><span class="reward-ui__coin">C</span><span class="reward-ui__hud-indicator" data-reward-hud-indicator hidden></span></span>
-                <span class="reward-ui__hud-copy"><strong class="reward-ui__balance" data-reward-balance></strong><span class="reward-ui__hud-meta" data-reward-hud-meta></span></span>
+                <span class="reward-ui__hud-copy"><span class="reward-ui__hud-label">Rewards</span><strong class="reward-ui__balance" data-reward-balance></strong><span class="reward-ui__hud-meta" data-reward-hud-meta></span></span>
             </button>
             <div class="reward-ui__drawer-scrim" data-reward-drawer-scrim></div>
             <aside class="reward-ui__drawer" role="dialog" aria-modal="false" aria-label="Rewards and progress" tabindex="-1">

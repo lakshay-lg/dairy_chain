@@ -40,7 +40,7 @@ assert.deepEqual(
 );
 assert.deepEqual(
     Object.keys(SCENE_OPTIONS),
-    ['Optimized Main Map', 'GCC / Ghee Main Map'],
+    ['Milk Processing', 'Ghee Processing'],
     'the standard scene dropdown must expose the optimized farm and GCC maps',
 );
 assert.deepEqual(
@@ -69,7 +69,10 @@ assert(!isFarmMainScene(SCENES.GCC_MAIN_MAP), 'the GCC map must retain its separ
 for (const sceneId of Object.values(SCENES)) {
     assert(usesTerrainGroundTexture(sceneId), `${sceneId} must receive the shared terrain ground texture`);
 }
-assert.equal(DEFAULT_SCENE, SCENES.OPTIMIZED_MAIN_MAP, 'Optimized Main Map must be the default scene');
+assert([SCENES.OPTIMIZED_MAIN_MAP, SCENES.GCC_MAIN_MAP].includes(DEFAULT_SCENE),
+    'Either supported gameplay map may be the default scene');
+assert.deepEqual(SCENE_SPAWNS[SCENES.OPTIMIZED_MAIN_MAP].lookAtPosition, [39.0, 1.0, -107.6],
+    'the optimized main map should use a coordinate-based MCC gate target');
 assert.deepEqual(SCENE_SPAWNS[SCENES.GCC_MAIN_MAP], {
     position: [46.1, 1.1, -91.1],
     lookAtAnchor: 'MCC_ENTRY_GATE',

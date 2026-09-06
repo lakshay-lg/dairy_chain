@@ -35,6 +35,7 @@
     "test:gpp": "node scripts/gpp-workflow-test.mjs",
     "test:gpp-colliders": "node scripts/gpp-collider-test.mjs",
     "test:gpp-outbound": "node scripts/gpp-outbound-dispatch-test.mjs",
+    "test:vehicle-heading": "node scripts/vehicle-heading-test.mjs",
     "test:mpp": "node scripts/mpp-workflow-test.mjs",
     "test:dc": "node scripts/dc-workflow-test.mjs",
     "test:farm-life": "node scripts/farm-life-test.mjs",

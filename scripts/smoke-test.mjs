@@ -57,7 +57,7 @@ try {
     });
 
     if (!state.mapSwitcherPresent) issues.push('player-facing map switcher is missing');
-    if (state.mapOptions.join('|') !== 'Main Map|GCC Main') {
+    if (state.mapOptions.join('|') !== 'Milk Processing|Ghee Processing') {
         issues.push(`map switcher options are incorrect: ${state.mapOptions.join(', ')}`);
     }
     if (state.outfitLauncherVisible) issues.push('outfit launcher should not remain player-facing');

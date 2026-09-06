@@ -277,6 +277,36 @@ try {
     assert(debugUi.clusterShown, 'transform cluster should show in item mode');
     assert(debugUi.moveBack, 'move zone should return after leaving debug');
 
+    // Mobile UI parity: labels and complete narration survive portrait and landscape.
+    await page.evaluate(async () => {
+        const { GPPWorkflowHUD } = await import('/src/systems/gameplay/gpp-workflow.js');
+        window.__mobileHudProbe = new GPPWorkflowHUD();
+        window.__mobileHudProbe.show('Cream separation and cold storage', 'Six cream crates are ready for transfer to cold storage.');
+        window.__mobileHudProbe.caption.textContent = 'Complete narration remains readable on mobile. '.repeat(20);
+    });
+    for (const [width, height] of [[320, 640], [390, 844], [640, 360], [844, 390]]) {
+        await page.setViewport({ width, height, deviceScaleFactor: 1, isMobile: true, hasTouch: true, isLandscape: width > height });
+        await page.evaluate(() => new Promise(requestAnimationFrame));
+        const parity = await page.evaluate(() => {
+            const selectors = ['.reward-ui__hud', '#map-switcher-toggle', '[data-shell-pause-trigger]'];
+            const boxes = selectors.map((s) => document.querySelector(s).getBoundingClientRect());
+            const overlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+            return {
+                labeledRewards: getComputedStyle(document.querySelector('.reward-ui__hud-copy')).display !== 'none'
+                    && document.querySelector('.reward-ui__hud-label').textContent === 'Rewards',
+                labeledMap: parseFloat(getComputedStyle(document.querySelector('#map-switcher-toggle')).fontSize) >= 10,
+                controlsFit: boxes.every((b) => b.left >= 0 && b.right <= innerWidth && b.height >= 44),
+                noOverlap: boxes.every((a, i) => boxes.every((b, j) => i === j || !overlap(a, b))),
+                details: getComputedStyle(document.querySelector('.gpp-workflow-hud__detail')).display !== 'none',
+                completeCaption: getComputedStyle(document.querySelector('.gpp-workflow-hud__caption-copy')).webkitLineClamp === 'none',
+                scrollable: getComputedStyle(window.__mobileHudProbe.element).overflowY === 'auto',
+                voiceTarget: document.querySelector('[data-gpp-audio]').getBoundingClientRect().height >= 44,
+            };
+        });
+        assert(Object.values(parity).every(Boolean), `mobile parity ${width}x${height}: ${JSON.stringify(parity)}`);
+    }
+    await page.evaluate(() => window.__mobileHudProbe.dispose());
+
     assert(consoleErrors.length === 0, `runtime errors: ${consoleErrors.join(' | ')}`);
 
     if (failures.length) {

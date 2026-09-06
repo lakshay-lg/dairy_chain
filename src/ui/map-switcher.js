@@ -42,19 +42,18 @@ const MAP_SWITCHER_STYLES = `
 #map-switcher-toggle:focus-visible { outline: 3px solid #78ead9; outline-offset: 2px; }
 #map-switcher-toggle[hidden] { display: none !important; }
 
-@media (max-width: 680px) {
+@media (max-width: 760px), (pointer: coarse) {
     #map-switcher-toggle {
         top: calc(env(safe-area-inset-top, 0px) + 12px);
         right: calc(env(safe-area-inset-right, 0px) + 12px);
-        width: 48px;
-        min-width: 48px;
+        width: 112px;
+        min-width: 112px;
         min-height: 48px;
-        gap: 0;
+        gap: 6px;
         overflow: hidden;
-        padding: 0;
-        color: transparent;
-        font-size: 0;
-        letter-spacing: 0;
+        padding: 0 8px;
+        font-size: 12px;
+        letter-spacing: .03em;
     }
 }
 @media (prefers-reduced-motion: reduce) {

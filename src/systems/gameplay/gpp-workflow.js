@@ -194,6 +194,19 @@ const GPP_HUD_STYLE = `
 @media(max-width:700px){.gpp-workflow-hud{left:12px;right:12px;top:calc(env(safe-area-inset-top) + 138px);bottom:auto;width:auto;padding:9px 11px}.gpp-workflow-hud__detail{display:none}.gpp-workflow-hud__caption{font-size:11px}.gpp-workflow-hud__caption-copy{-webkit-line-clamp:2}.gpp-workflow-hud__narration{margin-top:6px;padding-top:6px}}
 @media(max-height:520px) and (orientation:landscape){.gpp-workflow-hud{left:calc(env(safe-area-inset-left) + 174px);right:auto;top:auto;bottom:calc(env(safe-area-inset-bottom) + 10px);width:min(390px,calc(100vw - 430px));padding:8px 10px}.gpp-workflow-hud__detail{display:none}.gpp-workflow-hud__narration{margin-top:5px;padding-top:5px}.gpp-workflow-hud__caption{min-height:2.5em;font-size:10px}.gpp-workflow-hud__caption-copy{-webkit-line-clamp:2}}
 @media(prefers-reduced-motion:reduce){.gpp-workflow-hud{transition:none}}
+/* Mobile retains the full process copy. Scroll the card, never truncate narration. */
+@media(max-width:760px), (pointer:coarse){
+    .gpp-workflow-hud{left:12px;right:12px;top:var(--mobile-workflow-top,192px);bottom:auto;width:auto;max-height:30dvh;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;pointer-events:auto}
+    .gpp-workflow-hud[data-visible='false']{visibility:hidden;pointer-events:none}
+    .gpp-workflow-hud__detail{display:block;font-size:12px;line-height:1.4}
+    .gpp-workflow-hud__stage{white-space:normal;font-size:11px;line-height:1.3}
+    .gpp-workflow-hud__audio{min-height:44px;font-size:11px;flex-shrink:0}
+    .gpp-workflow-hud__caption{font-size:12px;overflow:visible}
+    .gpp-workflow-hud__caption-copy{display:block;-webkit-line-clamp:unset;overflow:visible}
+}
+@media(max-height:520px) and (orientation:landscape){
+    .gpp-workflow-hud{left:174px;right:174px;top:var(--mobile-workflow-top,100px);bottom:auto;width:auto;max-height:38dvh}
+}
 `;
 
 function installHudStyle(documentRef) {

@@ -36,8 +36,8 @@ try {
         const switcher = new MapSwitcher({
             activeScene: '/main.glb',
             options: [
-                { id: '/main.glb', label: 'Main Map' },
-                { id: '/gcc.glb', label: 'GCC Main' },
+                { id: '/main.glb', label: 'Milk Processing' },
+                { id: '/gcc.glb', label: 'Ghee Processing' },
             ],
             onSelect: (sceneId) => { selections.push(sceneId); },
         });
@@ -82,12 +82,12 @@ try {
     assert.equal(result.afterSecondClick.activeScene, '/main.glb');
     assert.equal(result.afterSecondClick.targetScene, '/gcc.glb');
     assert.deepEqual(result.selections, ['/gcc.glb', '/main.glb']);
-    assert.equal(result.firstLabel, 'Main Map');
-    assert.equal(result.secondLabel, 'GCC Main');
+    assert.equal(result.firstLabel, 'Milk Processing');
+    assert.equal(result.secondLabel, 'Ghee Processing');
     assert.equal(result.dialogCount, 0, 'one-tap map switching must not open a dialog');
     assert.equal(result.hiddenWhenUnavailable, true);
     assert.equal(result.removed, true);
-    assert.equal(result.bounds.width, 48);
+    assert.equal(result.bounds.width, 112);
     assert.equal(result.bounds.height, 48);
     assert(Math.abs(result.bounds.top - 12) < 1);
     assert(Math.abs(result.bounds.right - 12) < 1);

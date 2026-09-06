@@ -53,8 +53,8 @@ try {
         document.querySelector('[data-reward-hud-indicator]')?.textContent === '1',
     { timeout: 60_000 });
     await page.waitForFunction(() => window.__gameShell?.startEnabled === true, { timeout: 60_000 });
-    await page.click('[data-shell-title-primary]');
-    await page.evaluate(() => document.querySelector('.reward-ui__hud')?.click());
+    await page.waitForFunction(() => window.__gameShell?.started && !window.__gameShell.loading);
+    await page.click('.reward-ui__hud');
     await page.waitForFunction(() =>
         document.querySelector('.reward-ui')?.dataset.drawerOpen === 'true' &&
         document.querySelector('[data-reward-drawer-claim]')?.hidden === false,
@@ -69,6 +69,11 @@ try {
         document.querySelector('.reward-ui')?.dataset.drawerOpen === 'false',
     { timeout: 10_000 });
 
+    // Hidden collectible placements belong to the main map, regardless of startup map.
+    await page.evaluate(async () => {
+        const { SCENES } = await import('/src/config/assets.js');
+        window.__loadScene(SCENES.OPTIMIZED_MAIN_MAP);
+    });
     await page.waitForFunction(() => window.getRewardState?.()?.hidden?.placementCount === 2, {
         timeout: 60_000,
     });
