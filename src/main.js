@@ -17,7 +17,7 @@ import {
     isFarmMainScene,
     usesTerrainGroundTexture,
 } from './config/assets.js';
-import { buildWorldCollider, capsuleHasClearance, CapsuleController } from './core/collision.js';
+import { buildColliderFromTriangles, buildWorldCollider, capsuleHasClearance, CapsuleController } from './core/collision.js';
 import { BuddyController, BUDDY_MODES } from './core/buddy-controller.js';
 import { FollowCamera } from './core/follow-camera.js';
 import { AdaptiveStylization } from './core/adaptive-stylization.js';
@@ -106,6 +106,7 @@ import {
     DairyJourneyDirector,
 } from './systems/gameplay/dairy-journey.js';
 import { JourneyObservationMarker } from './systems/gameplay/journey-observation-marker.js';
+import { FacilityCheckpointMarker } from './systems/gameplay/facility-checkpoint-marker.js';
 import { buildRoadVehicleRoute } from './systems/gameplay/road-vehicle-route.js';
 import { RewardExperience } from './systems/rewards/reward-experience.js';
 
@@ -367,6 +368,47 @@ setInterval(() => {
 let yVelocity = 0; // Legacy yVelocity for UI, maybe unused now by controller
 let isGrounded = true;
 let worldCollider = null;
+let playerWorldCollider = null;
+
+const PLAYER_BOUNDARY_MAPS = new Set([
+    SCENES.GCC_MAIN_MAP,
+    SCENES.OPTIMIZED_MAIN_MAP,
+]);
+const PLAYER_BOUNDARY_MARGIN = -2;
+const PLAYER_BOUNDARY_FLOOR = -100;
+const PLAYER_BOUNDARY_CEILING = 100;
+
+function appendPlayerBoundaryWalls(root, collider) {
+    if (!collider?.tris || root !== currentBgScene || !PLAYER_BOUNDARY_MAPS.has(exteriorSceneFile)) return collider;
+    root.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(root);
+    if (!Number.isFinite(bounds.min.x + bounds.min.z + bounds.max.x + bounds.max.z)) return collider;
+
+    const minX = bounds.min.x - PLAYER_BOUNDARY_MARGIN;
+    const maxX = bounds.max.x + PLAYER_BOUNDARY_MARGIN;
+    const minZ = bounds.min.z - PLAYER_BOUNDARY_MARGIN;
+    const maxZ = bounds.max.z + PLAYER_BOUNDARY_MARGIN;
+    const minY = Math.min(PLAYER_BOUNDARY_FLOOR, bounds.min.y - PLAYER_BOUNDARY_MARGIN);
+    const maxY = Math.max(PLAYER_BOUNDARY_CEILING, bounds.max.y + PLAYER_BOUNDARY_MARGIN);
+    const walls = [
+        [[minX, minY, minZ], [minX, maxY, minZ], [minX, maxY, maxZ], [minX, minY, maxZ]],
+        [[maxX, minY, maxZ], [maxX, maxY, maxZ], [maxX, maxY, minZ], [maxX, minY, minZ]],
+        [[maxX, minY, minZ], [maxX, maxY, minZ], [minX, maxY, minZ], [minX, minY, minZ]],
+        [[minX, minY, maxZ], [minX, maxY, maxZ], [maxX, maxY, maxZ], [maxX, minY, maxZ]],
+    ];
+    const boundaryTriangles = new Float32Array(walls.length * 18);
+    let offset = 0;
+    for (const [a, b, c, d] of walls) {
+        for (const vertex of [a, b, c, a, c, d]) {
+            boundaryTriangles.set(vertex, offset);
+            offset += 3;
+        }
+    }
+    const triangles = new Float32Array(collider.tris.length + boundaryTriangles.length);
+    triangles.set(collider.tris);
+    triangles.set(boundaryTriangles, collider.tris.length);
+    return buildColliderFromTriangles(triangles, collider.cellSize);
+}
 const controller = new CapsuleController({ radius: 0.4, height: 1.8, centerOffset: 1.0 });
 const keys = { w: false, a: false, s: false, d: false, space: false, shift: false };
 
@@ -676,8 +718,8 @@ let vfxDandelions = null;
 let vfxBirds = null;
 let vfxRainbow = null;
 const cameraSettings = {
-    distance: 5,
-    targetHeight: 1.1,
+    distance: 7,
+    targetHeight: 2.0,
     lookAheadTime: 0.18,
     maxLookAhead: 2.4,
     followSharpness: 6.5,
@@ -1888,20 +1930,40 @@ const GCC_FLOW = Object.freeze({
     TANKER_TRANSIT: 'gcc-tanker-transit',
     TANKER_PARKED: 'gcc-tanker-parked',
     GPP_INSIDE: 'gcc-gpp-inside',
+    OUTBOUND_OBSERVE: 'gcc-outbound-observe',
     OUTBOUND_TRANSIT: 'gcc-outbound-transit',
     COMPLETE: 'gcc-complete',
 });
-const GCC_FLOW_COPY = Object.freeze({
-    [GCC_FLOW.MCC_OBSERVE]: Object.freeze([1, 'MCC Collection', 'Enter the MCC and observe the collection lane to welcome the first farmer.']),
-    [GCC_FLOW.MCC_RUNNING]: Object.freeze([1, 'MCC Collection', 'Watch three approved farmers complete the whole collection process.']),
-    [GCC_FLOW.MCC_COMPLETE]: Object.freeze([1, 'MCC Collection', 'Tanker filled · Exit the facility to claim your reward and begin dispatch.']),
-    [GCC_FLOW.TANKER_OBSERVE]: Object.freeze([2, 'Tanker to Ghee Plant', 'Observe the tracked tanker outside MCC to dispatch it.']),
-    [GCC_FLOW.TANKER_TRANSIT]: Object.freeze([2, 'Tanker to Ghee Plant', 'The tanker is travelling and parking automatically at the Ghee Processing Plant.']),
-    [GCC_FLOW.TANKER_PARKED]: Object.freeze([3, 'Ghee Processing Plant', 'The chilled milk has arrived. Enter the Ghee Processing Plant.']),
-    [GCC_FLOW.GPP_INSIDE]: Object.freeze([3, 'Ghee Processing Plant', 'Explore the plant, then exit to dispatch the finished delivery.']),
-    [GCC_FLOW.OUTBOUND_TRANSIT]: Object.freeze([4, 'Final Distribution', 'The tracked cold-chain vehicle is leaving the plant along the GCC road.']),
-    [GCC_FLOW.COMPLETE]: Object.freeze([4, 'Final Distribution', 'The Ghee Plant delivery has safely left the map for distribution.']),
+
+// These are deliberately independent of the authored door objects. Adjusting
+// a point here moves the checkpoint marker without changing facility entry or
+// exit interaction geometry.
+const FACILITY_CHECKPOINT_MARKER_POINTS = Object.freeze({
+    gcc: Object.freeze({
+        mccInterior: Object.freeze({ entry: Object.freeze([16.4, 0.12, -119.7]), exit: Object.freeze([7.2, 0.6, 6.3]) }),
+        gppInterior: Object.freeze({ entry: Object.freeze([-90.3, 0.12, -42.3]), exit: Object.freeze([342.4, 0.6, 38.0]) }),
+    }),
+    farm: Object.freeze({
+        mccInterior: Object.freeze({ entry: Object.freeze([17.1, 0.12, -120.9]), exit: Object.freeze([7.2, 0.6, 6.3]) }),
+        mppInterior: Object.freeze({ entry: Object.freeze([-140.9, 0.12, 7.5]), exit: Object.freeze([70.3, 0.6, 28.5]) }),
+        coldStorageInterior: Object.freeze({ entry: Object.freeze([-245.2, 0.12, -148.9]), exit: Object.freeze([8.2, 0.6, 5.9]) }),
+    }),
 });
+
+const GCC_FLOW_COPY = Object.freeze({
+    [GCC_FLOW.MCC_OBSERVE]: Object.freeze([1, 'Milk Collection', 'Enter the Milk Collection Center']),
+    [GCC_FLOW.MCC_RUNNING]: Object.freeze([1, 'Milk Collection', 'Watch the Milk Approval and Collection Cycle']),
+    [GCC_FLOW.MCC_COMPLETE]: Object.freeze([1, 'Milk Collection', 'Reward Complete, Exit the facility to Redeem']),
+    [GCC_FLOW.TANKER_OBSERVE]: Object.freeze([2, 'Tanker to Ghee Plant', 'Navigate to the Marked Location']),
+    [GCC_FLOW.TANKER_TRANSIT]: Object.freeze([2, 'Tanker to Ghee Plant', 'Tanker carry milk to Processing Plant']),
+    [GCC_FLOW.TANKER_PARKED]: Object.freeze([3, 'Ghee Processing Plant', 'Enter the Processing facility']),
+    [GCC_FLOW.GPP_INSIDE]: Object.freeze([3, 'Ghee Processing Plant', 'Explore the Ghee Production Process']),
+    [GCC_FLOW.OUTBOUND_OBSERVE]: Object.freeze([4, 'Final Distribution', 'Navigate to the marked vehicle location']),
+    [GCC_FLOW.OUTBOUND_TRANSIT]: Object.freeze([4, 'Final Distribution', 'Packed crates are transported for Distribution']),
+    [GCC_FLOW.COMPLETE]: Object.freeze([4, 'Final Distribution', 'Congratulations 🎉 You’ve completed the Journey!']),
+});
+
+
 let gccFlowPhase = GCC_FLOW.MCC_OBSERVE;
 let pendingGppOutboundDeparture = false;
 let gccCompletionShown = false;
@@ -2133,6 +2195,9 @@ const journeyObservationMarker = new JourneyObservationMarker({
     scene,
     touchOptimized: IS_TOUCH,
 });
+const facilityCheckpointMarker = new FacilityCheckpointMarker({
+    scene,
+});
 const worldStatusIndicators = new WorldStatusIndicatorSystem();
 openWorldAutopilot = new OpenWorldAutopilot();
 const journeyObservationTarget = new THREE.Vector3();
@@ -2141,6 +2206,52 @@ const objectiveCameraForward = new THREE.Vector3();
 let currentJourneyObservationGate = null;
 let lastAutopilotArrivalId = null;
 const AUTOPILOT_SPEED_MULTIPLIER = 1.15;
+
+function getFacilityCheckpointMarkerPoint(facilityId, type) {
+    const mapPoints = exteriorSceneFile === SCENES.GCC_MAIN_MAP
+        ? FACILITY_CHECKPOINT_MARKER_POINTS.gcc
+        : FACILITY_CHECKPOINT_MARKER_POINTS.farm;
+    const point = mapPoints[facilityId]?.[type];
+    return point ? new THREE.Vector3().fromArray(point) : null;
+}
+
+function resolveFacilityCheckpointMarker() {
+    if (
+        !gameShell?.started
+        || !gameShell.settings.showGuidance
+        || interiorTransition?.locked
+    ) return null;
+
+    if (interiorTransition?.state === 'interior') {
+        const facilityId = interiorTransition.activeId;
+        const position = getFacilityCheckpointMarkerPoint(facilityId, 'exit');
+        return position ? { position, type: 'Exit' } : null;
+    }
+
+    if (exteriorSceneFile === SCENES.GCC_MAIN_MAP) {
+        const facilityId = gccFlowPhase === GCC_FLOW.MCC_OBSERVE
+            ? 'mccInterior'
+            : gccFlowPhase === GCC_FLOW.TANKER_PARKED
+                ? 'gppInterior'
+                : null;
+        const position = facilityId
+            ? getFacilityCheckpointMarkerPoint(facilityId, 'entry')
+            : null;
+        return position ? { position, type: 'Enter' } : null;
+    }
+
+    const facilityId = dairyJourneyDirector.phase === JOURNEY.MCC_OBSERVE
+        ? 'mccInterior'
+        : dairyJourneyDirector.phase === JOURNEY.MPP_ENTRY_READY
+            ? 'mppInterior'
+            : dairyJourneyDirector.phase === JOURNEY.DC_ENTRY_READY
+                ? 'coldStorageInterior'
+                : null;
+    const position = facilityId
+        ? getFacilityCheckpointMarkerPoint(facilityId, 'entry')
+        : null;
+    return position ? { position, type: 'Enter' } : null;
+}
 const AUTOPILOT_ENTRY_TARGETS = Object.freeze({
     [JOURNEY.MCC_OBSERVE]: Object.freeze({
         facilityId: 'mccInterior',
@@ -2457,6 +2568,7 @@ function createGppOutboundDispatch() {
         getRoadNetwork: () => sceneEditor?.roadEditor?.network ?? null,
         loader,
         vehicleAssetUrl: facilityAssets.mppExterior.vehicles,
+        autoStart: gccFlowPhase === GCC_FLOW.OUTBOUND_TRANSIT,
         statusIndicators: worldStatusIndicators,
         resumeState: gccOutboundProgress,
         onComplete: () => {
@@ -2537,7 +2649,7 @@ function syncExteriorJourneyDirectors() {
         if ([GCC_FLOW.TANKER_OBSERVE, GCC_FLOW.TANKER_TRANSIT, GCC_FLOW.TANKER_PARKED].includes(gccFlowPhase)) {
             createMccJourneyDispatch();
         }
-        if (pendingGppOutboundDeparture || gccFlowPhase === GCC_FLOW.OUTBOUND_TRANSIT) {
+        if ([GCC_FLOW.OUTBOUND_OBSERVE, GCC_FLOW.OUTBOUND_TRANSIT].includes(gccFlowPhase)) {
             createGppOutboundDispatch();
         }
         syncGccObjective();
@@ -2640,6 +2752,19 @@ function resolveDairyJourneyObservationGate() {
                 () => {
                     if (!mccDispatchDirector?.beginDeparture()) return false;
                     setGccFlowPhase(GCC_FLOW.TANKER_TRANSIT);
+                    return true;
+                },
+            );
+        }
+        if (gccFlowPhase === GCC_FLOW.OUTBOUND_OBSERVE) {
+            return journeyGate(
+                phase,
+                'gcc-gpp-outbound-vehicle',
+                gppOutboundDispatchDirector?.getObservationTarget(journeyObservationTarget),
+                11,
+                () => {
+                    if (!gppOutboundDispatchDirector?.beginRoute()) return false;
+                    setGccFlowPhase(GCC_FLOW.OUTBOUND_TRANSIT);
                     return true;
                 },
             );
@@ -2785,6 +2910,7 @@ function updateActiveGameplayDirectors(delta, playerPosition) {
             && !interiorTransition?.locked
         ),
     });
+    facilityCheckpointMarker.update(gameShell?.settings.reducedMotion ? 0 : delta, resolveFacilityCheckpointMarker());
 }
 
 function resolveActivePlayerDynamicCollisions(current, previous) {
@@ -3198,6 +3324,9 @@ function rebuildActiveWorldCollider() {
     worldCollider = root
         ? buildWorldCollider(root, { exclusionCorridors: sceneEditor?.getCollisionExclusions() ?? [] })
         : null;
+    playerWorldCollider = root
+        ? appendPlayerBoundaryWalls(root, worldCollider)
+        : null;
     return worldCollider;
 }
 
@@ -3390,7 +3519,7 @@ function showSceneLoadFailure(error) {
     if (gameShell?.started) gameShell.showTitle({ canContinue: true });
     gameShell?.setStartEnabled(false);
     gameShell?.showToast({
-        title: 'This area could not be loaded',
+        title: 'This World could not be loaded',
         message: 'Your journey progress is safe. Reload the game to return to the latest checkpoint.',
         tone: 'error',
         duration: 0,
@@ -3789,6 +3918,7 @@ function loadScene(filename) {
                         worldCollider = buildWorldCollider(facilityRoot, {
                             exclusionCorridors: sceneEditor?.getCollisionExclusions() ?? [],
                         });
+                        playerWorldCollider = appendPlayerBoundaryWalls(facilityRoot, worldCollider);
                     },
                 });
                 mppExteriorWorkflowDirector = new MPPExteriorWorkflowDirector({
@@ -3844,6 +3974,7 @@ function loadScene(filename) {
 
             // Rebuild the world collider for the newly loaded GLTF scene. Water visuals and triggers are excluded.
             worldCollider = buildWorldCollider(currentBgScene);
+            playerWorldCollider = appendPlayerBoundaryWalls(currentBgScene, worldCollider);
             controller.reset();
             if (isFarmMainScene(filename)) {
                 const rewardRoot = currentBgScene;
@@ -3936,6 +4067,7 @@ function loadScene(filename) {
             if (requestedLoad !== sceneLoadToken) return;
             currentBgScene = null;
             worldCollider = null;
+            playerWorldCollider = null;
             const rejectTransition = onSceneLoadErrorOnce;
             onSceneReadyOnce = null;
             onSceneLoadErrorOnce = null;
@@ -3949,7 +4081,10 @@ sceneEditor = new SceneEditor({
     domElement: renderer.domElement,
     transformControl: editorTransformControl,
     onGeometryChanged: (root) => {
-        if (root === currentBgScene) worldCollider = buildWorldCollider(root, { exclusionCorridors: sceneEditor?.getCollisionExclusions() ?? [] });
+        if (root === currentBgScene) {
+            worldCollider = buildWorldCollider(root, { exclusionCorridors: sceneEditor?.getCollisionExclusions() ?? [] });
+            playerWorldCollider = appendPlayerBoundaryWalls(root, worldCollider);
+        }
     },
     onRequestReload: () => {
         const sceneId = sceneEditor?.sceneId ?? envSettings.sceneFile;
@@ -4014,9 +4149,9 @@ facilityDoorPrompt.type = 'button';
 facilityDoorPrompt.hidden = true;
 facilityDoorPrompt.setAttribute('aria-live', 'polite');
 facilityDoorPrompt.style.cssText = [
-    'position:fixed', IS_TOUCH ? 'right:calc(env(safe-area-inset-right, 0px) + 18px)' : 'left:50%',
+    'position:fixed', 'left:50%',
     IS_TOUCH ? 'top:50%' : 'bottom:calc(env(safe-area-inset-bottom, 0px) + 24px)',
-    IS_TOUCH ? 'transform:translateY(-50%)' : 'transform:translateX(-50%)',
+    'transform:translate(-50%,-50%)',
     'z-index:124', 'display:none', 'align-items:center', 'justify-content:center',
     'gap:11px', 'min-height:48px', 'max-width:calc(100vw - 32px)', 'padding:9px 16px', 'border:1px solid rgba(121,225,239,.72)',
     'border-radius:999px', 'background:rgba(7,24,32,.88)', 'color:#efffff',
@@ -4048,7 +4183,7 @@ function setFacilityDoorPrompt(interaction) {
 
 function facilityFlowIsComplete(id) {
     if (id === 'mccInterior') {
-        return Number(mccProcessDirector?.getDebugState()?.completedCycles) >= 1;
+        return Number(mccProcessDirector?.getDebugState()?.completedFarmerBatches) >= 1;
     }
     if (id === 'mppInterior') {
         const state = mppInteriorWorkflowDirector?.getDebugState() ?? {};
@@ -4167,11 +4302,11 @@ interiorTransition = new FacilityInteriorTransition({
             if (activeId === 'mccInterior') {
                 if (exteriorSceneFile === SCENES.GCC_MAIN_MAP) {
                     setGccFlowPhase(
-                        Number(mccState?.completedCycles) >= 1
-                            ? GCC_FLOW.TANKER_TRANSIT
+                        Number(mccState?.completedFarmerBatches) >= 1
+                            ? GCC_FLOW.TANKER_OBSERVE
                             : GCC_FLOW.MCC_OBSERVE,
                     );
-                }
+                } 
                 const recoverableMccPhase = [
                     JOURNEY.MCC_OBSERVE,
                     JOURNEY.MCC_RUNNING,
@@ -4181,7 +4316,7 @@ interiorTransition = new FacilityInteriorTransition({
                     exteriorSceneFile !== SCENES.GCC_MAIN_MAP
                     && recoverableMccPhase && (
                         dairyJourneyDirector.phase === JOURNEY.MCC_COMPLETE ||
-                        Number(mccState?.completedCycles) >= 1
+                        Number(mccState?.completedFarmerBatches) >= 1
                     )
                 ) {
                     dairyJourneyDirector.setPhase(JOURNEY.TANKER_TRANSIT, { completeChapter: 'mcc' });
@@ -4194,7 +4329,7 @@ interiorTransition = new FacilityInteriorTransition({
             ) {
                 if (gppState?.workflowComplete && !pendingGppOutboundDeparture) {
                     pendingGppOutboundDeparture = true;
-                    setGccFlowPhase(GCC_FLOW.OUTBOUND_TRANSIT);
+                    setGccFlowPhase(GCC_FLOW.OUTBOUND_OBSERVE);
                 } else if (!gppState?.workflowComplete) {
                     // An early exit is allowed, but the finished-goods truck
                     // remains parked and the plant stays available to replay.
@@ -4232,7 +4367,7 @@ interiorTransition = new FacilityInteriorTransition({
                     (exteriorSceneFile === SCENES.GCC_MAIN_MAP
                         ? [GCC_FLOW.TANKER_OBSERVE, GCC_FLOW.TANKER_TRANSIT].includes(gccFlowPhase)
                         : [JOURNEY.TANKER_OBSERVE, JOURNEY.TANKER_TRANSIT].includes(dairyJourneyDirector.phase))
-                    || Number(mccState?.completedCycles) >= 1
+                    || Number(mccState?.completedFarmerBatches) >= 1
                 )
                 : true;
             if (
@@ -4272,15 +4407,19 @@ interiorTransition = new FacilityInteriorTransition({
                     assetUrl: ASSETS.models.characters.mccNpcs,
                     workstationAssetUrl: ASSETS.models.props.mccTestingWorkstationV2,
                     statusIndicators: worldStatusIndicators,
-                    onDispatchComplete: () => {
+                    onFarmerBatchComplete: () => {
                         if (exteriorSceneFile === SCENES.GCC_MAIN_MAP) {
                             const firstCompletion = gccFlowPhase !== GCC_FLOW.MCC_COMPLETE;
-                            setGccFlowPhase(GCC_FLOW.MCC_COMPLETE);
-                            if (firstCompletion) showFacilityRewardExitCue('MCC collection');
+                            if (firstCompletion) {
+                                setGccFlowPhase(GCC_FLOW.MCC_COMPLETE);
+                                showFacilityRewardExitCue('MCC collection');
+                            }
                         } else {
                             const firstCompletion = dairyJourneyDirector.phase !== JOURNEY.MCC_COMPLETE;
-                            dairyJourneyDirector.setPhase(JOURNEY.MCC_COMPLETE, { completeChapter: 'mcc' });
-                            if (firstCompletion) showFacilityRewardExitCue('MCC collection');
+                            if (firstCompletion) {
+                                dairyJourneyDirector.setPhase(JOURNEY.MCC_COMPLETE, { completeChapter: 'mcc' });
+                                showFacilityRewardExitCue('MCC collection');
+                            }
                         }
                     },
                 });
@@ -5095,7 +5234,7 @@ function animate() {
     playerPositionBeforeDynamicCollision.copy(playerCollider.position);
     if (worldCollider) {
         const wantsJump = keys.space || (touchControls ? touchControls.consumeJump() : false);
-        isGrounded = controller.update(playerCollider, worldCollider, movementDelta, delta, wantsJump);
+        isGrounded = controller.update(playerCollider, playerWorldCollider ?? worldCollider, movementDelta, delta, wantsJump);
     } else {
         // Keep collider at the saved position until the collision world loads
         playerCollider.position.copy(playerMesh.position);

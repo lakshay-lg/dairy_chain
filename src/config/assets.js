@@ -286,7 +286,7 @@ export const ASSETS = Object.freeze({
                         'MCC_LOD0_TEMPERATURE_STATIC',
                     ]),
                     spawnPosition: Object.freeze([-2.3, 1.6, -2.1]),
-                    spawnLookAt: Object.freeze([4.72, 1.87, -0.18]),
+                    spawnLookAtAnchor: Object.freeze([10.5, 1.8, 6.4]),
                     exteriorExitPosition: Object.freeze([37, 1.1, -107]),
                     exteriorExitLookAt: Object.freeze([24.94, 1.1, -97.11]),
                     // An early exit still returns to the entry anchor. The

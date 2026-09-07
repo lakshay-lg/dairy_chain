@@ -5,7 +5,7 @@
       "position": [
         299.8869820270669,
         0.08631824502645148,
-        22.074152856533743
+        21.635031889517244
       ],
       "heading": null
     },
@@ -21,7 +21,7 @@
       "position": [
         299.86943866112847,
         -0.03728241468580196,
-        22.0715885952326
+        21.424360066983805
       ],
       "heading": null
     },
@@ -37,15 +37,15 @@
       "position": [
         246.10937886671752,
         0.08,
-        24.865149192687557
+        17.109592120840766
       ],
       "heading": null
     },
     "GPPInteriorWorkflowDirector/anchors.packagingWorker": {
       "position": [
-        243.06171383753414,
+        240.4277618196516,
         0.08,
-        25.728588414048136
+        27.329358666731444
       ],
       "heading": null
     },
@@ -61,7 +61,7 @@
       "position": [
         249.0657720172281,
         0.08,
-        25.13739527020027
+        22.118230614158133
       ],
       "heading": null
     },
@@ -150,6 +150,22 @@
         253.9899715468573,
         -0.18499381274168236,
         -36.58423911856823
+      ],
+      "heading": null
+    },
+    "GPPInteriorWorkflowDirector/npc1Receptionist/route-oaay33/stage-1-move.path.2": {
+      "position": [
+        299.4696743539599,
+        -0.7146447638178757,
+        21.27848998292054
+      ],
+      "heading": null
+    },
+    "GPPInteriorWorkflowDirector/anchors.packedCrateLoading": {
+      "position": [
+        250.84358218346546,
+        0.82,
+        24.74974188738524
       ],
       "heading": null
     }

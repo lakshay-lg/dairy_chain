@@ -40,11 +40,47 @@ export const MCC_DISPATCH_ROUTE_PROFILES = Object.freeze({
         id: 'gcc-mcc-to-gpp',
         destinationLabel: 'Ghee Processing Plant',
         indicatorTitle: 'Dispatch tanker · MCC → Ghee',
-        parked: routePoint(30.2, -109.4),
-        roadStart: routePoint(30.966, -100.777),
-        roadEnd: routePoint(-103.203, -76.141),
+        startPoint: routePoint(16.4, -100.5),
+        pathPoints: Object.freeze([
+            routePoint(9.9, -100.3),
+            routePoint(2.7, -100.2),
+            routePoint(-5.9, -98.5),
+            routePoint(-9.4, -97.3),
+            routePoint(-11.7, -96.4),
+            routePoint(-15.5, -94.2),
+            routePoint(-18.3, -91.6),
+            // routePoint(-18.5, -65.5),
+            routePoint(-22.2, -88.2),
+            routePoint(-27.4, -83.4),
+            routePoint(-30.1, -81.3),
+            routePoint(-31.6, -80.0),
+            routePoint(-33.4, -78.7),
+            routePoint(-38.0, -75.6),
+            routePoint(-40.7, -73.7),
+            routePoint(-43.1, -72.6),
+            routePoint(-46.1, -71.5),
+            routePoint(-48.7, -71.0),
+            routePoint(-54.4, -70.1),
+            routePoint(-57.6, -69.9),
+            routePoint(-60.0, -69.9),
+            routePoint(-66.7, -69.7),
+            routePoint(-72.4, -70.1),
+            routePoint(-76.5, -70.4),
+            routePoint(-84.7, -69.7),
+            routePoint(-91.9, -65.6),
+            routePoint(-93.9, -57.7),
+            routePoint(-93.4, -52.0),
+            routePoint(-89.8, -47.0),
+            routePoint(-80.6, -44.0),
+            // routePoint(-104.8, -49.6),
+        ]),
+        finalStopPoint: routePoint(-80.6, -44.0),
+        // finalStopPoint: routePoint(-104.8, -49.6),
+        parked: routePoint(16.4, -100.5),
+        // roadStart: routePoint(16.4, -100.5),
+        // roadEnd: routePoint(-103.203, -76.141),
         departurePoints: Object.freeze([
-            routePoint(32.1, -105.6),
+            routePoint(16.4, -100.5),
         ]),
         parkingPoints: Object.freeze([
             routePoint(-98.5, -65.5),
@@ -113,6 +149,15 @@ function disposeObjectResources(root) {
     for (const geometry of geometries) geometry.dispose();
     for (const material of materials) material.dispose();
     for (const texture of textures) texture.dispose();
+}
+
+function buildAuthoredRoute(points, spacing = 1.35) {
+    const validPoints = points.filter((value) => value?.isVector3).reduce((result, value) => {
+        if (!result.at(-1)?.equals(value)) result.push(value);
+        return result;
+    }, []);
+    if (validPoints.length < 2) return null;
+    return sampleCurvedVehicleConnector(validPoints, spacing);
 }
 
 export class MCCDispatchDirector {
@@ -267,6 +312,26 @@ export class MCCDispatchDirector {
     prepareRoadRoute() {
         if (!this.vehicle?.parent) return false;
         const profile = this.routeProfile;
+        if (profile.pathPoints?.length) {
+            const explicitPoints = buildAuthoredRoute([
+                profile.startPoint ?? profile.parked,
+                ...profile.pathPoints,
+                profile.finalStopPoint,
+            ], profile.pathSpacing ?? 1.35);
+            if (!explicitPoints) return false;
+            this.route = explicitPoints;
+            this.routeNodeIds = [];
+            this.routeMetadata = {
+                curved: true,
+                laneOffset: 0,
+                bridgeSampleCount: 0,
+                maximumElevation: Math.max(...this.route.map((value) => value.y)),
+                explicit: true,
+                controlPointCount: profile.pathPoints.length + 2,
+            };
+            this.placeVehicleAtRouteStart();
+            return true;
+        }
         const roadRoute = buildRoadVehicleRoute(
             this.getRoadNetwork?.(),
             profile.roadStart,
@@ -291,6 +356,13 @@ export class MCCDispatchDirector {
         ];
         this.routeNodeIds = [...roadRoute.ids];
         this.routeMetadata = roadRoute;
+        this.placeVehicleAtRouteStart();
+        this.vehicle.userData.temperatureControlled = true;
+        this.vehicle.userData.routeLane = 'left';
+        return true;
+    }
+
+    placeVehicleAtRouteStart() {
         const parked = this.route[0];
         const departureTarget = this.route[1];
         this.vehicle.parent.updateMatrixWorld(true);
@@ -311,9 +383,6 @@ export class MCCDispatchDirector {
         // Waypoint zero is now the parking bay, so departure must continue to
         // the next road point rather than driving back through the MCC gate.
         this.routeIndex = 1;
-        this.vehicle.userData.temperatureControlled = true;
-        this.vehicle.userData.routeLane = 'left';
-        return true;
     }
 
     beginDeparture() {
@@ -414,10 +483,13 @@ export class MCCDispatchDirector {
     }
 
     faceNextRoutePoint(delta, responsiveness = 4.5) {
-        const target = this.route[this.routeIndex];
-        if (!target || !this.vehicle) return;
+        if (!this.vehicle || !this.route[this.routeIndex]) return;
+        const currentIndex = this.routeIndex;
+        const previous = this.route[Math.max(0, currentIndex - 1)];
+        const next = this.route[Math.min(this.route.length - 1, currentIndex + 1)];
+        const target = currentIndex === this.route.length - 1 ? this.route[currentIndex] : next;
         this.vehicle.getWorldPosition(_world);
-        const heading = Math.atan2(target.x - _world.x, target.z - _world.z);
+        const heading = Math.atan2(target.x - previous.x, target.z - previous.z);
         // Keep steering in quaternion space. Euler Y folds beyond ±90 degrees,
         // so modifying it alone can turn the cab away from the route.
         _desiredWorldQuaternion.setFromAxisAngle(_worldUp, heading);
@@ -451,6 +523,7 @@ export class MCCDispatchDirector {
         const dz = target.z - _world.z;
         const distance = Math.hypot(dx, dz);
         if (distance < 1.1) {
+            this.vehicle.position.copy(this.vehicle.parent.worldToLocal(target.clone()));
             this.routeIndex += 1;
             target = this.route[this.routeIndex];
             if (!target) {

@@ -9,9 +9,9 @@ import {
 const PLAYER_RADIUS = 0.42;
 const VEHICLE_SOURCE_NAME = 'MPP_DELIVERY_TRUCK_01';
 const VEHICLE_RUNTIME_NAME = 'GPP_OUTBOUND_DELIVERY_TRUCK_RUNTIME';
-const PARKING_BAY = new THREE.Vector3(-108.8, 0.025, -47.4);
-const ROAD_START = new THREE.Vector3(-103.203, 0.025, -76.141);
-const ROAD_END = new THREE.Vector3(55.552, 0.025, -86.04);
+const PARKING_BAY = new THREE.Vector3(-101.8, 0.025, -74.3);
+const ROAD_START = new THREE.Vector3(-106.1, 0.025, -75.9);
+const ROAD_END = new THREE.Vector3(152.8, 0.025, -98.5);
 const _world = new THREE.Vector3();
 const _forward = new THREE.Vector3();
 
@@ -45,6 +45,7 @@ export class GPPOutboundDispatchDirector {
         statusIndicators = null,
         hud = new MCCProcessHUD(),
         timeScale = 1,
+        autoStart = true,
         onComplete = null,
         resumeState = null,
     }) {
@@ -55,6 +56,7 @@ export class GPPOutboundDispatchDirector {
         this.statusIndicators = statusIndicators;
         this.hud = hud;
         this.timeScale = timeScale;
+        this.autoStart = Boolean(autoStart);
         this.onComplete = onComplete;
         this.resumeState = resumeState;
         this.state = 'idle';
@@ -149,7 +151,13 @@ export class GPPOutboundDispatchDirector {
                     offsetY: 3.05,
                     maxDistance: 24,
                 });
-                if (this.prepareRoute()) this.beginRoute();
+                if (this.prepareRoute()) {
+                    if (this.autoStart) this.beginRoute();
+                    else this.hud.show(
+                        'DELIVERY READY',
+                        'Navigate to the marked fleet vehicle location to start the outbound delivery.',
+                    );
+                }
                 else {
                     this.state = 'waiting-road';
                     this.hud.show('DELIVERY PREPARING', 'Waiting for the GCC road route to become available…');
@@ -260,7 +268,13 @@ export class GPPOutboundDispatchDirector {
             return;
         }
         if (this.state === 'waiting-road') {
-            if (this.prepareRoute()) this.beginRoute();
+            if (this.prepareRoute()) {
+                if (this.autoStart) this.beginRoute();
+                else this.hud.show(
+                    'DELIVERY READY',
+                    'Navigate to the marked fleet vehicle location to start the outbound delivery.',
+                );
+            }
             return;
         }
         if (!this.vehicle?.parent) {
