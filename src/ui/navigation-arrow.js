@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 
-const ARROW_Y_OFFSET = -0.99;
+const ARROW_Y_OFFSET = -0.9;
 const ARROW_WIDTH = 0.3;
 const ARROW_SHAFT_LENGTH = 0.9;
 const ARROW_HEAD_WIDTH = 0.5;
 const ARROW_HEAD_LENGTH = 0.4;
-const ARROW_THICKNESS = 0.04;
+const ARROW_THICKNESS = 0.01;
 const ARROW_START_OFFSET = 0.6;
 const ARROW_BORDER_SIZE = 0.035;
 const ARROW_ANIMATION_EXTRA = 0.4;
@@ -25,6 +25,7 @@ export class NavigationArrow {
             transparent: true,
             opacity: 0.76,
             depthWrite: false,
+            depthTest: false,
             side: THREE.DoubleSide,
         });
         const createArrowGeometry = (border = 0) => {
@@ -47,6 +48,7 @@ export class NavigationArrow {
             transparent: true,
             opacity: 0.92,
             depthWrite: false,
+            depthTest: false,
             side: THREE.DoubleSide,
         });
         const border = new THREE.Mesh(createArrowGeometry(ARROW_BORDER_SIZE), borderMaterial);
@@ -54,7 +56,12 @@ export class NavigationArrow {
         for (const mesh of [border, arrow]) {
             mesh.rotation.x = Math.PI / 2;
             mesh.position.y = ARROW_Y_OFFSET;
+            // Group.renderOrder is not inherited by children; each drawn mesh
+            // needs its own value so the arrow always draws on top of the
+            // world's opaque floor geometry regardless of depth.
+            mesh.renderOrder = 20;
         }
+        arrow.renderOrder = 21;
         this.group.add(border, arrow);
         scene?.add(this.group);
     }
