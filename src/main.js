@@ -66,7 +66,8 @@ import { PlayerAvatar } from './characters/player-avatar.js';
 import { RiggedCharacter } from './characters/rigged-character.js';
 import { AssistantCharacter } from './characters/assistant-character.js';
 import { AvatarCustomizer, loadAvatarAppearance } from './ui/avatar-customizer.js';
-import { createGameShell } from './ui/game-shell.js';
+import { createGameShell, createGameShellNarrationHud } from './ui/game-shell.js';
+import { NavigationArrow } from './ui/navigation-arrow.js';
 import { MapSwitcher } from './ui/map-switcher.js';
 import { WorldStatusIndicatorSystem } from './ui/world-status-indicators.js';
 import { setupRiverScene } from './systems/environment/river.js';
@@ -725,14 +726,14 @@ const cameraSettings = {
     followSharpness: 6.5,
     collisionInSharpness: 24,
     collisionOutSharpness: 4,
-    collisionMargin: 0.25,
-    minDistance: 1.2,
+    collisionMargin: 0.15,
+    minDistance: 0.7,
     // Indoors the camera has to tuck in far tighter than outdoors or it sits
     // inside a wall whenever the player stands near one. Applied while a
     // facility interior is active.
-    interiorMinDistance: 0.55,
-    interiorCollisionMargin: 0.12,
-    interiorDistance: 2.6,
+    interiorMinDistance: 0.3,
+    interiorCollisionMargin: 0.04,
+    interiorDistance: 7,
     headingFollow: true,
     headingSharpness: 1.45,
     headingMinSpeed: 0.75,
@@ -1941,7 +1942,7 @@ const GCC_FLOW = Object.freeze({
 const FACILITY_CHECKPOINT_MARKER_POINTS = Object.freeze({
     gcc: Object.freeze({
         mccInterior: Object.freeze({ entry: Object.freeze([16.4, 0.12, -119.7]), exit: Object.freeze([7.2, 0.6, 6.3]) }),
-        gppInterior: Object.freeze({ entry: Object.freeze([-90.3, 0.12, -42.3]), exit: Object.freeze([342.4, 0.6, 38.0]) }),
+        gppInterior: Object.freeze({ entry: Object.freeze([-90.3, 0.12, -42.3]), exit: Object.freeze([342.4, 0.12, 38.0]) }),
     }),
     farm: Object.freeze({
         mccInterior: Object.freeze({ entry: Object.freeze([17.1, 0.12, -120.9]), exit: Object.freeze([7.2, 0.6, 6.3]) }),
@@ -2199,6 +2200,7 @@ const facilityCheckpointMarker = new FacilityCheckpointMarker({
     scene,
 });
 const worldStatusIndicators = new WorldStatusIndicatorSystem();
+const navigationArrow = new NavigationArrow({ scene });
 openWorldAutopilot = new OpenWorldAutopilot();
 const journeyObservationTarget = new THREE.Vector3();
 const autopilotEntryTarget = new THREE.Vector3();
@@ -2335,6 +2337,36 @@ function resolveOpenWorldAutopilotTarget() {
         // making the same Enter/Tap prompt available.
         arrivalRadius: 1.75,
     };
+}
+
+function resolveNavigationArrowTarget() {
+    if (
+        !gameShell?.started
+        || !gameShell.settings.showGuidance
+        || interiorTransition?.locked
+    ) return null;
+
+    if (interiorTransition?.state === 'interior') {
+        if (!facilityFlowIsComplete(interiorTransition.activeId)) return null;
+        return getFacilityCheckpointMarkerPoint(interiorTransition.activeId, 'exit');
+    }
+
+    const observation = currentJourneyObservationGate?.position;
+    if (observation) return observation;
+
+    const phase = exteriorSceneFile === SCENES.GCC_MAIN_MAP
+        ? gccFlowPhase
+        : dairyJourneyDirector.phase;
+    const dispatch = phase === GCC_FLOW.TANKER_TRANSIT || phase === JOURNEY.TANKER_TRANSIT
+        ? mccDispatchDirector?.getVehicle?.()
+        : phase === JOURNEY.FLATBED_TRANSIT
+            ? mppDispatchDirector?.getVehicle?.()
+            : phase === GCC_FLOW.OUTBOUND_TRANSIT
+                ? gppOutboundDispatchDirector?.getVehicle?.()
+                : null;
+    if (dispatch?.getWorldPosition) return dispatch.getWorldPosition(new THREE.Vector3());
+
+    return resolveOpenWorldAutopilotTarget()?.position ?? null;
 }
 
 function buildOpenWorldAutopilotRoute(from, target) {
@@ -2911,6 +2943,12 @@ function updateActiveGameplayDirectors(delta, playerPosition) {
         ),
     });
     facilityCheckpointMarker.update(gameShell?.settings.reducedMotion ? 0 : delta, resolveFacilityCheckpointMarker());
+    navigationArrow.update(playerMesh.position, resolveNavigationArrowTarget(), Boolean(
+        gameShell?.started
+        && !gameShell.loading
+        && !gameShell.capturesInput()
+        && !interiorTransition?.locked,
+    ));
 }
 
 function resolveActivePlayerDynamicCollisions(current, previous) {
@@ -3445,6 +3483,7 @@ function disposeCurrentEnvironment() {
     if (outboundProgress) gccOutboundProgress = outboundProgress;
     colliderDebugOverlay.clear();
     openWorldAutopilot?.cancel('environment-change');
+    navigationArrow.update(null, null, false);
     currentJourneyObservationGate = null;
     lastAutopilotArrivalId = null;
     gameShell?.setAutopilot(null);
@@ -3507,9 +3546,9 @@ function disposeCurrentEnvironment() {
 }
 
 function sceneLoadingName(filename) {
-    if (filename === SCENES.OPTIMIZED_MAIN_MAP) return 'the dairy world';
+    if (filename === SCENES.OPTIMIZED_MAIN_MAP) return 'the Milk Process';
     if (filename === SCENES.ORIGINAL_MAIN_MAP) return 'the archived main map';
-    if (filename === SCENES.GCC_MAIN_MAP) return 'the ghee map';
+    if (filename === SCENES.GCC_MAIN_MAP) return 'the Ghee Process';
     return 'the selected map';
 }
 
@@ -4436,6 +4475,7 @@ interiorTransition = new FacilityInteriorTransition({
                 gppInteriorWorkflowDirector?.dispose();
                 gppInteriorWorkflowDirector = new GPPInteriorWorkflowDirector({
                     root: interiorRoot,
+                    hud: createGameShellNarrationHud(gameShell),
                     statusIndicators: worldStatusIndicators,
                     voiceBaseUrl: ASSETS.audio.gppStoryline,
                     getVolume: () => (gameShell?.settings.masterVolume ?? 72) / 100,

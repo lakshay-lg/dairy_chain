@@ -2243,6 +2243,10 @@ export class MPPDispatchDirector {
         return this.truck.getWorldPosition(target);
     }
 
+    getVehicle() {
+        return this.truck?.parent ? this.truck : null;
+    }
+
     coldGateTarget(root) {
         const gate = root.getObjectByName(DC_GATE);
         const returnAnchor = root.getObjectByName(DC_RETURN);

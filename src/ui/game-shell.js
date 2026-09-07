@@ -113,7 +113,7 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
 .game-shell__objective-button {
     width: 100%;
     display: grid;
-    grid-template-columns: 28px minmax(0, 1fr) auto;
+    grid-template-columns: 28px minmax(0, 1fr) auto 16px;
     align-items: center;
     gap: 10px;
     min-height: 58px;
@@ -167,6 +167,16 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
     font-weight: 800;
     white-space: nowrap;
 }
+.game-shell__objective-expand {
+    display: none;
+    color: #8fe8d5;
+    font-size: 26px;
+    line-height: 1;
+    transform: translateY(-9px);
+    transition: transform 120ms ease-out;
+}
+.game-shell__objective[data-expandable='true'] .game-shell__objective-expand { display: block; }
+.game-shell__objective[data-expanded='true'] .game-shell__objective-expand { transform: rotate(180deg) translateY(1px); }
 .game-shell__objective-detail {
     margin: 0;
     padding: 0 13px 11px 50px;
@@ -175,6 +185,33 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
     line-height: 1.42;
 }
 .game-shell__objective[data-expanded='false'] .game-shell__objective-detail { display: none; }
+.game-shell__objective-narration {
+    display: none;
+    gap: 10px;
+    align-items: flex-start;
+    padding: 0 12px 12px 50px;
+}
+.game-shell__objective[data-expanded='true'] .game-shell__objective-narration { display: flex; }
+.game-shell__objective-transcript {
+    min-width: 0;
+    flex: 1;
+    margin: 0;
+    color: #d7eee9;
+    font-size: 11px;
+    line-height: 1.45;
+}
+.game-shell__objective-voice {
+    min-width: 78px;
+    min-height: 38px;
+    padding: 0 9px;
+    border: 1px solid rgba(129, 225, 204, .3);
+    border-radius: 10px;
+    color: #dff8f2;
+    background: #19474a;
+    font-size: 10px;
+    font-weight: 850;
+    cursor: pointer;
+}
 .game-shell__objective-progress {
     height: 4px;
     overflow: hidden;
@@ -555,9 +592,10 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
 
 .game-shell__toast-region {
     position: absolute;
+    top: calc(env(safe-area-inset-top, 0px) + 14px);
     left: 50%;
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 88px);
-    width: min(460px, calc(100vw - 32px));
+    width: min(430px, calc(100vw - 32px));
+    z-index: 2;
     transform: translateX(-50%);
     pointer-events: none;
 }
@@ -618,9 +656,10 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
     .game-shell__title-copy > p:last-child { margin: 14px auto 0; font-size: 14px; }
     .game-shell__title-actions { width: min(440px, 100%); margin: auto; }
     .game-shell__objective { top: calc(env(safe-area-inset-top, 0px) + 72px); width: calc(100vw - 32px); min-width: 0; }
-    .game-shell__objective-button { grid-template-columns: 25px minmax(0, 1fr) auto; min-height: 52px; padding: 7px 9px; gap: 8px; }
+    .game-shell__objective-button { grid-template-columns: 25px minmax(0, 1fr) auto 14px; min-height: 52px; padding: 7px 9px; gap: 8px; }
     .game-shell__objective-icon { width: 25px; height: 25px; font-size: 13px; }
     .game-shell__objective-detail { padding: 0 10px 9px 42px; }
+    .game-shell__objective-narration { padding: 0 10px 10px 42px; }
     .game-shell__autopilot { left:auto;right:calc(env(safe-area-inset-right, 0px) + 18px);bottom:calc(env(safe-area-inset-bottom, 0px) + 35px);width:125px;min-height:48px;padding:2px;transform:none; }
     .game-shell__autopilot-status { display:flex; width:100%; justify-content:center; font-size:10px; white-space:normal; }
     .game-shell__autopilot { width:156px; flex-direction:column; gap:4px; padding:6px; border-radius:22px; }
@@ -638,7 +677,7 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
     .game-shell__tutorial-footer .game-shell__button { min-width: 0; }
     .game-shell__setting-row { gap: 10px; }
     .game-shell__select { width: 100%; }
-    .game-shell__toast-region { bottom: calc(env(safe-area-inset-bottom, 0px) + 268px); }
+    .game-shell__toast-region { top: calc(env(safe-area-inset-top, 0px) + 72px); }
     /* Reward, pause, and map switcher stay in separate Android top-bar slots. */
     body[data-game-shell-mounted='true'] .reward-ui__hud {
         width: 124px;
@@ -692,7 +731,7 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
     .game-shell__completion-mark { width: 52px; height: 52px; margin-bottom: 9px; font-size: 25px; }
     .game-shell__objective { top: calc(env(safe-area-inset-top, 0px) + 10px); width: min(360px, calc(100vw - 260px)); }
     .game-shell__pause-trigger { right:auto;left:calc(env(safe-area-inset-left, 0px) + 150px);transform:none;width:48px;height:48px; }
-    .game-shell__toast-region { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); width: min(420px, calc(100vw - 250px)); }
+    .game-shell__toast-region { top: calc(env(safe-area-inset-top, 0px) + 10px); width: min(420px, calc(100vw - 250px)); }
     .game-shell__autopilot { left:auto;right:calc(env(safe-area-inset-right, 0px) + 104px);bottom:calc(env(safe-area-inset-bottom, 0px) + 10px);width:132px;transform:none; }
 }
 
@@ -840,8 +879,13 @@ export class GameShell {
                         <strong class="game-shell__objective-title" data-shell-objective-title></strong>
                     </span>
                     <span class="game-shell__objective-step" data-shell-objective-step></span>
+                    <span class="game-shell__objective-expand" data-shell-objective-expand aria-hidden="true">⌄</span>
                 </button>
                 <p class="game-shell__objective-detail" data-shell-objective-detail hidden></p>
+                <div class="game-shell__objective-narration" data-shell-objective-narration hidden>
+                    <p class="game-shell__objective-transcript" data-shell-objective-transcript></p>
+                    <button class="game-shell__objective-voice" data-shell-objective-voice type="button"></button>
+                </div>
                 <div class="game-shell__observe" data-shell-observe hidden>
                     <span class="game-shell__observe-label" data-shell-observe-label>Stand in the marked area</span>
                     <span class="game-shell__observe-value" data-shell-observe-value>0%</span>
@@ -1030,6 +1074,10 @@ export class GameShell {
             objectiveTitle: one('[data-shell-objective-title]'),
             objectiveDetail: one('[data-shell-objective-detail]'),
             objectiveStep: one('[data-shell-objective-step]'),
+            objectiveNarration: one('[data-shell-objective-narration]'),
+            objectiveTranscript: one('[data-shell-objective-transcript]'),
+            objectiveVoice: one('[data-shell-objective-voice]'),
+            objectiveExpand: one('[data-shell-objective-expand]'),
             objectiveProgress: one('[data-shell-objective-progress]'),
             observe: one('[data-shell-observe]'),
             observeLabel: one('[data-shell-observe-label]'),
@@ -1095,10 +1143,12 @@ export class GameShell {
             this.showTitle({ canContinue: true });
         });
         on('[data-shell-objective-toggle]', 'click', () => {
+            if (this.refs.objective.dataset.expandable !== 'true') return;
             const expanded = this.refs.objective.dataset.expanded !== 'true';
             this.refs.objective.dataset.expanded = String(expanded);
             this.refs.objectiveToggle.setAttribute('aria-expanded', String(expanded));
         });
+        on('[data-shell-objective-voice]', 'click', () => callSafely(this.objectiveNarration?.onToggle));
         on('[data-shell-autopilot-toggle]', 'click', () => {
             callSafely(this.callbacks.onAutopilotToggle, { ...this.autopilot });
         });
@@ -1437,6 +1487,7 @@ export class GameShell {
         this.refs.objectiveDetail.textContent = value.detail ?? '';
         this.refs.objectiveDetail.hidden = !value.detail;
         this.refs.objectiveStep.textContent = value.step != null && value.total != null ? `${value.step}/${value.total}` : (value.stepLabel ?? '');
+        this.setObjectiveNarration(value.narration ?? null);
         if (value.progress == null) {
             this.refs.objectiveProgress.hidden = true;
         } else {
@@ -1450,9 +1501,25 @@ export class GameShell {
 
     clearObjective() {
         this.refs.objective.hidden = true;
+        this.setObjectiveNarration(null);
         this.setObjectiveDirection(null);
         this.setObservation(null);
         this.setAutopilot(null);
+    }
+
+    setObjectiveNarration(narration = null) {
+        this.objectiveNarration = narration ? { ...narration } : null;
+        const transcript = this.objectiveNarration?.transcript ?? '';
+        const expandable = Boolean(transcript || this.objectiveNarration?.onToggle);
+        this.refs.objective.dataset.expandable = String(expandable);
+        this.refs.objectiveNarration.hidden = !expandable;
+        this.refs.objectiveTranscript.textContent = transcript;
+        this.refs.objectiveVoice.textContent = this.objectiveNarration?.voiceLabel ?? 'Voice';
+        this.refs.objectiveVoice.setAttribute('aria-label', this.objectiveNarration?.voiceLabel ?? 'Toggle voice narration');
+        if (!expandable) {
+            this.refs.objective.dataset.expanded = 'false';
+            this.refs.objectiveToggle.setAttribute('aria-expanded', 'false');
+        }
     }
 
     setObjectiveDirection(direction = null) {
@@ -1685,4 +1752,56 @@ export class GameShell {
 
 export function createGameShell(options = {}) {
     return new GameShell(options);
+}
+
+export function createGameShellNarrationHud(gameShell) {
+    let title = 'Current objective';
+    let toggleVoice = null;
+    let narration = null;
+
+    const render = () => gameShell?.setObjective({
+        eyebrow: 'Ghee Processing Plant',
+        title,
+        narration,
+    });
+
+    return {
+        show(nextTitle) {
+            title = nextTitle ?? title;
+            render();
+        },
+        setAudioToggle(callback) {
+            toggleVoice = callback;
+        },
+        setNarration({ caption = '', state = 'ready' } = {}) {
+            const labels = {
+                blocked: 'Play voice',
+                muted: 'Voice off',
+                playing: 'Voice on',
+                waiting: 'Voice waiting',
+                paused: 'Voice paused',
+                complete: 'Voice complete',
+                ready: 'Voice',
+            };
+            const nextNarration = {
+                transcript: caption,
+                voiceLabel: labels[state] ?? labels.ready,
+                onToggle: () => toggleVoice?.(),
+            };
+            if (
+                narration?.transcript === nextNarration.transcript
+                && narration?.voiceLabel === nextNarration.voiceLabel
+            ) return;
+            narration = nextNarration;
+            render();
+        },
+        hide() {
+            narration = null;
+            gameShell?.clearObjective();
+        },
+        dispose() {
+            this.hide();
+            toggleVoice = null;
+        },
+    };
 }

@@ -357,6 +357,10 @@ export class GPPOutboundDispatchDirector {
         return (position.x - _world.x) ** 2 + (position.z - _world.z) ** 2 <= radius ** 2;
     }
 
+    getVehicle() {
+        return this.vehicle?.parent && this.vehicle.visible && !this.completed ? this.vehicle : null;
+    }
+
     resolvePlayerCollision(current, previous) {
         return resolveCircleMovementXZ(current, previous, this.vehicleObstacles(), PLAYER_RADIUS);
     }

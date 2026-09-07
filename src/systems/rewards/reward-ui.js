@@ -337,9 +337,11 @@ const REWARD_UI_STYLES = `
 .reward-ui__daily-meta { display: block; margin-top: 8px; color: #cce4dd; font-size: 12px; }
 .reward-ui__toasts {
     position: absolute;
-    top: calc(env(safe-area-inset-top, 0px) + 80px);
-    right: calc(env(safe-area-inset-right, 0px) + 18px);
-    width: min(340px, calc(100vw - 36px));
+    top: calc(env(safe-area-inset-top, 0px) + 14px);
+    left: 50%;
+    width: min(430px, calc(100vw - 32px));
+    transform: translateX(-50%);
+    z-index: 1;
     display: grid;
     gap: 9px;
     pointer-events: none;
@@ -368,7 +370,7 @@ const REWARD_UI_STYLES = `
     .reward-ui__drawer-header { padding-top: 18px; }
     .reward-ui__actions { display: grid; grid-template-columns: 1fr; }
     .reward-ui__button { width: 100%; }
-    .reward-ui__toasts { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 18px); }
+    .reward-ui__toasts { top: calc(env(safe-area-inset-top, 0px) + 72px); }
 }
 @media (prefers-reduced-motion: reduce) {
     .reward-ui__drawer, .reward-ui__drawer-scrim, .reward-ui__onboarding, .reward-ui__modal { transition: none; }
