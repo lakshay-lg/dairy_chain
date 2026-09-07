@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs';
 import { mkdir, stat, unlink, writeFile, rename } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { validateNavigation } from '../src/systems/gameplay/npc-navigation.js';
+import { isValidGppVideoLayout } from '../src/config/gpp-video-layout.js';
 import { pathToFileURL } from 'node:url';
 
 const MIME_TYPES = {
@@ -18,6 +19,7 @@ const MIME_TYPES = {
     '.js': 'text/javascript; charset=utf-8',
     '.json': 'application/json; charset=utf-8',
     '.mjs': 'text/javascript; charset=utf-8',
+    '.mp4': 'video/mp4',
     '.png': 'image/png',
 };
 
@@ -84,6 +86,28 @@ export function createStaticServer(rootDirectory = process.cwd()) {
                 try {
                     await writeFile(temporary, JSON.stringify(payload, null, 2) + '\n', 'utf8');
                     await rename(temporary, path.join(directory, 'npc-navigation.json'));
+                } finally {
+                    await unlink(temporary).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+                }
+                return sendJson(response, 200, { saved: true });
+            }
+            if (pathname === '/api/gpp-video-layout') {
+                if (request.method !== 'POST') return sendText(response, 405, 'Method not allowed');
+                if ((request.headers.origin && new URL(request.headers.origin).host !== request.headers.host)
+                    || request.headers['sec-fetch-site'] === 'cross-site'
+                    || !request.headers['content-type']?.startsWith('application/json')) {
+                    return sendText(response, 403, 'Same-origin JSON requests required');
+                }
+                const payload = await readJsonBody(request, 32 * 1024);
+                if (!isValidGppVideoLayout(payload)) {
+                    return sendText(response, 400, 'Invalid GPP video layout');
+                }
+                const directory = path.join(root, 'public', 'assets', 'scene-edits');
+                await mkdir(directory, { recursive: true });
+                const temporary = path.join(directory, `gpp-video-layout-${randomUUID()}.tmp`);
+                try {
+                    await writeFile(temporary, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+                    await rename(temporary, path.join(directory, 'gpp-video-layout.json'));
                 } finally {
                     await unlink(temporary).catch((error) => { if (error.code !== 'ENOENT') throw error; });
                 }

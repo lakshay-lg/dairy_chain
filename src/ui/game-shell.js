@@ -850,6 +850,7 @@ export class GameShell {
         this.canContinue = Boolean(canContinue);
         this.startEnabled = true;
         this.toastTimer = null;
+        this.toastKey = null;
         this.lastFocusedElement = null;
         this.completionCallbacks = null;
         this.confirmationResolve = null;
@@ -1648,8 +1649,19 @@ export class GameShell {
         });
     }
 
-    showToast({ title = '', message = '', tone = 'success', icon = null, duration = 5000, actionLabel = '', onAction = null } = {}) {
+    showToast({
+        title = '',
+        message = '',
+        tone = 'success',
+        icon = null,
+        duration = 5000,
+        actionLabel = '',
+        onAction = null,
+        key = null,
+    } = {}) {
         clearTimeout(this.toastTimer);
+        this.toastTimer = null;
+        this.toastKey = key == null ? null : String(key);
         this.refs.toast.dataset.tone = tone;
         this.refs.toastIcon.textContent = icon ?? (tone === 'error' ? '!' : tone === 'warning' ? '•' : '✓');
         this.refs.toastTitle.textContent = title;
@@ -1660,20 +1672,31 @@ export class GameShell {
         this.refs.toast.hidden = false;
         this.#syncToastVisibility();
         this.refs.toastAction.onclick = actionLabel
-            ? () => { callSafely(onAction); this.hideToast(); }
+            ? () => { callSafely(onAction); this.hideToast(this.toastKey); }
             : null;
-        if (duration > 0) this.toastTimer = setTimeout(() => this.hideToast(), duration);
+        if (duration > 0) {
+            const toastKey = this.toastKey;
+            this.toastTimer = setTimeout(() => this.hideToast(toastKey), duration);
+        }
     }
 
     showRecovery({ title = 'Journey restored', message = 'You are back at the latest safe checkpoint.', actionLabel = '', onAction = null, duration = 7000 } = {}) {
         this.showToast({ title, message, tone: 'success', icon: '↺', actionLabel, onAction, duration });
     }
 
-    hideToast() {
+    isToastVisible(key = null) {
+        return !this.refs.toast.hidden
+            && (key == null || this.toastKey === String(key));
+    }
+
+    hideToast(key = null) {
+        if (key != null && this.toastKey !== String(key)) return false;
         clearTimeout(this.toastTimer);
         this.toastTimer = null;
+        this.toastKey = null;
         this.refs.toast.hidden = true;
         this.refs.toastAction.onclick = null;
+        return true;
     }
 
     showCompletion({

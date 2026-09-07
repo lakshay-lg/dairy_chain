@@ -222,11 +222,35 @@ try {
         return { x, y, hit: document.elementFromPoint(x, y)?.outerHTML.slice(0, 180) };
     });
     await page.touchscreen.touchStart(runBox.x, runBox.y);
-    const runState = await page.evaluate(() => window.__farmTouch.input.run);
     await page.touchscreen.touchEnd();
-    const runReleased = await page.evaluate(() => window.__farmTouch.input.run);
-    assert(runState === true, `RUN should be true while held: ${JSON.stringify(runBox)}`);
-    assert(runReleased === false, 'RUN should release');
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    const runLocked = await page.evaluate(() => ({
+        run: window.__farmTouch.input.run,
+        locked: window.__farmTouch.runLocked,
+        pressed: document.getElementById('mobile-run').getAttribute('aria-pressed'),
+        active: document.getElementById('mobile-run').classList.contains('active'),
+    }));
+    assert(Object.values(runLocked).every((value) => value === true || value === 'true'),
+        `first RUN tap should lock running on: ${JSON.stringify(runLocked)}; ${JSON.stringify(runBox)}`);
+    const suspendedRun = await page.evaluate(() => {
+        window.__farmTouch.setSuspended(true);
+        const paused = { run: window.__farmTouch.input.run, locked: window.__farmTouch.runLocked };
+        window.__farmTouch.setSuspended(false);
+        return { paused, resumed: window.__farmTouch.input.run };
+    });
+    assert(suspendedRun.paused.run === false && suspendedRun.paused.locked === true && suspendedRun.resumed === true,
+        `run lock should pause safely and resume: ${JSON.stringify(suspendedRun)}`);
+    await page.touchscreen.touchStart(runBox.x, runBox.y);
+    await page.touchscreen.touchEnd();
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    const runUnlocked = await page.evaluate(() => ({
+        run: window.__farmTouch.input.run,
+        locked: window.__farmTouch.runLocked,
+        pressed: document.getElementById('mobile-run').getAttribute('aria-pressed'),
+        active: document.getElementById('mobile-run').classList.contains('active'),
+    }));
+    assert(Object.values(runUnlocked).every((value) => value === false || value === 'false'),
+        `second RUN tap should unlock running: ${JSON.stringify(runUnlocked)}`);
 
     // JUMP: one-shot. The running game loop also drains consumeJump() every
     // frame, so spy on the queue instead of racing the loop for the value.

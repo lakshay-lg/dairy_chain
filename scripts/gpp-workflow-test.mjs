@@ -192,6 +192,33 @@ const director = new GPPInteriorWorkflowDirector({
 });
 
 assert.equal(await director.init(), true);
+director.update(1 / 60, new THREE.Vector3(1_000, 0, 1_000));
+const beforePause = director.getDebugState();
+const pausedActorPositions = Object.fromEntries(
+    [...director.actors].map(([id, actor]) => [id, actor.root.position.toArray()]),
+);
+director.narration.audio.currentTime = 3.25;
+director.setPauseReason('gpp-testing-video', true);
+director.setPauseReason('ui-overlay', true);
+for (let frame = 0; frame < 30; frame += 1) {
+    director.update(1 / 60, new THREE.Vector3(1_000, 0, 1_000));
+}
+const duringPause = director.getDebugState();
+assert.equal(duringPause.paused, true);
+assert.deepEqual(duringPause.pauseReasons, ['gpp-testing-video', 'ui-overlay']);
+assert.equal(duringPause.timelineElapsed, beforePause.timelineElapsed, 'paused GPP timeline must not advance');
+assert.deepEqual(
+    Object.fromEntries([...director.actors].map(([id, actor]) => [id, actor.root.position.toArray()])),
+    pausedActorPositions,
+    'paused GPP actors must not move or animate through their sequences',
+);
+assert.equal(director.narration.audio.paused, true, 'observation must pause the GPP voice line');
+assert.equal(director.narration.audio.currentTime, 3.25, 'pausing must retain voice-line position');
+director.setPauseReason('ui-overlay', false);
+assert.equal(director.paused, true, 'clearing one pause reason must preserve the other');
+director.setPauseReason('gpp-testing-video', false);
+assert.equal(director.paused, false);
+assert.equal(director.narration.audio.paused, false, 'voice line must resume after the last reason clears');
 const initialCreamPositions = director.creamCrates.map((crate) => crate.position.clone());
 assert.equal(initialCreamPositions.length, 6);
 initialCreamPositions.forEach((position, index) => {

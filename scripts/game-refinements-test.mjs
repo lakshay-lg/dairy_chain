@@ -66,8 +66,24 @@ try {
         second.showTitle();
         second.showToast({ tone: 'error', message: 'Map load failed', actionLabel: 'Reload game', duration: 0 });
         const recoveryVisible = !second.refs.toast.parentElement.hidden && !second.refs.toastAction.hidden;
+        second.showToast({ key: 'persistent-warning', tone: 'warning', message: 'Keep watching', duration: 0 });
+        const persistentVisible = second.isToastVisible('persistent-warning') && second.toastTimer === null;
+        const wrongKeyPreservesToast = !second.hideToast('another-owner')
+            && second.isToastVisible('persistent-warning');
+        const matchingKeyHidesToast = second.hideToast('persistent-warning') && second.refs.toast.hidden;
         second.destroy();
-        return { direct, hint, toastHiddenInGuide, helpReturnsToGame, helpReturnsToPause, once, recoveryVisible };
+        return {
+            direct,
+            hint,
+            toastHiddenInGuide,
+            helpReturnsToGame,
+            helpReturnsToPause,
+            once,
+            recoveryVisible,
+            persistentVisible,
+            wrongKeyPreservesToast,
+            matchingKeyHidesToast,
+        };
     });
     assert(Object.values(shellState).every(Boolean), JSON.stringify(shellState));
 

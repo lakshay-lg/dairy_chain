@@ -71,12 +71,12 @@ for (const sceneId of Object.values(SCENES)) {
 }
 assert([SCENES.OPTIMIZED_MAIN_MAP, SCENES.GCC_MAIN_MAP].includes(DEFAULT_SCENE),
     'Either supported gameplay map may be the default scene');
-assert.deepEqual(SCENE_SPAWNS[SCENES.OPTIMIZED_MAIN_MAP].lookAtPosition, [39.0, 1.0, -107.6],
+assert.deepEqual(SCENE_SPAWNS[SCENES.OPTIMIZED_MAIN_MAP].lookAtPosition, [22.8, 1.0, -117.6],
     'the optimized main map should use a coordinate-based MCC gate target');
 assert.deepEqual(SCENE_SPAWNS[SCENES.GCC_MAIN_MAP], {
     position: [46.1, 1.1, -91.1],
-    lookAtAnchor: 'MCC_ENTRY_GATE',
-}, 'the GCC map should use the requested MCC-facing spawn');
+    lookAtPosition: [16.46695, 1.57, -120.47045],
+}, 'the Ghee map should use the resolved MCC gate coordinate for spawn facing');
 
 const optimizedMapPath = 'public/assets/models/environments/optimized-main-map.glb';
 const optimizedMapBuffer = fs.readFileSync(optimizedMapPath);

@@ -180,11 +180,16 @@ assert.equal(hiddenA.ok, true);
 assert.equal(hiddenDuplicate.reason, 'already-claimed');
 assert.equal((await rewards.claimHiddenReward(2)).entry.amount, 20);
 await assert.rejects(() => rewards.claimHiddenReward(3), RangeError);
+assert.equal((await rewards.claimHiddenReward(1, { map: 'ghee' }, REWARD_TYPES.GHEE_HIDDEN)).entry.amount, 20);
+assert.equal((await rewards.claimHiddenReward(2, { map: 'ghee' }, REWARD_TYPES.GHEE_HIDDEN)).entry.amount, 20);
 
 const expectedProcessAmounts = new Map([
     [REWARD_TYPES.FARM, 75],
     [REWARD_TYPES.MCC, 100],
+    [REWARD_TYPES.GHEE_MCC, 100],
     [REWARD_TYPES.MPP, 150],
+    [REWARD_TYPES.GPP, 150],
+    [REWARD_TYPES.GPP_VIDEO, 50],
     [REWARD_TYPES.DC, 125],
     [REWARD_TYPES.DELIVERY, 150],
 ]);
@@ -193,12 +198,12 @@ for (const [type, amount] of expectedProcessAmounts) {
     assert.equal(claim.entry.amount, amount);
     assert.equal((await rewards.claimProcessReward(type)).reason, 'already-claimed');
 }
-assert.equal(rewards.getBalance(), 650);
+assert.equal(rewards.getBalance(), 990);
 
 const guestBeforeMerge = rewards.getActiveAccount().id;
 const login = await rewards.loginWithContact('rewards@example.com');
-assert.equal(login.mergedEntryCount, 8);
-assert.equal(login.balance, 650);
+assert.equal(login.mergedEntryCount, 13);
+assert.equal(login.balance, 990);
 assert.equal(rewards.getActiveAccount().kind, 'profile');
 const mergedSnapshot = rewards.getSnapshot();
 assert.equal(mergedSnapshot.consumedGuestIds[guestBeforeMerge].profileId, login.identity.id);
@@ -219,13 +224,13 @@ const accountCountBeforeEmptyLogins = Object.keys(emptyGuestSnapshot.accounts).l
 const consumedCountBeforeEmptyLogins = Object.keys(emptyGuestSnapshot.consumedGuestIds).length;
 for (let attempt = 0; attempt < 3; attempt += 1) {
     await rewards.loginWithContact('rewards@example.com');
-    assert.equal(rewards.getBalance(), 650, 'an empty replacement guest must not duplicate rewards');
+    assert.equal(rewards.getBalance(), 990, 'an empty replacement guest must not duplicate rewards');
     if (attempt < 2) {
         await rewards.logout();
         await rewards.continueAsGuest();
     }
 }
-assert.equal(rewards.getBalance(), 650, 'an empty replacement guest must not duplicate rewards');
+assert.equal(rewards.getBalance(), 990, 'an empty replacement guest must not duplicate rewards');
 const afterEmptyLogins = rewards.getSnapshot();
 assert.equal(afterEmptyLogins.guestId, emptyGuestId, 'empty contact logins must reuse the waiting guest');
 assert.equal(Object.keys(afterEmptyLogins.accounts).length, accountCountBeforeEmptyLogins);
@@ -247,7 +252,7 @@ const restored = new RewardService({
     clock,
 });
 await restored.initialize();
-assert.equal(restored.getBalance(), 665);
+assert.equal(restored.getBalance(), 1005);
 assert.throws(() => {
     restored.getSnapshot().accounts = {};
 }, TypeError, 'public reward state must be immutable');

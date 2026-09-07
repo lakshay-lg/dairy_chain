@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 export const HIDDEN_COLLECTIBLE_COUNT = 2;
 export const ORIGINAL_EXTERIOR_REWARD_ZONE_VERSION = 'original-exterior-rewards-v1';
+export const GHEE_EXTERIOR_REWARD_ZONE_VERSION = 'ghee-exterior-rewards-v1';
 
 /**
  * Reviewed path-adjacent regions for the original exterior map. Integrators
@@ -16,6 +17,16 @@ export const DEFAULT_ORIGINAL_EXTERIOR_REWARD_ZONES = Object.freeze([
     Object.freeze({ id: 'mcc-yard-edge', shape: 'circle', x: 30, y: 0, z: -102, radius: 10 }),
     Object.freeze({ id: 'mpp-yard-edge', shape: 'circle', x: -104, y: 0, z: 42, radius: 11 }),
     Object.freeze({ id: 'cold-store-yard-edge', shape: 'circle', x: -225, y: 0, z: -119, radius: 11 }),
+]);
+
+// Walkable, route-adjacent pockets between the embedded MCC and GPP. Runtime
+// ground sampling and capsule checks remain authoritative if the map is edited.
+export const DEFAULT_GHEE_EXTERIOR_REWARD_ZONES = Object.freeze([
+    Object.freeze({ id: 'mcc-departure-road', shape: 'circle', x: 8, y: 0, z: -103, radius: 7 }),
+    Object.freeze({ id: 'east-route-verge', shape: 'circle', x: -13, y: 0, z: -91, radius: 7 }),
+    Object.freeze({ id: 'central-route-verge', shape: 'circle', x: -36, y: 0, z: -75, radius: 7 }),
+    Object.freeze({ id: 'gpp-approach-road', shape: 'circle', x: -62, y: 0, z: -61, radius: 7 }),
+    Object.freeze({ id: 'gpp-yard-edge', shape: 'circle', x: -96, y: 0, z: -61, radius: 7 }),
 ]);
 
 const PROMPT_STYLE_ID = 'hidden-reward-prompt-styles';

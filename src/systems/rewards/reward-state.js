@@ -1,4 +1,5 @@
 import {
+    HIDDEN_REWARD_TYPES,
     MAX_HIDDEN_REWARDS_PER_DAY,
     REWARD_AMOUNTS,
     REWARD_SCHEMA_VERSION,
@@ -10,6 +11,7 @@ import { sanitizeLocationVerdict } from './reward-location.js';
 import { getDailyReward, isDayKey } from './reward-time.js';
 
 const KNOWN_REWARD_TYPES = new Set(Object.values(REWARD_TYPES));
+const HIDDEN_TYPES = new Set(HIDDEN_REWARD_TYPES);
 const SAFE_ID_PATTERN = /^(?:guest|profile|installation):[a-zA-Z0-9-]{8,128}$/;
 
 export class UnsupportedRewardSchemaError extends Error {
@@ -76,7 +78,7 @@ function sanitizeLedgerEntry(value) {
         multiplier <= 0 || multiplier > 100
     ) return null;
     const canonicalPrefix = `reward:v1:${value.type}:${dayKey}`;
-    if (value.type === REWARD_TYPES.HIDDEN) {
+    if (HIDDEN_TYPES.has(value.type)) {
         const slot = Math.trunc(Number(metadata.slot));
         if (
             slot < 1 || slot > MAX_HIDDEN_REWARDS_PER_DAY ||

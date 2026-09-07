@@ -54,11 +54,21 @@ try {
     { timeout: 60_000 });
     await page.waitForFunction(() => window.__gameShell?.startEnabled === true, { timeout: 60_000 });
     await page.waitForFunction(() => window.__gameShell?.started && !window.__gameShell.loading);
+    await page.waitForFunction(() =>
+        window.getRewardState?.()?.activeMapId?.includes('ghee-main-map.glb') &&
+        window.getRewardState()?.hidden?.placementCount === 2,
+    { timeout: 60_000 });
     await page.click('.reward-ui__hud');
     await page.waitForFunction(() =>
         document.querySelector('.reward-ui')?.dataset.drawerOpen === 'true' &&
         document.querySelector('[data-reward-drawer-claim]')?.hidden === false,
     { timeout: 10_000 });
+    const gheeRewardLabels = await page.$$eval(
+        '.reward-ui__progress-copy strong',
+        (nodes) => nodes.map((node) => node.textContent),
+    );
+    assert(gheeRewardLabels.some((label) => label.includes('GPP')), 'Ghee map must show GPP rewards');
+    assert(!gheeRewardLabels.some((label) => label.includes('MPP')), 'Ghee map must hide Milk-map MPP rewards');
     await page.evaluate(() => document.querySelector('[data-reward-drawer-claim]')?.click());
     await page.waitForFunction(() =>
         window.getRewardState?.()?.today?.daily?.status === 'already-claimed' &&
@@ -77,6 +87,12 @@ try {
     await page.waitForFunction(() => window.getRewardState?.()?.hidden?.placementCount === 2, {
         timeout: 60_000,
     });
+    const milkRewardLabels = await page.$$eval(
+        '.reward-ui__progress-copy strong',
+        (nodes) => nodes.map((node) => node.textContent),
+    );
+    assert(milkRewardLabels.some((label) => label.includes('MPP')), 'Milk map must show MPP rewards');
+    assert(!milkRewardLabels.some((label) => label.includes('GPP')), 'Milk map must hide GPP rewards');
     await page.evaluate(() => {
         window.dispatchEvent(new KeyboardEvent('keydown', {
             key: 'G',

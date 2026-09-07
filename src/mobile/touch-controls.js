@@ -22,6 +22,7 @@ export function createTouchControls(callbacks = {}) {
     let itemMode = false;
     let debugActive = false;
     let suspended = false;
+    let runLocked = false;
 
     const root = document.createElement('div');
     root.id = 'mobile-ui';
@@ -36,7 +37,7 @@ export function createTouchControls(callbacks = {}) {
     moveZone.appendChild(joystick);
     root.appendChild(moveZone);
 
-    // --- Action buttons (RUN held, JUMP one-shot) ---
+    // --- Action buttons (RUN toggle, JUMP one-shot) ---
     const actions = document.createElement('div');
     actions.id = 'mobile-actions';
 
@@ -51,6 +52,8 @@ export function createTouchControls(callbacks = {}) {
 
     const jumpBtn = makeButton('mobile-jump', 'JUMP');
     const runBtn = makeButton('mobile-run', 'RUN');
+    runBtn.setAttribute('aria-label', 'Lock running on');
+    runBtn.setAttribute('aria-pressed', 'false');
     actions.appendChild(jumpBtn);
     root.appendChild(actions);
     // RUN belongs to the movement cluster. Keeping it directly above the
@@ -134,13 +137,16 @@ export function createTouchControls(callbacks = {}) {
     moveZone.addEventListener('pointerup', endHandler);
     moveZone.addEventListener('pointercancel', endHandler);
 
-    // RUN: active while held.
-    const runDown = (e) => { input.run = true; runBtn.classList.add('active'); try { runBtn.setPointerCapture(e.pointerId); } catch (_) {} e.preventDefault(); };
-    const runUp = () => { input.run = false; runBtn.classList.remove('active'); };
-    runBtn.addEventListener('pointerdown', runDown);
-    runBtn.addEventListener('pointerup', runUp);
-    runBtn.addEventListener('pointercancel', runUp);
-    runBtn.addEventListener('pointerleave', runUp);
+    // RUN: first activation locks sprinting on; the next turns it off. Using a
+    // click keeps touch, mouse, keyboard, and assistive activation equivalent.
+    const setRunLocked = (active) => {
+        runLocked = Boolean(active);
+        input.run = runLocked && !suspended && !(debugActive && itemMode);
+        runBtn.classList.toggle('active', runLocked);
+        runBtn.setAttribute('aria-pressed', String(runLocked));
+        runBtn.setAttribute('aria-label', runLocked ? 'Unlock running' : 'Lock running on');
+    };
+    runBtn.addEventListener('click', () => setRunLocked(!runLocked));
 
     // JUMP: one-shot per press.
     jumpBtn.addEventListener('pointerdown', (e) => { jumpQueued = true; jumpBtn.classList.add('active'); e.preventDefault(); });
@@ -157,9 +163,8 @@ export function createTouchControls(callbacks = {}) {
         moveZone.style.display = controlsHidden ? 'none' : 'block';
         actions.style.display = controlsHidden ? 'none' : 'flex';
         runBtn.style.display = controlsHidden ? 'none' : 'flex';
+        input.run = runLocked && !controlsHidden;
         if (controlsHidden) {
-            input.run = false;
-            runBtn.classList.remove('active');
             resetStick();
         }
     };
@@ -187,8 +192,10 @@ export function createTouchControls(callbacks = {}) {
         },
         get itemMode() { return itemMode; },
         get suspended() { return suspended; },
+        get runLocked() { return runLocked; },
         root, moveZone,
         destroy() {
+            setRunLocked(false);
             resetStick();
             root.remove();
         },

@@ -13,9 +13,13 @@ import { RewardUI } from './reward-ui.js';
 
 const PROCESS_LABELS = Object.freeze({
     [REWARD_TYPES.HIDDEN]: 'Hidden discovery',
+    [REWARD_TYPES.GHEE_HIDDEN]: 'Ghee-map discovery',
     [REWARD_TYPES.FARM]: 'Farm exploration',
     [REWARD_TYPES.MCC]: 'MCC process',
+    [REWARD_TYPES.GHEE_MCC]: 'Ghee-map MCC process',
     [REWARD_TYPES.MPP]: 'MPP packaging',
+    [REWARD_TYPES.GPP]: 'Ghee processing',
+    [REWARD_TYPES.GPP_VIDEO]: 'GPP testing video',
     [REWARD_TYPES.DC]: 'DC fulfilment',
     [REWARD_TYPES.DELIVERY]: 'City delivery',
 });
@@ -68,6 +72,7 @@ export class RewardExperience {
     constructor({
         boundaryUrl,
         originalMapId,
+        gheeMapId = null,
         storage = globalThis.localStorage,
         cryptoApi = globalThis.crypto,
         fetchApi = globalThis.fetch?.bind(globalThis),
@@ -82,6 +87,8 @@ export class RewardExperience {
         }
         this.boundaryUrl = boundaryUrl;
         this.originalMapId = originalMapId;
+        this.gheeMapId = gheeMapId;
+        this.activeMapId = originalMapId;
         this.fetchApi = fetchApi;
         this.geolocation = geolocation;
         this.clock = clock;
@@ -92,6 +99,7 @@ export class RewardExperience {
         this.farm = new FarmRewardTracker();
         this.hidden = null;
         this.hiddenPromptState = null;
+        this.hiddenRewardType = REWARD_TYPES.HIDDEN;
         this.lastHiddenContextKey = null;
         this.mapContext = null;
         this.boundary = null;
@@ -310,15 +318,18 @@ export class RewardExperience {
     }
 
     handleFacilityExit(facilityId, evidence = {}) {
+        const gheeMap = this.activeMapId === this.gheeMapId;
         const completion = {
             mccInterior: Number(evidence.completedCycles) >= 1,
             mppInterior: evidence.packagingComplete === true && Number(evidence.completedCrates) >= 10,
+            gppInterior: evidence.workflowComplete === true,
             coldStorageInterior: Number(evidence.completedWorkerCount) >= 4 &&
                 Number(evidence.completedDeliveryCycles) >= 1,
         }[facilityId];
         const type = {
-            mccInterior: REWARD_TYPES.MCC,
+            mccInterior: gheeMap ? REWARD_TYPES.GHEE_MCC : REWARD_TYPES.MCC,
             mppInterior: REWARD_TYPES.MPP,
+            gppInterior: REWARD_TYPES.GPP,
             coldStorageInterior: REWARD_TYPES.DC,
         }[facilityId];
         if (completion && type) {
@@ -331,6 +342,11 @@ export class RewardExperience {
             });
         }
         return Boolean(completion);
+    }
+
+    claimGppVideo(metadata = {}) {
+        if (this.activeMapId !== this.gheeMapId) return Promise.resolve(false);
+        return this.claimProcess(REWARD_TYPES.GPP_VIDEO, metadata);
     }
 
     async handleCityArrival(endpoint, actorPosition, playerPosition) {
@@ -365,9 +381,21 @@ export class RewardExperience {
             isEligibilityCurrent(this.service.getSnapshot()?.eligibility, this.clock()));
     }
 
-    attachOriginalMap({
+    setActiveMap(mapId) {
+        const next = String(mapId ?? '');
+        if (!next || next === this.activeMapId) return this.activeMapId;
+        this.activeMapId = next;
+        this.liveEvidence = {};
+        this.lastUiFingerprint = null;
+        this.syncUi();
+        return this.activeMapId;
+    }
+
+    attachMap({
         root,
         mapId = this.originalMapId,
+        hiddenRewardType = REWARD_TYPES.HIDDEN,
+        placementVersion,
         sampleGround,
         validateCandidate = null,
         placementZones = null,
@@ -375,10 +403,13 @@ export class RewardExperience {
     } = {}) {
         this.detachMap();
         if (!root) return;
+        this.setActiveMap(mapId);
+        this.hiddenRewardType = hiddenRewardType;
         this.mapContext = { root, mapId, sampleGround, validateCandidate, placementZones, avoidanceZones };
         this.hidden = new HiddenCollectibleManager({
             root,
-            allowedMapId: this.originalMapId,
+            allowedMapId: mapId,
+            placementVersion,
             sampleGround,
             validateCandidate,
             placementZones: placementZones ?? undefined,
@@ -392,6 +423,10 @@ export class RewardExperience {
         this.refreshHiddenContext();
     }
 
+    attachOriginalMap(options = {}) {
+        return this.attachMap({ ...options, hiddenRewardType: REWARD_TYPES.HIDDEN });
+    }
+
     detachMap() {
         this.hidden?.dispose();
         this.hidden = null;
@@ -400,9 +435,9 @@ export class RewardExperience {
         this.setHiddenPrompt(null);
     }
 
-    claimedHiddenSlots(account, dayKey) {
+    claimedHiddenSlots(account, dayKey, type = this.hiddenRewardType) {
         return (account?.ledger ?? [])
-            .filter((entry) => entry.type === REWARD_TYPES.HIDDEN && entry.dayKey === dayKey)
+            .filter((entry) => entry.type === type && entry.dayKey === dayKey)
             .map((entry) => Number(entry.metadata?.slot))
             .filter((slot) => slot === 1 || slot === 2);
     }
@@ -414,7 +449,7 @@ export class RewardExperience {
         const account = this.service.getActiveAccount();
         const dayKey = getDelhiDayKey(this.clock());
         const eligible = this.canEarn();
-        const claimedIds = this.claimedHiddenSlots(account, dayKey);
+        const claimedIds = this.claimedHiddenSlots(account, dayKey, this.hiddenRewardType);
         const contextKey = [
             account?.id ?? snapshot?.installationId ?? 'anonymous',
             dayKey,
@@ -442,13 +477,15 @@ export class RewardExperience {
         }
         if (detail.userId !== this.service.getActiveAccount()?.id) return false;
         const slot = Number(detail.slot ?? detail.id);
-        const key = `hidden:${slot}`;
+        const type = this.hiddenRewardType;
+        const key = `hidden:${type}:${slot}`;
         if (this.pendingClaims.has(key)) return false;
         this.pendingClaims.add(key);
         try {
             const result = await this.service.claimHiddenReward(slot, {
                 placementId: String(detail.id ?? `slot-${slot}`),
-            });
+                mapId: this.activeMapId,
+            }, type);
             if (result.ok) rewardToast(this.ui, result.entry, 'Hidden reward found');
             this.syncUi();
             return result.ok || result.reason === 'already-claimed';
@@ -509,6 +546,45 @@ export class RewardExperience {
         const mppCrates = Number(this.liveEvidence.mpp?.completedCrates) || 0;
         const dcWorkers = Number(this.liveEvidence.dc?.completedWorkerCount) || 0;
         const dcOrders = Number((this.liveEvidence.dc?.completedDeliveryCycles || 0) >= 1);
+        if (this.activeMapId === this.gheeMapId) {
+            const hiddenType = REWARD_TYPES.GHEE_HIDDEN;
+            const hiddenClaimed = Number(today.hiddenClaimedByType?.[hiddenType]) || 0;
+            const gppState = this.liveEvidence.gpp ?? {};
+            const videoState = this.liveEvidence.gppVideo ?? {};
+            const videoDuration = Number(videoState.duration) || 0;
+            const videoProgress = videoState.completed
+                ? 100
+                : videoDuration > 0
+                    ? Math.min(100, Math.round((Number(videoState.currentTime) || 0) / videoDuration * 100))
+                    : 0;
+            return [
+                {
+                    id: hiddenType, label: 'Hidden discoveries', coins: REWARD_AMOUNTS[hiddenType] * 2,
+                    current: hiddenClaimed, target: 2, complete: hiddenClaimed >= 2,
+                    detail: `${hiddenClaimed}/2 found today`,
+                },
+                {
+                    id: REWARD_TYPES.GHEE_MCC, label: 'Complete MCC flow', coins: REWARD_AMOUNTS[REWARD_TYPES.GHEE_MCC],
+                    current: complete(REWARD_TYPES.GHEE_MCC) ? 1 : Math.min(1, mccCycles), target: 1,
+                    complete: complete(REWARD_TYPES.GHEE_MCC),
+                    detail: complete(REWARD_TYPES.GHEE_MCC) ? 'Claimed today' : 'Complete a cycle and exit MCC',
+                },
+                {
+                    id: REWARD_TYPES.GPP, label: 'Complete GPP flow', coins: REWARD_AMOUNTS[REWARD_TYPES.GPP],
+                    current: complete(REWARD_TYPES.GPP) ? 1 : Number(Boolean(gppState.workflowComplete)), target: 1,
+                    complete: complete(REWARD_TYPES.GPP),
+                    detail: complete(REWARD_TYPES.GPP)
+                        ? 'Claimed today'
+                        : gppState.workflowComplete ? 'Exit GPP to redeem' : 'Complete the narrated GPP process',
+                },
+                {
+                    id: REWARD_TYPES.GPP_VIDEO, label: 'Watch GPP testing video', coins: REWARD_AMOUNTS[REWARD_TYPES.GPP_VIDEO],
+                    current: complete(REWARD_TYPES.GPP_VIDEO) ? 100 : videoProgress, target: 100,
+                    complete: complete(REWARD_TYPES.GPP_VIDEO),
+                    detail: complete(REWARD_TYPES.GPP_VIDEO) ? 'Claimed today' : `${videoProgress}% watched`,
+                },
+            ];
+        }
         return [
             {
                 id: REWARD_TYPES.HIDDEN, label: 'Hidden discoveries', coins: REWARD_AMOUNTS[REWARD_TYPES.HIDDEN] * 2,
@@ -591,6 +667,8 @@ export class RewardExperience {
             hidden: this.hidden?.getDebugState() ?? null,
             ui: this.ui?.getDebugState() ?? null,
             pendingClaims: [...this.pendingClaims],
+            activeMapId: this.activeMapId,
+            hiddenRewardType: this.hiddenRewardType,
         };
     }
 

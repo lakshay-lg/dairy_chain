@@ -1,4 +1,5 @@
 import {
+    HIDDEN_REWARD_TYPES,
     MAX_HIDDEN_REWARDS_PER_DAY,
     PROCESS_REWARD_TYPES,
     REWARD_AMOUNTS,
@@ -21,6 +22,7 @@ import {
 } from './reward-time.js';
 
 const PROCESS_TYPES = new Set(PROCESS_REWARD_TYPES);
+const HIDDEN_TYPES = new Set(HIDDEN_REWARD_TYPES);
 
 function timestamp(value) {
     const date = new Date(value);
@@ -369,12 +371,13 @@ export class RewardService {
         });
     }
 
-    async claimHiddenReward(slot, metadata = {}) {
+    async claimHiddenReward(slot, metadata = {}, type = REWARD_TYPES.HIDDEN) {
         const normalizedSlot = Math.trunc(Number(slot));
         if (normalizedSlot < 1 || normalizedSlot > MAX_HIDDEN_REWARDS_PER_DAY) {
             throw new RangeError(`Hidden reward slot must be 1-${MAX_HIDDEN_REWARDS_PER_DAY}.`);
         }
-        return this.claimFixedReward(REWARD_TYPES.HIDDEN, {
+        if (!HIDDEN_TYPES.has(type)) throw new TypeError(`Unsupported hidden reward: ${type}`);
+        return this.claimFixedReward(type, {
             claimSuffix: `:${normalizedSlot}`,
             metadata: { ...metadata, slot: normalizedSlot },
         });
@@ -430,6 +433,10 @@ export class RewardService {
             daily: { ...progression, preview: dailyPreview },
             claimedTypes: [...new Set(todaysEntries.map((entry) => entry.type))],
             hiddenClaimed: todaysEntries.filter((entry) => entry.type === REWARD_TYPES.HIDDEN).length,
+            hiddenClaimedByType: Object.fromEntries(HIDDEN_REWARD_TYPES.map((type) => [
+                type,
+                todaysEntries.filter((entry) => entry.type === type).length,
+            ])),
             balance: calculateLedgerBalance(account),
         });
     }

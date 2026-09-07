@@ -8,6 +8,9 @@ export const ASSETS = Object.freeze({
     audio: Object.freeze({
         gppStoryline: `${ASSET_ROOT}/audio/gpp-storyline`,
     }),
+    video: Object.freeze({
+        gppTesting: `${ASSET_ROOT}/video/ghee-testing-kit.mp4`,
+    }),
     models: Object.freeze({
         characters: Object.freeze({
             humanoidMale: `${ASSET_ROOT}/models/characters/planar_male_base_rigged.glb`,
@@ -666,7 +669,7 @@ export const SCENE_SPAWNS = Object.freeze({
     // Start on the eastern GCC road looking back toward the MCC entrance.
     [SCENES.GCC_MAIN_MAP]: Object.freeze({
         position: Object.freeze([46.1, 1.1, -91.1]),
-        lookAtAnchor: 'MCC_ENTRY_GATE',
+        lookAtPosition: Object.freeze([16.46695, 1.57, -120.47045]),
     }),
     [SCENES.OPTIMIZED_MAIN_MAP]: Object.freeze({
         position: Object.freeze([48.4, 1.1, -123.5]),

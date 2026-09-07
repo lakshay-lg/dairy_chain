@@ -94,6 +94,7 @@ import {
 } from './systems/gameplay/mcc-dispatch.js';
 import { GPPOutboundDispatchDirector } from './systems/gameplay/gpp-outbound-dispatch.js';
 import { GPPInteriorWorkflowDirector } from './systems/gameplay/gpp-workflow.js';
+import { GPPTestingVideoSystem } from './systems/gameplay/gpp-testing-video.js';
 import { DCExteriorWorkflowDirector, DCInteriorWorkflowDirector } from './systems/gameplay/dc-workflow.js';
 import {
     MPPDispatchDirector,
@@ -110,6 +111,11 @@ import { JourneyObservationMarker } from './systems/gameplay/journey-observation
 import { FacilityCheckpointMarker } from './systems/gameplay/facility-checkpoint-marker.js';
 import { buildRoadVehicleRoute } from './systems/gameplay/road-vehicle-route.js';
 import { RewardExperience } from './systems/rewards/reward-experience.js';
+import { REWARD_TYPES } from './systems/rewards/reward-config.js';
+import {
+    DEFAULT_GHEE_EXTERIOR_REWARD_ZONES,
+    GHEE_EXTERIOR_REWARD_ZONE_VERSION,
+} from './systems/rewards/hidden-collectibles.js';
 
 // Apply project-authored navigation before any workflow creates its anchors or routes.
 try { await loadProjectNavigation(); }
@@ -431,6 +437,12 @@ function capturesGameplayInput() {
     return Boolean(gameShell?.capturesInput() || capturesNonShellGameplayInput());
 }
 
+function syncGppWorkflowPauseReasons(captured = capturesGameplayInput()) {
+    gppInteriorWorkflowDirector?.setPauseReason('ui-overlay', Boolean(captured));
+    gppInteriorWorkflowDirector?.setPauseReason('document-hidden', Boolean(document.hidden));
+    gppInteriorWorkflowDirector?.setPauseReason('npc-navigation', Boolean(npcNavigationEditor?.paused));
+}
+
 function isEditingText(target) {
     return Boolean(target?.isContentEditable || target?.closest?.('input, textarea, select'));
 }
@@ -438,8 +450,7 @@ function isEditingText(target) {
 function syncGameplayInputAvailability() {
     gameShell?.setExternalOverlayActive(capturesNonShellGameplayInput());
     const captured = capturesGameplayInput();
-    // Pause audio immediately: hidden tabs can stop rendering before the next frame.
-    gppInteriorWorkflowDirector?.narration?.setPaused(captured || document.hidden || Boolean(npcNavigationEditor?.paused));
+    syncGppWorkflowPauseReasons(captured);
     if (captured) {
         clearGameplayInput();
         if (openWorldAutopilot?.active) {
@@ -809,7 +820,11 @@ function refreshRewardDebugSettings() {
         : state?.activeAccount?.kind ?? 'none';
     rewardDebugSettings.day = state?.today?.dayKey ?? '—';
     rewardDebugSettings.balance = state?.today?.balance ?? 0;
-    rewardDebugSettings.hidden = `${state?.today?.hiddenClaimed ?? 0} / 2`;
+    const hiddenType = state?.hiddenRewardType ?? REWARD_TYPES.HIDDEN;
+    const hiddenClaimed = state?.today?.hiddenClaimedByType?.[hiddenType]
+        ?? state?.today?.hiddenClaimed
+        ?? 0;
+    rewardDebugSettings.hidden = `${hiddenClaimed} / 2`;
 }
 const billboardDebugSettings = Object.fromEntries(
     ALL_BILLBOARD_DEFINITIONS.map((definition) => {
@@ -834,6 +849,84 @@ const billboardAudioDebugSettings = {
     farDistance: 18,
     volumeLevel: 72,
 };
+const gppVideoLayoutSettings = {
+    screenX: 357.1,
+    screenY: 0.8,
+    screenZ: -6,
+    yawDegrees: -90,
+    panelHeight: 15.5,
+    bottomClearance: 0.8,
+    observationX: 334,
+    observationY: 0,
+    observationZ: -6.9,
+    observationRadius: 1.5,
+    saveStatus: 'Enter GPP to edit',
+};
+
+function syncGppVideoLayoutSettings(layout) {
+    if (!layout) return;
+    [
+        gppVideoLayoutSettings.screenX,
+        gppVideoLayoutSettings.screenY,
+        gppVideoLayoutSettings.screenZ,
+    ] = layout.screen.position;
+    gppVideoLayoutSettings.yawDegrees = layout.screen.yawDegrees;
+    gppVideoLayoutSettings.panelHeight = layout.screen.height;
+    gppVideoLayoutSettings.bottomClearance = layout.screen.bottomClearance;
+    [
+        gppVideoLayoutSettings.observationX,
+        gppVideoLayoutSettings.observationY,
+        gppVideoLayoutSettings.observationZ,
+    ] = layout.observation.position;
+    gppVideoLayoutSettings.observationRadius = layout.observation.radius;
+}
+
+function applyGppVideoLayoutSettings() {
+    if (!gppTestingVideoSystem) {
+        gppVideoLayoutSettings.saveStatus = 'Enter GPP to edit';
+        return false;
+    }
+    gppTestingVideoSystem.applyLayout({
+        version: 1,
+        screen: {
+            position: [
+                gppVideoLayoutSettings.screenX,
+                gppVideoLayoutSettings.screenY,
+                gppVideoLayoutSettings.screenZ,
+            ],
+            yawDegrees: gppVideoLayoutSettings.yawDegrees,
+            height: gppVideoLayoutSettings.panelHeight,
+            bottomClearance: gppVideoLayoutSettings.bottomClearance,
+        },
+        observation: {
+            position: [
+                gppVideoLayoutSettings.observationX,
+                gppVideoLayoutSettings.observationY,
+                gppVideoLayoutSettings.observationZ,
+            ],
+            radius: gppVideoLayoutSettings.observationRadius,
+        },
+    });
+    gppVideoLayoutSettings.saveStatus = 'Unsaved edits';
+    return true;
+}
+
+async function saveGppVideoLayout() {
+    if (!gppTestingVideoSystem) {
+        gppVideoLayoutSettings.saveStatus = 'Enter GPP to save';
+        return false;
+    }
+    applyGppVideoLayoutSettings();
+    gppVideoLayoutSettings.saveStatus = 'Saving…';
+    try {
+        await gppTestingVideoSystem.saveLayout();
+        gppVideoLayoutSettings.saveStatus = 'Saved to project';
+        return true;
+    } catch (error) {
+        gppVideoLayoutSettings.saveStatus = `Save failed: ${error.message}`;
+        return false;
+    }
+}
 
 function refreshColliderDebugSettings(state = colliderDebugOverlay.getState()) {
     colliderDebugSettings.outlined = state.count;
@@ -1177,6 +1270,41 @@ function toggleDebugMode() {
                 if (sizeController.disable) sizeController.disable();
                 if (playbackController.disable) playbackController.disable();
             }
+
+            const gppVideoFolder = gui.addFolder('GPP Testing Video Layout');
+            for (const [property, label, minimum, maximum, step] of [
+                ['screenX', 'Screen X', -500, 500, 0.1],
+                ['screenY', 'Screen Y', -10, 30, 0.1],
+                ['screenZ', 'Screen Z', -200, 200, 0.1],
+                ['yawDegrees', 'Screen Yaw', -180, 180, 1],
+                ['panelHeight', 'Panel Height', 1, 20, 0.1],
+                ['bottomClearance', 'Bottom Clearance', 0, 10, 0.1],
+                ['observationX', 'Observe X', -500, 500, 0.1],
+                ['observationY', 'Observe Y', -10, 30, 0.1],
+                ['observationZ', 'Observe Z', -200, 200, 0.1],
+                ['observationRadius', 'Observe Radius', 0.5, 10, 0.1],
+            ]) {
+                gppVideoFolder.add(gppVideoLayoutSettings, property, minimum, maximum, step)
+                    .name(label)
+                    .listen()
+                    .onChange(applyGppVideoLayoutSettings);
+            }
+            gppVideoFolder.add({ reset: () => {
+                if (!gppTestingVideoSystem) {
+                    gppVideoLayoutSettings.saveStatus = 'Enter GPP to reset';
+                    return;
+                }
+                syncGppVideoLayoutSettings(gppTestingVideoSystem.resetLayout());
+                gppVideoLayoutSettings.saveStatus = 'Defaults restored · unsaved';
+            } }, 'reset').name('Reset Layout');
+            gppVideoFolder.add({ save: () => void saveGppVideoLayout() }, 'save')
+                .name('Save Layout to Project');
+            const gppVideoSaveController = gppVideoFolder
+                .add(gppVideoLayoutSettings, 'saveStatus')
+                .name('Save Status')
+                .listen();
+            if (gppVideoSaveController.disable) gppVideoSaveController.disable();
+            gppVideoFolder.close();
 
             const editorFolder = gui.addFolder('World, Road & River Editor');
             sceneEditor?.installGui(editorFolder);
@@ -1916,6 +2044,8 @@ const mapTankerProgress = new Map();
 let gccOutboundProgress = null;
 let gppOutboundDispatchDirector = null;
 let gppInteriorWorkflowDirector = null;
+let gppTestingVideoSystem = null;
+const GPP_VIDEO_WARNING_TOAST_KEY = 'gpp-testing-video-observation';
 let mppExteriorWorkflowDirector = null;
 let mppInteriorWorkflowDirector = null;
 let mppDispatchDirector = null;
@@ -2884,12 +3014,32 @@ function resolveDairyJourneyObservationGate() {
 }
 
 function updateActiveGameplayDirectors(delta, playerPosition) {
-    if (npcNavigationEditor?.paused) return;
     const transitionState = interiorTransition?.state ?? 'exterior';
     const interiorWorkflow = selectInteriorWorkflow(
         transitionState,
         interiorTransition?.activeId,
     );
+    if (interiorWorkflow === 'gppInterior') {
+        // Observation remains responsive while the GPP simulation is frozen.
+        gppTestingVideoSystem?.update(playerPosition, delta);
+        if (gppTestingVideoSystem?.inside && !gppTestingVideoSystem.completed) {
+            // Keep this guidance occupying the same top-centre layer as the
+            // journey-saved toast for the full observation session.
+            if (!gameShell?.isToastVisible(GPP_VIDEO_WARNING_TOAST_KEY)) {
+                gameShell?.showToast({
+                    key: GPP_VIDEO_WARNING_TOAST_KEY,
+                    title: 'GPP process and voice paused',
+                    message: 'Keep standing in the observation circle to continue watching the testing video. Leaving the circle pauses the video.',
+                    tone: 'warning',
+                    icon: '!',
+                    duration: 0,
+                });
+            }
+        } else {
+            gameShell?.hideToast(GPP_VIDEO_WARNING_TOAST_KEY);
+        }
+    }
+    if (npcNavigationEditor?.paused) return;
 
     // Exactly one interior workflow is eligible. Transition states intentionally
     // update none: input and movement are locked while environments swap.
@@ -3060,6 +3210,7 @@ try {
     rewardExperience = new RewardExperience({
         boundaryUrl: ASSETS.data.delhiNcrBoundary,
         originalMapId: SCENES.ORIGINAL_MAIN_MAP,
+        gheeMapId: SCENES.GCC_MAIN_MAP,
         capturesExternalInput: capturesExternalOverlayInput,
         onOpenChange: ({ onboarding, drawer }) => {
             if (onboarding || drawer) clearGameplayInput();
@@ -3095,6 +3246,8 @@ window.getMCCProcessState = () => mccProcessDirector?.getDebugState() ?? null;
 window.getMCCDispatchState = () => mccDispatchDirector?.getDebugState() ?? null;
 window.getGPPOutboundDispatchState = () => gppOutboundDispatchDirector?.getDebugState() ?? null;
 window.getGPPInteriorWorkflowState = () => gppInteriorWorkflowDirector?.getDebugState() ?? null;
+window.getGPPTestingVideoState = () => gppTestingVideoSystem?.getDebugState() ?? null;
+window.saveGPPTestingVideoLayout = () => saveGppVideoLayout();
 window.getGCCFlowState = () => ({
     phase: gccFlowPhase,
     pendingGppOutboundDeparture,
@@ -3504,6 +3657,8 @@ function disposeCurrentEnvironment() {
     mccDispatchDirector = null;
     gppOutboundDispatchDirector?.dispose();
     gppOutboundDispatchDirector = null;
+    gppTestingVideoSystem?.dispose();
+    gppTestingVideoSystem = null;
     gppInteriorWorkflowDirector?.dispose();
     gppInteriorWorkflowDirector = null;
     mppExteriorWorkflowDirector?.dispose();
@@ -3577,6 +3732,9 @@ function loadScene(filename) {
     const returningOutside = interiorTransition?.state === 'exiting';
     envSettings.sceneFile = filename;
     exteriorSceneFile = filename;
+    rewardExperience?.setActiveMap(
+        isFarmMainScene(filename) ? SCENES.ORIGINAL_MAIN_MAP : filename,
+    );
     mapSwitcher?.setActiveScene(filename);
     gameShell?.showLoading({
         title: returningOutside ? 'Returning outdoors' : 'Preparing your journey',
@@ -4015,7 +4173,7 @@ function loadScene(filename) {
             worldCollider = buildWorldCollider(currentBgScene);
             playerWorldCollider = appendPlayerBoundaryWalls(currentBgScene, worldCollider);
             controller.reset();
-            if (isFarmMainScene(filename)) {
+            if (isFarmMainScene(filename) || filename === SCENES.GCC_MAIN_MAP) {
                 const rewardRoot = currentBgScene;
                 const rewardGroundMeshes = [];
                 rewardRoot.traverse((object) => {
@@ -4023,12 +4181,15 @@ function loadScene(filename) {
                         rewardGroundMeshes.push(object);
                     }
                 });
-                rewardExperience?.attachOriginalMap({
+                const gheeRewards = filename === SCENES.GCC_MAIN_MAP;
+                rewardExperience?.attachMap({
                     root: rewardRoot,
-                    // Hidden-reward placement is shared across the two
-                    // geometry variants so switching maps cannot award a
-                    // second pair for the same user/day.
-                    mapId: SCENES.ORIGINAL_MAIN_MAP,
+                    // Milk geometry variants share one pair; the Ghee route
+                    // uses its own reward type and its own seeded zones.
+                    mapId: gheeRewards ? SCENES.GCC_MAIN_MAP : SCENES.ORIGINAL_MAIN_MAP,
+                    hiddenRewardType: gheeRewards ? REWARD_TYPES.GHEE_HIDDEN : REWARD_TYPES.HIDDEN,
+                    placementZones: gheeRewards ? DEFAULT_GHEE_EXTERIOR_REWARD_ZONES : null,
+                    placementVersion: gheeRewards ? GHEE_EXTERIOR_REWARD_ZONE_VERSION : undefined,
                     sampleGround: (x, z, fallbackY) => hiddenRewardGroundY(
                         rewardRoot,
                         rewardGroundMeshes,
@@ -4047,13 +4208,19 @@ function loadScene(filename) {
                             { radius: 0.55, height: 1.9 },
                         );
                     },
-                    avoidanceZones: [
-                        { id: 'default-spawn', x: 0, z: 0, radius: 14 },
-                        { id: 'city-destination', x: -105, z: -237, radius: 10 },
-                        { id: 'central-signpost', x: -26, z: -18, radius: 5 },
-                        { id: 'industrial-signpost', x: -231, z: -106, radius: 5 },
-                        { id: 'farm-signpost', x: 309, z: -163, radius: 5 },
-                    ],
+                    avoidanceZones: gheeRewards
+                        ? [
+                            { id: 'ghee-spawn', x: 46.1, z: -91.1, radius: 10 },
+                            { id: 'ghee-mcc-entry', x: 16.47, z: -120.47, radius: 8 },
+                            { id: 'ghee-gpp-entry', x: -90.58, z: -41.17, radius: 8 },
+                        ]
+                        : [
+                            { id: 'default-spawn', x: 0, z: 0, radius: 14 },
+                            { id: 'city-destination', x: -105, z: -237, radius: 10 },
+                            { id: 'central-signpost', x: -26, z: -18, radius: 5 },
+                            { id: 'industrial-signpost', x: -231, z: -106, radius: 5 },
+                            { id: 'farm-signpost', x: 309, z: -163, radius: 5 },
+                        ],
                 });
             }
             const configuredSpawn = SCENE_SPAWNS[filename];
@@ -4424,6 +4591,8 @@ interiorTransition = new FacilityInteriorTransition({
         if (state === 'entering' || state === 'exiting') {
             mppInteriorWorkflowDirector?.dispose();
             mppInteriorWorkflowDirector = null;
+            gppTestingVideoSystem?.dispose();
+            gppTestingVideoSystem = null;
             gppInteriorWorkflowDirector?.dispose();
             gppInteriorWorkflowDirector = null;
             dcInteriorWorkflowDirector?.dispose();
@@ -4484,6 +4653,50 @@ interiorTransition = new FacilityInteriorTransition({
                     },
                 });
                 void gppInteriorWorkflowDirector.init();
+                syncGppWorkflowPauseReasons();
+                gppTestingVideoSystem?.dispose();
+                gppTestingVideoSystem = new GPPTestingVideoSystem({
+                    root: interiorRoot,
+                    videoUrl: ASSETS.video.gppTesting,
+                    getVolume: () => (gameShell?.settings.masterVolume ?? 72) / 100,
+                    onObservationChange: (inside, detail = {}) => {
+                        gppInteriorWorkflowDirector?.setPauseReason('gpp-testing-video', inside);
+                        if (detail.source !== 'proximity') {
+                            if (!inside) gameShell?.hideToast(GPP_VIDEO_WARNING_TOAST_KEY);
+                            return;
+                        }
+                        if (inside) {
+                            gameShell?.showToast({
+                                key: GPP_VIDEO_WARNING_TOAST_KEY,
+                                title: 'GPP process and voice paused',
+                                message: 'Keep standing in the observation circle to continue watching the testing video. Leaving the circle pauses the video.',
+                                tone: 'warning',
+                                icon: '!',
+                                duration: 0,
+                            });
+                        } else if (!detail.completed) {
+                            gameShell?.hideToast(GPP_VIDEO_WARNING_TOAST_KEY);
+                            gameShell?.showToast({
+                                title: 'Testing video paused',
+                                message: 'Return to the marked observation circle to continue from the same point.',
+                                tone: 'warning',
+                                icon: '!',
+                                duration: 6000,
+                            });
+                        } else {
+                            gameShell?.hideToast(GPP_VIDEO_WARNING_TOAST_KEY);
+                        }
+                    },
+                    onComplete: (metadata) => {
+                        gameShell?.hideToast(GPP_VIDEO_WARNING_TOAST_KEY);
+                        void rewardExperience?.claimGppVideo(metadata);
+                    },
+                    onLayoutChange: (layout) => {
+                        syncGppVideoLayoutSettings(layout);
+                        gppVideoLayoutSettings.saveStatus = 'Loaded project layout';
+                    },
+                });
+                void gppTestingVideoSystem.initialize();
             }
             if (interiorTransition?.activeId === 'mppInterior') {
                 if (dairyJourneyDirector.phase === JOURNEY.MPP_ENTRY_READY) {
@@ -5041,7 +5254,7 @@ function animate() {
     const frameDelta = Math.min(clock.getDelta(), 0.1);
     renderElapsedTime += frameDelta;
     const editorCapturesInput = capturesGameplayInput();
-    gppInteriorWorkflowDirector?.narration?.setPaused(editorCapturesInput || document.hidden || Boolean(npcNavigationEditor?.paused));
+    syncGppWorkflowPauseReasons(editorCapturesInput);
     const delta = editorCapturesInput ? 0 : frameDelta;
     if (!editorCapturesInput) gameplayElapsedTime += frameDelta;
     const elapsedTime = gameplayElapsedTime;
@@ -5112,6 +5325,8 @@ function animate() {
         rewardWorkflowEvidence = {
             mcc: mccProcessDirector?.getDebugState() ?? null,
             mpp: mppInteriorWorkflowDirector?.getDebugState() ?? null,
+            gpp: gppInteriorWorkflowDirector?.getDebugState() ?? null,
+            gppVideo: gppTestingVideoSystem?.getDebugState() ?? null,
             dc: dcInteriorWorkflowDirector?.getDebugState() ?? null,
             delivery: dcExteriorWorkflowDirector?.getDebugState() ?? null,
         };

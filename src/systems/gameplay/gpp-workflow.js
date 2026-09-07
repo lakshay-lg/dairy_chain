@@ -732,6 +732,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         this.audioFactory = audioFactory;
         this.onComplete = onComplete;
         this.narration = null;
+        this.pauseReasons = new Set();
         this.started = false;
         this.timelineElapsed = 0;
         this.timelineEventIndex = 0;
@@ -898,6 +899,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
                 audioFactory: this.audioFactory,
                 canAdvance: (cueIndex) => this.canAdvanceNarration(cueIndex),
             });
+            this.narration.setPaused(this.pauseReasons.size > 0);
             this.start();
             return true;
         } catch (error) {
@@ -1912,6 +1914,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
     update(delta, playerPosition = null) {
         if (this.disposed) return;
         this.setPlayerPosition(playerPosition);
+        if (this.pauseReasons.size > 0) return;
         const dt = Math.min(Math.max(delta, 0), 0.1) * this.timeScale;
         if (this.started) {
             if (this.narration?.isWaitingForVisual?.()) {
@@ -1936,6 +1939,19 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         this.narration?.update();
     }
 
+    setPauseReason(reason, active) {
+        const key = String(reason ?? '').trim();
+        if (!key) throw new TypeError('A GPP pause reason is required.');
+        if (active) this.pauseReasons.add(key);
+        else this.pauseReasons.delete(key);
+        this.narration?.setPaused(this.pauseReasons.size > 0);
+        return this.pauseReasons.size > 0;
+    }
+
+    get paused() {
+        return this.pauseReasons.size > 0;
+    }
+
     setTimeScale(value) {
         const next = super.setTimeScale(value);
         this.narration?.setPlaybackRate(next);
@@ -1947,6 +1963,8 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             mode: 'gpp-interior-storyline',
             ready: this.ready,
             started: this.started,
+            paused: this.paused,
+            pauseReasons: [...this.pauseReasons].sort(),
             timelineElapsed: Number(this.timelineElapsed.toFixed(3)),
             timelineEvent: this.currentTimelineEvent,
             timelineEventIndex: this.timelineEventIndex,

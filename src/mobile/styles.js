@@ -41,6 +41,11 @@ export const MOBILE_STYLES = `
     font-size: 15px; letter-spacing: 0.5px;
 }
 .mobile-btn:active, .mobile-btn.active { background: rgba(255,255,255,0.35); }
+#mobile-run.active {
+    border-color: rgba(126, 255, 220, .95);
+    background: rgba(32, 170, 139, .78);
+    box-shadow: 0 0 0 5px rgba(70, 224, 190, .18), 0 8px 24px rgba(0,0,0,.24);
+}
 #mobile-run, #mobile-jump { width: 60px; height: 60px; }
 #mobile-run {
     position: absolute;

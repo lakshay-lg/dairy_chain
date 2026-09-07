@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "screen": {
+    "position": [357.1, 0.8, -6.0],
+    "yawDegrees": -90,
+    "height": 15.5,
+    "bottomClearance": 0.8
+  },
+  "observation": {
+    "position": [334.0, 0.0, -6.9],
+    "radius": 1.5
+  }
+}
