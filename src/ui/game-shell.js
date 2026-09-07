@@ -169,14 +169,31 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
 }
 .game-shell__objective-expand {
     display: none;
-    color: #8fe8d5;
-    font-size: 26px;
+    width: 20px;
+    height: 20px;
+    color: #062c29;
+    font-size: 10px;
     line-height: 1;
-    transform: translateY(-9px);
-    transition: transform 120ms ease-out;
+    border-radius: 50%;
+    align-items: center;
+    justify-content: center;
+    transform: translate(-10px, -1px);
+    transition: transform 120ms ease-out, background 120ms ease-out;
 }
-.game-shell__objective[data-expandable='true'] .game-shell__objective-expand { display: block; }
-.game-shell__objective[data-expanded='true'] .game-shell__objective-expand { transform: rotate(180deg) translateY(1px); }
+.game-shell__objective[data-expandable='true'] .game-shell__objective-expand {
+    display: flex;
+    background: radial-gradient(circle, #ffcf5c, #ff9f43);
+    box-shadow: 0 0 0 2px rgba(255, 159, 67, .35), 0 2px 8px rgba(255, 159, 67, .5);
+    animation: game-shell-objective-expand-pulse 1.6s ease-in-out infinite;
+}
+.game-shell__objective[data-expanded='true'] .game-shell__objective-expand {
+    transform: translate(-6px, 4px) rotate(180deg);
+    animation: none;
+}
+@keyframes game-shell-objective-expand-pulse {
+    0%, 100% { box-shadow: 0 0 0 2px rgba(255, 159, 67, .35), 0 2px 8px rgba(255, 159, 67, .5); }
+    50% { box-shadow: 0 0 0 5px rgba(255, 159, 67, .18), 0 2px 10px rgba(255, 159, 67, .65); }
+}
 .game-shell__objective-detail {
     margin: 0;
     padding: 0 13px 11px 50px;
@@ -880,7 +897,7 @@ export class GameShell {
                         <strong class="game-shell__objective-title" data-shell-objective-title></strong>
                     </span>
                     <span class="game-shell__objective-step" data-shell-objective-step></span>
-                    <span class="game-shell__objective-expand" data-shell-objective-expand aria-hidden="true">⌄</span>
+                    <span class="game-shell__objective-expand" data-shell-objective-expand aria-hidden="true">▼</span>
                 </button>
                 <p class="game-shell__objective-detail" data-shell-objective-detail hidden></p>
                 <div class="game-shell__objective-narration" data-shell-objective-narration hidden>

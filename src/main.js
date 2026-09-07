@@ -5183,6 +5183,32 @@ window.__renderer = renderer;
 window.__enterFacilityInterior = (id) => interiorTransition?.enter(id) ?? Promise.resolve(false);
 window.__exitFacilityInterior = () => interiorTransition?.exit() ?? Promise.resolve(false);
 window.__interactFacilityDoor = () => interiorTransition?.interact() ?? Promise.resolve(false);
+window.__debugNavArrow = () => {
+    const target = resolveNavigationArrowTarget();
+    const enabled = Boolean(
+        gameShell?.started
+        && !gameShell.loading
+        && !gameShell.capturesInput()
+        && !interiorTransition?.locked,
+    );
+    return {
+        gameShellStarted: gameShell?.started ?? null,
+        gameShellLoading: gameShell?.loading ?? null,
+        gameShellCapturesInput: gameShell?.capturesInput?.() ?? null,
+        showGuidance: gameShell?.settings?.showGuidance ?? null,
+        interiorState: interiorTransition?.state ?? null,
+        interiorActiveId: interiorTransition?.activeId ?? null,
+        interiorLocked: interiorTransition?.locked ?? null,
+        flowComplete: interiorTransition?.activeId
+            ? facilityFlowIsComplete(interiorTransition.activeId)
+            : null,
+        mccDebugState: mccProcessDirector?.getDebugState?.() ?? null,
+        resolvedTarget: target ? target.toArray() : null,
+        playerPosition: playerMesh?.position?.toArray?.() ?? null,
+        arrowEnabled: enabled,
+        arrowGroupVisible: navigationArrow?.group?.visible ?? null,
+    };
+};
 window.getFacilityDoorState = () => ({
     interaction: interiorTransition?.nearbyInteraction
         ? { ...interiorTransition.nearbyInteraction }
