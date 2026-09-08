@@ -1400,13 +1400,19 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
                     {
                         kind: 'move',
                         // The first trip starts from wherever the worker was
-                        // left after storing the fresh batch — already inside
-                        // cold storage, so it goes straight to aisle 2
-                        // without ever exiting through the gate. Only the
-                        // second trip (coming back from the churner) needs
-                        // to re-enter through the gate.
+                        // left after storing the fresh batch on aisle 1 —
+                        // still north of the rack row, the same side as the
+                        // gate. A direct point-to-point hop let A* pick
+                        // whichever rack end looked shorter — and for both
+                        // the west and middle workers that was the same
+                        // narrow west gap, so the lower-priority one stalled
+                        // behind the other right at the corner. Funnelling
+                        // through the gate's own lane instead (already used,
+                        // already lane-separated, by every other leg here)
+                        // keeps all three on one shared, wide, deconflicted
+                        // route regardless of which trip this is.
                         path: tripIndex === 0
-                            ? [pickup]
+                            ? [P.creamGateInner.clone().add(new THREE.Vector3(0, 0, laneOffset)), pickup]
                             : this.churnToCreamAisle2Path(pickup, laneOffset),
                         speed: 4.0,
                         carryRadius: 0.36,
