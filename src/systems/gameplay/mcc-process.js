@@ -1165,13 +1165,51 @@ export class MCCProcessDirector {
         this.setDumpMilkLevel(0);
         this.createCollectionTankGauge();
         this.createChilledPipeEffect();
+        this.createIotRoomLabel();
         this.setCollectionTankLevel(0);
+    }
+
+    createIotRoomLabel() {
+        if (typeof document === 'undefined') return;
+        const canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = 128;
+        const context = canvas.getContext('2d');
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        context.fillStyle = '#0c2a33';
+        context.font = '800 60px Inter, sans-serif';
+        context.textAlign = 'center';
+        context.textBaseline = 'middle';
+        context.fillText('IoT Room', canvas.width / 2, canvas.height / 2);
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        const label = new THREE.Mesh(
+            new THREE.PlaneGeometry(1.5, 0.375),
+            new THREE.MeshBasicMaterial({
+                map: texture,
+                transparent: true,
+                depthWrite: false,
+            }),
+        );
+        label.name = 'MCC_RUNTIME_IOT_ROOM_LABEL';
+        // Front glass panel of the IoT room shell, centered to the right of
+        // the door (world x -0.7..3.4, y 0.65..3.15, z ~-5.72..-5.68).
+        label.position.set(1.35, 2.4, -5.6);
+        label.userData.ignoreCollision = true;
+        label.userData.ignoreEditorSelection = true;
+        this.group.add(label);
+        this.props.iotRoomLabel = label;
+        this.props.iotRoomLabelTexture = texture;
     }
 
     createCollectionTankGauge() {
         const gauge = new THREE.Group();
         gauge.name = 'MCC_RUNTIME_COLLECTION_TANK_LEVEL_GAUGE';
-        gauge.position.set(-15.35, 3.85, -4.95);
+        // Mounted on top of the dispatch tank's curved shell (tank collider
+        // center [-22.047, 3.957, 0.163], radius 2.7) so the lower half sinks
+        // behind the curvature and only the upper half of the gauge pokes
+        // out above the tank, rather than floating beside it.
+        gauge.position.set(-22.047, 6.657, 3.3);
         gauge.userData.ignoreCollision = true;
         gauge.userData.ignoreEditorSelection = true;
 
@@ -1282,36 +1320,9 @@ export class MCCProcessDirector {
             object.material = Array.isArray(object.material) ? materials : materials[0];
         });
 
-        this.root.updateMatrixWorld(true);
-        const bounds = new THREE.Box3().setFromObject(pipe);
-        const min = this.group.worldToLocal(bounds.min.clone());
-        const max = this.group.worldToLocal(bounds.max.clone());
-        const positions = new Float32Array(32 * 3);
-        for (let index = 0; index < 32; index += 1) {
-            const t = index / 31;
-            positions[index * 3] = THREE.MathUtils.lerp(min.x, max.x, t);
-            positions[index * 3 + 1] = THREE.MathUtils.lerp(min.y, max.y, t) + (index % 3 - 1) * 0.035;
-            positions[index * 3 + 2] = THREE.MathUtils.lerp(min.z, max.z, t) + (index % 2 ? 0.045 : -0.045);
-        }
-        const geometry = new THREE.BufferGeometry();
-        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-        const points = new THREE.Points(
-            geometry,
-            new THREE.PointsMaterial({
-                color: 0x8cecff,
-                size: 0.12,
-                transparent: true,
-                opacity: 0.8,
-                depthWrite: false,
-                blending: THREE.AdditiveBlending,
-            }),
-        );
-        points.name = 'MCC_RUNTIME_PHE_TO_SILO_COLD_FLOW';
-        points.visible = false;
-        points.userData.ignoreCollision = true;
-        this.group.add(points);
-        this.props.chilledPipeParticles = points;
-        this.props.chilledPipeBounds = { min, max };
+        // Bubble-flow particles were removed here by request — the pipe's
+        // emissive blue pulse (driven off chilledPipeMaterials below) is the
+        // only "milk is moving" cue now.
     }
 
     setTimeScale(value) {
@@ -1460,9 +1471,6 @@ export class MCCProcessDirector {
 
     setChilledPipeActive(active) {
         this.chilledPipeActive = Boolean(active);
-        if (this.props.chilledPipeParticles) {
-            this.props.chilledPipeParticles.visible = this.chilledPipeActive;
-        }
     }
 
     updateTransferEquipment(delta) {
@@ -1480,33 +1488,12 @@ export class MCCProcessDirector {
                 material.emissiveIntensity = emissiveIntensity;
             }
         }
-        const particles = this.props.chilledPipeParticles;
-        const bounds = this.props.chilledPipeBounds;
-        if (particles?.visible && bounds) {
-            const position = particles.geometry.getAttribute('position');
-            for (let index = 0; index < position.count; index += 1) {
-                const t = (index / Math.max(1, position.count - 1) + this.time * 0.32) % 1;
-                position.setX(index, THREE.MathUtils.lerp(bounds.min.x, bounds.max.x, t));
-                position.setY(index, THREE.MathUtils.lerp(bounds.min.y, bounds.max.y, t) + (index % 3 - 1) * 0.035);
-                position.setZ(index, THREE.MathUtils.lerp(bounds.min.z, bounds.max.z, t) + (index % 2 ? 0.045 : -0.045));
-            }
-            position.needsUpdate = true;
-            particles.material.opacity = 0.65 + Math.sin(this.time * 8) * 0.2;
-        }
         if (this.transferMotorActive) {
             const rotor = this.root.getObjectByName('PIVOT_PUMP_ROTOR_MCC_TRANSFER');
             if (rotor) rotor.rotation.z += delta * 14;
         }
-        if (this.dispatchMotorActive) {
-            for (const name of [
-                'PIVOT_PUMP_ROTOR_MCC_DISPATCH',
-                'PIVOT_AGITATOR_MCC_DISPATCH',
-                'AGITATOR_MCC_DISPATCH',
-            ]) {
-                const object = this.root.getObjectByName(name);
-                if (object) object.rotation.y += delta * (name.includes('PUMP') ? 13 : 3.4);
-            }
-        }
+        // No rotor/agitator spin while the dispatch motor runs — the
+        // supervisor's empty-out step is animation-free by request.
         if (this.props.collectionGaugeFill?.material) {
             this.props.collectionGaugeFill.material.emissiveIntensity = 2.5
                 + Math.sin(this.time * 5.5) * 0.35;
@@ -2251,13 +2238,38 @@ export class MCCProcessDirector {
                 totalLevel,
             );
             const streamEnd = new THREE.Vector3(-1.28, surfaceY + 0.025, 3.62);
-            this.setStreamBetween(this.props.milkStream, streamStart, streamEnd);
+            this.setCurvedStreamBetween(this.props.milkStream, streamStart, streamEnd);
         } else {
             this.props.milkStream.visible = false;
             const t = smooth((progress - 0.78) / 0.22);
             can.position.lerpVectors(lip, returnPoint, t);
             can.rotation.z = (1 - t) * 1.18;
         }
+    }
+
+    setCurvedStreamBetween(stream, start, end, radius = 0.045) {
+        const length = start.distanceTo(end);
+        if (length < 0.01) {
+            stream.visible = false;
+            return;
+        }
+        stream.visible = true;
+        // Real poured milk leaves the lip mostly moving sideways and only
+        // curves sharply downward as it falls (projectile motion), rather
+        // than tracing a straight line to the tank surface. The control
+        // point advances further along the horizontal (pour) direction than
+        // it drops vertically, bowing the tube into that falling-arc shape.
+        const control = new THREE.Vector3(
+            THREE.MathUtils.lerp(start.x, end.x, 0.7),
+            THREE.MathUtils.lerp(start.y, end.y, 0.22),
+            THREE.MathUtils.lerp(start.z, end.z, 0.7),
+        );
+        const curve = new THREE.QuadraticBezierCurve3(start, control, end);
+        stream.geometry?.dispose();
+        stream.geometry = new THREE.TubeGeometry(curve, 14, radius, 6, false);
+        stream.position.set(0, 0, 0);
+        stream.scale.set(1, 1, 1);
+        stream.quaternion.identity();
     }
 
     setStreamBetween(stream, start, end) {
@@ -2408,7 +2420,7 @@ export class MCCProcessDirector {
             this.props.sampleStream,
             this.props.dumpMilkVisual,
             this.props.collectionGauge,
-            this.props.chilledPipeParticles,
+            this.props.iotRoomLabel,
         ]) {
             prop?.traverse((object) => {
                 object.geometry?.dispose();
@@ -2423,6 +2435,7 @@ export class MCCProcessDirector {
         this.props.analyzerPassLight?.material?.dispose();
         this.props.inspectionLight?.material?.dispose();
         this.props.collectionGaugeLabelTexture?.dispose();
+        this.props.iotRoomLabelTexture?.dispose();
         this.hud.dispose();
         this.actors.clear();
         this.props = {};
