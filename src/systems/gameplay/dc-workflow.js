@@ -627,22 +627,12 @@ class DCBaseDirector {
     }
 
     getDynamicObstacles() {
-        return [...this.actors.values()]
-            .map((actor) => actor.blocker())
-            .filter((obstacle) => obstacle.enabled !== false);
+        // NPCs pass freely through the player — only props/vehicles (added
+        // by subclasses) still block it.
+        return [];
     }
 
-    hasDynamicObstacleNear(position, padding = 8) {
-        if (!this.ready || this.disposed || !position) return false;
-        const margin = Math.max(0, Number(padding) || 0);
-        for (const actor of this.actors.values()) {
-            if (!actor.active || !actor.root.visible) continue;
-            actor.root.getWorldPosition(_world);
-            const radius = actor.radius + margin;
-            const dx = position.x - _world.x;
-            const dz = position.z - _world.z;
-            if (dx * dx + dz * dz <= radius * radius) return true;
-        }
+    hasDynamicObstacleNear() {
         return false;
     }
 

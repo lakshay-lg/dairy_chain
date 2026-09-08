@@ -322,7 +322,7 @@ try {
     assert.equal(result.interiorState.staticObstacleCount, 8, 'the desk and six rack rows should block NPC movement');
     assert.equal(result.deskCrossingBlocked, true, 'an NPC path must not cross the logistics desk');
     assert.equal(result.operatorDeskEscapeAllowed, true, 'Operator 2 must be able to leave the desk margin at a normal 60 FPS step');
-    assert.equal(result.hasInteriorCollision, true, 'interior actors should participate in dynamic collision');
+    assert.equal(result.hasInteriorCollision, false, 'the player should pass freely through interior NPCs');
 
     assert.equal(result.exteriorState.ready, true, 'the exterior workflow should install at the streamed DC gate');
     assert.equal(result.exteriorState.started, true, 'approaching the gate should start unloading');

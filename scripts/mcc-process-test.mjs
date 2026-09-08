@@ -476,7 +476,10 @@ try {
     assert.equal(result.continuedProcessState.analyzerState !== 'passed' || result.continuedProcessState.tests.approved, true, 'PASS must clear when the next farmer begins testing');
     assert.equal(result.indicatorStateAtDispatch['mcc-analyzer-quality']?.visible, true, 'the nearby analyzer PASS pill should remain visible until the next farmer');
     assert(result.indicatorEvents.some((event) => event.id === 'mcc-farmer-testing' && event.stages?.some((stage) => stage.state === 'complete')), 'farmer testing should publish checkpoint milestones');
-    assert(result.processObstacleCount >= 4, 'staff, supervisor, and chair should expose dynamic blockers');
+    // Staff no longer expose dynamic blockers — NPCs and the player pass
+    // freely through one another. Only props (the supervisor's chair here)
+    // still block the player.
+    assert(result.processObstacleCount >= 1, 'the supervisor chair should still expose a dynamic blocker');
     assert.equal(result.collision.hit, true, 'swept player collision should detect an NPC blocker');
     assert(result.collision.x < -0.89, `swept collision tunneled through the blocker: ${result.collision.x}`);
     assert(result.collision.clearance >= 0.9, `collision clearance is too small: ${result.collision.clearance}`);

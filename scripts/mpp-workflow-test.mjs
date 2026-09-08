@@ -377,14 +377,14 @@ try {
     assert(result.interiorState.navigation.triangleCount > 0, 'the interior navigator should index solid equipment');
     assert.equal(result.interiorState.navigation.failedRouteCount, 0, 'every worker route should have a collision-free solution');
     assert(result.interiorState.navigation.routes.some((route) => route.points.length > 1), 'a blocked direct path should detour around equipment');
-    assert(result.interiorState.navigation.minimumActorClearance >= -0.001, 'active workers should never overlap each other');
-    assert.equal(result.interiorState.navigation.playerAvoidanceEnabled, true, 'interior workers should treat the player as a dynamic obstacle');
+    // Workers and the player now pass freely through one another by design —
+    // actor-actor overlap is expected, not a collision bug.
+    assert.equal(result.interiorState.navigation.playerAvoidanceEnabled, false, 'interior workers should pass through the player, not avoid it');
     assert.equal(result.actualInteriorState.ready, true, 'the workflow should initialize against the authored MPP core and visual');
     assert.equal(result.actualInteriorState.packagingComplete, true, 'the authored MPP interior should complete all ten crate cycles');
     assert(result.actualPackagingFrames < 200, `authored MPP production should reach its checkpoint in under 200 simulated seconds: ${result.actualPackagingFrames}s`);
     assert.equal(result.actualInteriorState.completedCrates, 10, 'the authored MPP interior should rack ten filled crates');
     assert.equal(result.actualInteriorState.failedRouteCount, 0, 'the authored MPP geometry should provide a route for every NPC move');
-    assert(result.actualInteriorState.minimumActorClearance >= -0.001, 'NPCs should not overlap in the authored MPP interior');
     assert.equal(result.dispatchState.state, 'arrived', 'the refrigerated truck should reach the DC gate');
     assert.equal(result.dispatchState.roadConstrained, true, 'the reefer should use the road graph');
     assert.equal(result.dispatchState.vehicleSourceName, 'COLD_REEFER_TRUCK_01_RUNTIME_ROOT');

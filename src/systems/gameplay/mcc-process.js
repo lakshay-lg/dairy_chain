@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { registerNavigationPoints, registerNavigationSequence, navigationHeading } from './npc-navigation.js';
-import { resolveCircleMovementXZ, segmentIntersectsCircleXZ } from '../../core/dynamic-obstacles.js';
+import { resolveCircleMovementXZ } from '../../core/dynamic-obstacles.js';
 import { RiggedCharacter } from '../../characters/rigged-character.js';
 
 const FLOOR_Y = 0.64;
@@ -8,7 +8,6 @@ const COUNTER_FALLBACK_Y = 1.87;
 const PLAYER_RADIUS = 0.42;
 const UP = new THREE.Vector3(0, 1, 0);
 const _worldPosition = new THREE.Vector3();
-const _localPlayer = new THREE.Vector3();
 const _worldQuaternion = new THREE.Quaternion();
 const _parentQuaternion = new THREE.Quaternion();
 const _counterVertex = new THREE.Vector3();
@@ -777,9 +776,6 @@ export class MCCProcessDirector {
         this.loopStarted = false;
         this.cycleCooldown = 0;
         this.trolleyAttached = false;
-        this.blockedByPlayer = false;
-        this.blockedSeconds = 0;
-        this.localPlayer = new THREE.Vector3(1000, 1000, 1000);
         this.time = 0;
         this.counterTopY = COUNTER_FALLBACK_Y;
         this.dumpMilkLevel = 0;
@@ -1325,7 +1321,7 @@ export class MCCProcessDirector {
 
     setStatus(title, detail = '') {
         this.status = { title, detail };
-        if (!this.blockedByPlayer) this.hud.show(title, detail);
+        this.hud.show(title, detail);
     }
 
     testingStages() {
@@ -2274,30 +2270,15 @@ export class MCCProcessDirector {
         stream.quaternion.setFromUnitVectors(UP, direction.normalize());
     }
 
-    canActorMove(actor, next) {
-        const playerObstacle = {
-            x: this.localPlayer.x,
-            z: this.localPlayer.z,
-            radius: PLAYER_RADIUS,
-        };
-        if (segmentIntersectsCircleXZ(actor.root.position, next, playerObstacle, actor.radius)) {
-            this.blockedByPlayer = true;
-            return false;
-        }
-
-        for (const other of this.actors.values()) {
-            if (other === actor || !other.active || !other.root.visible) continue;
-            const dx = next.x - other.root.position.x;
-            const dz = next.z - other.root.position.z;
-            const clearance = actor.radius + other.radius + 0.08;
-            if (dx * dx + dz * dz < clearance * clearance) return false;
-        }
+    canActorMove() {
+        // NPCs and the player pass freely through one another — only the
+        // props below (and the plant's static geometry, checked elsewhere)
+        // still block a step.
         return true;
     }
 
     getDynamicObstacles() {
         const obstacles = [];
-        for (const actor of this.actors.values()) obstacles.push(actor.blocker());
         if (this.props.chair?.visible) {
             this.props.chair.getWorldPosition(_worldPosition);
             obstacles.push({ id: 'supervisor-chair', x: _worldPosition.x, z: _worldPosition.z, radius: 0.48 });
@@ -2314,14 +2295,10 @@ export class MCCProcessDirector {
         return resolveCircleMovementXZ(current, previous, this.getDynamicObstacles(), PLAYER_RADIUS);
     }
 
-    update(delta, playerPosition) {
+    update(delta) {
         if (this.disposed) return;
         const dt = Math.min(Math.max(delta, 0), 0.1) * this.timeScale * this.paceMultiplier;
         this.time += dt;
-        this.blockedByPlayer = false;
-        _localPlayer.copy(playerPosition);
-        this.group.worldToLocal(_localPlayer);
-        this.localPlayer.copy(_localPlayer);
 
         for (const sequence of [...this.sequences]) {
             sequence.update(dt);
@@ -2332,15 +2309,6 @@ export class MCCProcessDirector {
         this.updateTransferEquipment(dt);
 
         if (this.trolleyAttached) this.updateTrolleyFromFarmer();
-        if (this.blockedByPlayer) {
-            this.blockedSeconds += dt;
-            if (this.blockedSeconds > 0.35) {
-                this.hud.show('PLEASE CLEAR THE WORK PATH', 'NPCs will wait and will never pass through the player.');
-            }
-        } else {
-            if (this.blockedSeconds > 0.35) this.hud.show(this.status.title, this.status.detail);
-            this.blockedSeconds = 0;
-        }
 
         if (this.loopStarted && this.autoContinue && this.ready && this.sequences.size === 0) {
             this.cycleCooldown = Math.max(0, this.cycleCooldown - dt);

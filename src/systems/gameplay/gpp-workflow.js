@@ -21,8 +21,6 @@ const _matrix = new THREE.Matrix4();
 const _position = new THREE.Vector3();
 const _scale = new THREE.Vector3(1, 1, 1);
 const _quaternion = new THREE.Quaternion();
-const _separationOrigin = new THREE.Vector3();
-const _separationCandidate = new THREE.Vector3();
 
 const point = (x, z, y = FLOOR_Y) => new THREE.Vector3(x, y, z);
 const clamp01 = (value) => Math.max(0, Math.min(1, value));
@@ -781,84 +779,10 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         ];
     }
 
-    // Moving workers use a stable right-of-way order so they keep personal
-    // space without two carriers reciprocally blocking a shared doorway.
-    // Every worker yields to earlier workers and to the player. Priority does
-    // not change when a yielding actor pauses, which prevents both sides from
-    // suddenly treating each other as stationary blockers and deadlocking.
-    localObstacles(actor) {
-        const active = [...this.actors.values()].filter((entry) => entry.active);
-        const actorPriority = active.indexOf(actor);
-        const obstacles = active
-            .filter((other, priority) => (
-                other !== actor
-                && priority < actorPriority
-            ))
-            .map((other) => other.localBlocker());
-        if (this.playerBlocker?.enabled) obstacles.push(this.playerBlocker);
-        return obstacles;
-    }
-
-    // Dynamic actors can change order while a route is being calculated. Keep
-    // A* focused on static plant geometry, then apply the ordered yielding rule
-    // above on every movement step. This avoids a temporary shoulder-to-
-    // shoulder position making the shared cold-room gate look disconnected.
-    planningObstacles() {
-        return [];
-    }
-
-    resolveActorOverlaps() {
-        const active = [...this.actors.values()].filter((actor) => actor.active);
-        const moveAside = (actor, x, z, distance) => {
-            _separationOrigin.copy(actor.root.position);
-            _separationCandidate.set(
-                _separationOrigin.x + x * distance,
-                FLOOR_Y,
-                _separationOrigin.z + z * distance,
-            );
-            const radius = actor.navigationRadius + 0.02;
-            if (
-                this.navigation
-                && (
-                    !this.navigation.isPointClear(_separationCandidate, radius)
-                    || !this.navigation.isSegmentClear(_separationOrigin, _separationCandidate, radius)
-                )
-            ) return false;
-            actor.root.position.copy(_separationCandidate);
-            return true;
-        };
-
-        // A few solver passes are enough for the three-worker transfer crew.
-        // The later actor yields first, preserving the same deterministic
-        // priority used at narrow gates.
-        for (let pass = 0; pass < 3; pass += 1) {
-            let adjusted = false;
-            for (let left = 0; left < active.length; left += 1) {
-                for (let right = left + 1; right < active.length; right += 1) {
-                    const a = active[left];
-                    const b = active[right];
-                    let dx = b.root.position.x - a.root.position.x;
-                    let dz = b.root.position.z - a.root.position.z;
-                    let distance = Math.hypot(dx, dz);
-                    const required = a.occupiedRadius + b.occupiedRadius + 0.04;
-                    if (distance >= required) continue;
-                    if (distance < 1e-5) {
-                        dx = right % 2 ? 1 : 0;
-                        dz = right % 2 ? 0 : 1;
-                        distance = 1;
-                    }
-                    const nx = dx / distance;
-                    const nz = dz / distance;
-                    const correction = required - distance;
-                    if (
-                        moveAside(b, nx, nz, correction)
-                        || moveAside(a, -nx, -nz, correction)
-                    ) adjusted = true;
-                }
-            }
-            if (!adjusted) break;
-        }
-    }
+    // NPCs and the player pass freely through one another — the base
+    // director's localObstacles()/planningObstacles()/resolveActorOverlaps()
+    // already no-op this, so GPP no longer needs its own right-of-way or
+    // separation logic on top of them.
 
     async init() {
         try {
@@ -1778,21 +1702,28 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
     }
 
     finalTransferPath(destination, laneOffset = 0) {
+        // packedGateOuter/Inner differ only in z (a north-south doorway), so
+        // side-by-side lanes need to be offset in x, not z — every worker
+        // was funnelling through the exact same point on every one of their
+        // three round trips, with nothing to keep three simultaneous
+        // carriers from colliding right in the doorway.
+        const gateOffset = new THREE.Vector3(laneOffset, 0, 0);
         return [
             point(250 + laneOffset, 26),
             point(258 + laneOffset, 24),
             point(266 + laneOffset, 16),
             point(274 + laneOffset, 16),
-            P.packedGateOuter,
-            P.packedGateInner,
+            P.packedGateOuter.clone().add(gateOffset),
+            P.packedGateInner.clone().add(gateOffset),
             destination,
         ];
     }
 
     finalReturnPath(destination, laneOffset = 0) {
+        const gateOffset = new THREE.Vector3(laneOffset, 0, 0);
         return [
-            P.packedGateInner,
-            P.packedGateOuter,
+            P.packedGateInner.clone().add(gateOffset),
+            P.packedGateOuter.clone().add(gateOffset),
             point(274 + laneOffset, 16),
             point(266 + laneOffset, 16),
             point(258 + laneOffset, 24),

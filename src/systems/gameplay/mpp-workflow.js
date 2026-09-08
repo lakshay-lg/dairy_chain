@@ -26,11 +26,15 @@ const _local = new THREE.Vector3();
 const _target = new THREE.Vector3();
 const _start = new THREE.Vector3();
 const _end = new THREE.Vector3();
+const _retreat = new THREE.Vector3();
 const NAV_MIN_Y = 0.16;
 const NAV_MAX_Y = 1.9;
 const NAV_SPATIAL_CELL = 2.5;
 const NAV_GRID_STEP = 0.8;
-const NAV_MARGIN = 0.12;
+// A little breathing room beyond an actor's own footprint when snapping to
+// or planning around geometry, so routes don't habitually hug a wall or
+// rack edge right at the limit of what's technically clear.
+const NAV_MARGIN = 0.18;
 const PACKAGES_PER_CRATE = 8;
 const TOTAL_PACKAGING_CRATES = 10;
 const CONVEYOR_SPEED = 2.25;
@@ -729,21 +733,6 @@ class MPPActor {
         this.character.update(delta);
     }
 
-    blocker() {
-        this.root.getWorldPosition(_world);
-        return { id: `mpp-${this.id}`, x: _world.x, z: _world.z, radius: this.navigationRadius, enabled: this.active };
-    }
-
-    localBlocker() {
-        return {
-            id: `mpp-${this.id}`,
-            x: this.root.position.x,
-            z: this.root.position.z,
-            radius: this.navigationRadius,
-            enabled: this.active,
-        };
-    }
-
     dispose() { this.character.dispose(); }
 }
 
@@ -811,6 +800,7 @@ export class MPPSequence {
         this.data.waypoint = 0;
         this.data.routeFailed = this.data.path.length === 0;
         this.data.stalledFor = 0;
+        this.data.recoveryAttempts = 0;
         return true;
     }
 
@@ -820,6 +810,48 @@ export class MPPSequence {
         this.data.waypoint = 0;
         this.data.routeFailed = this.data.path.length === 0;
         this.data.stalledFor = 0;
+    }
+
+    // Step a short distance back the way the actor came, onto verified
+    // clear ground, before handing off to replanCurrentLeg(). A plain
+    // replan alone only helps when the blockage was never physical — a
+    // moving obstacle that has since cleared, or a target that only needed
+    // re-snapping. An actor genuinely wedged against static geometry (or
+    // squeezed against another actor with nowhere to slide) keeps computing
+    // the same static route from the same spot and stays stuck; backing off
+    // first gives it room the route planner can actually use.
+    retreatFromBlockage() {
+        const nav = this.director.navigation;
+        const actor = this.actor;
+        const away = this.data.path[this.data.waypoint] ?? this.data.destination;
+        if (!nav || !away) return;
+        const dx = actor.root.position.x - away.x;
+        const dz = actor.root.position.z - away.z;
+        const distance = Math.hypot(dx, dz);
+        if (distance < 1e-3) return;
+        const step = 1.2;
+        _retreat.set(
+            actor.root.position.x + (dx / distance) * step,
+            actor.root.position.y,
+            actor.root.position.z + (dz / distance) * step,
+        );
+        const radius = actor.navigationRadius + NAV_MARGIN;
+        const clear = nav.nearestClear(_retreat, radius, 2.5);
+        if (nav.isSegmentClear(actor.root.position, clear, actor.navigationRadius + 0.02)) {
+            actor.root.position.copy(clear);
+        }
+    }
+
+    // A stall that survives one fresh plan is no longer a dynamic hiccup —
+    // the actor is physically stuck. Escalate to a retreat before trying
+    // again, and keep escalating (never giving up) for as long as the leg
+    // remains blocked; recoveryAttempts only resets once real movement
+    // resumes, so a long-lived obstruction gets backed away from repeatedly
+    // rather than retried forever from the same wedged spot.
+    recoverFromStall() {
+        this.data.recoveryAttempts = (this.data.recoveryAttempts ?? 0) + 1;
+        if (this.data.recoveryAttempts > 1) this.retreatFromBlockage();
+        this.replanCurrentLeg();
     }
 
     update(delta) {
@@ -846,7 +878,7 @@ export class MPPSequence {
                         this.data.stalledFor += delta;
 
                         if (this.data.stalledFor >= 0.5) {
-                            this.replanCurrentLeg();
+                            this.recoverFromStall();
                         }
                     }
 
@@ -868,6 +900,7 @@ export class MPPSequence {
                 delta,
             )) {
                 this.data.stalledFor = 0;
+                this.data.recoveryAttempts = 0;
                 this.data.waypoint += 1;
 
                 if (
@@ -889,10 +922,15 @@ export class MPPSequence {
                 // real-time position the actor happened to occupy that
                 // frame. A route already under way should only be
                 // abandoned when it has actually stopped progressing.
-                this.data.stalledFor = this.actor.moving ? 0 : this.data.stalledFor + delta;
+                if (this.actor.moving) {
+                    this.data.stalledFor = 0;
+                    this.data.recoveryAttempts = 0;
+                } else {
+                    this.data.stalledFor += delta;
+                }
 
                 if (this.data.stalledFor >= 0.5) {
-                    this.replanCurrentLeg();
+                    this.recoverFromStall();
                 }
             }
 
@@ -997,12 +1035,11 @@ export class MPPBaseDirector {
         };
     }
 
-    localObstacles(actor) {
-        const obstacles = [...this.actors.values()]
-            .filter((other) => other !== actor && other.active)
-            .map((other) => other.localBlocker());
-        if (this.playerBlocker?.enabled) obstacles.push(this.playerBlocker);
-        return obstacles;
+    localObstacles() {
+        // NPCs pass through each other and through the player — only
+        // static geometry (walls, racks, equipment) still blocks movement,
+        // via the navigation-mesh segment checks in moveActorSafely/plan().
+        return [];
     }
 
     planningObstacles(actor) {
@@ -1058,6 +1095,8 @@ export class MPPBaseDirector {
     }
 
     moveActorSafely(actor, previous, proposed) {
+        // Only static geometry blocks a step now — actors and the player
+        // pass freely through one another.
         if (
             this.navigation
             && !this.navigation.isSegmentClear(previous, proposed, actor.navigationRadius + 0.02)
@@ -1065,21 +1104,7 @@ export class MPPBaseDirector {
             proposed.copy(previous);
             return false;
         }
-        const obstacles = this.localObstacles(actor);
-        const collided = resolveCircleMovementXZ(
-            proposed,
-            previous,
-            obstacles,
-            actor.navigationRadius,
-        );
-        if (
-            this.navigation
-            && !this.navigation.isSegmentClear(previous, proposed, actor.navigationRadius + 0.02)
-        ) {
-            proposed.copy(previous);
-            return false;
-        }
-        return !collided;
+        return true;
     }
 
     updateMinimumActorClearance() {
@@ -1123,13 +1148,10 @@ export class MPPBaseDirector {
         this.updateMinimumActorClearance();
     }
 
-    getDynamicObstacles() {
-        return [...this.actors.values()].map((actor) => actor.blocker()).filter((entry) => entry.enabled);
-    }
-
-    resolvePlayerCollision(current, previous) {
-        if (!this.ready || this.disposed) return false;
-        return resolveCircleMovementXZ(current, previous, this.getDynamicObstacles(), PLAYER_RADIUS);
+    resolvePlayerCollision() {
+        // The player passes freely through NPCs; only static geometry
+        // (handled by the world/interior collider elsewhere) still blocks it.
+        return false;
     }
 
     actorDebug() {
@@ -2076,7 +2098,9 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
                 minimumPlayerClearance: Number.isFinite(this.minimumPlayerClearance)
                     ? Number(this.minimumPlayerClearance.toFixed(3))
                     : null,
-                playerAvoidanceEnabled: Boolean(this.playerBlocker),
+                // NPCs no longer avoid the player — they pass freely through
+                // one another, matching how workers already treat each other.
+                playerAvoidanceEnabled: false,
                 routes: this.routeHistory.map((route) => ({ ...route, points: route.points.map((entry) => [...entry]) })),
             },
             status: { ...this.status },

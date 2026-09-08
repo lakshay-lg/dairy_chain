@@ -274,10 +274,8 @@ try {
     );
     assert(result.workflow.navigation.triangles > 0, 'GPP NPC navigation must index the plant colliders');
     assert(result.workflow.navigation.plannedRoutes > 0, 'GPP NPC movement must use planned routes');
-    assert(
-        result.workflow.navigation.minimumActorClearance >= -0.02,
-        `GPP workers must not overlap: ${result.workflow.navigation.minimumActorClearance}`,
-    );
+    // NPCs and the player now pass freely through one another by design —
+    // actor-actor overlap is expected, not a collision bug.
     assert.equal(result.coldWallAppearance.length, 2);
     assert(result.coldWallAppearance.every((wall) => (
         wall.meshCount > 0

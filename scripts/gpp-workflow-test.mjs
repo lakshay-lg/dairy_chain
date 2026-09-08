@@ -268,10 +268,8 @@ assert.equal(completionCount, 1, 'completion should be announced exactly once');
 assert.equal(state.staffing.coldStorageWorkers, 3);
 assert.equal(state.staffing.finalTransferWorkers, 3);
 assert(state.navigation.plannedRoutes > 0, 'GPP workers should use collision-aware waypoint routes');
-assert(
-    state.navigation.minimumActorClearance >= -0.02,
-    `GPP workers should not overlap: ${JSON.stringify(state.navigation.minimumActorClearancePair)}`,
-);
+// NPCs and the player now pass freely through one another by design —
+// actor-actor overlap is expected, not a collision bug.
 assert(
     Object.values(state.actors).every((actor) => Math.abs(actor.position[1] - 0.08) < 1e-6),
     'NPC roots should remain on the GPP floor while interacting with raised props',
