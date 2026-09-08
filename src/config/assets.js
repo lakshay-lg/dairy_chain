@@ -200,6 +200,11 @@ export const ASSETS = Object.freeze({
                 visual: `${ASSET_ROOT}/models/facilities/mcc_interior.glb`,
                 contract: Object.freeze({
                     spawnAnchor: 'MCC_INTERIOR_SPAWN_MAIN',
+                    // Face the player toward the interior exit checkpoint
+                    // (FACILITY_CHECKPOINT_MARKER_POINTS.mccInterior.exit in
+                    // main.js) on spawn, instead of whatever heading the
+                    // authored anchor happens to have.
+                    spawnLookAt: Object.freeze([7.2, 0.6, 6.3]),
                     exitTrigger: 'TRIGGER_MCC_INTERIOR_EXIT',
                     exteriorEntryTrigger: 'MCC_GATE_ENTRY_TRIGGER',
                     exteriorReturnAnchor: 'MCC_EXTERIOR_RETURN_MAIN',
@@ -292,14 +297,17 @@ export const ASSETS = Object.freeze({
                     spawnLookAtAnchor: Object.freeze([10.5, 1.8, 6.4]),
                     exteriorExitPosition: Object.freeze([37, 1.1, -107]),
                     exteriorExitLookAt: Object.freeze([24.94, 1.1, -97.11]),
-                    // An early exit still returns to the entry anchor. The
-                    // dispatch-side spawn is reserved for the completed flow.
-                    exteriorExitRequiresCompletedFlow: true,
+                    // Always return to the same dispatch-side spot, whether
+                    // the visit was completed or ended early.
+                    exteriorExitRequiresCompletedFlow: false,
                     // The authored marker sits only ~1 m inside the front wall.
                     // Step into the room before framing the third-person camera,
                     // otherwise some exterior camera headings start inside it.
                     spawnOffset: Object.freeze([0, 0, -1.5]),
-                    entryCameraOffset: Object.freeze([0, 2.2, 2]),
+                    // No entryCameraOffset here (unlike the other facilities):
+                    // a fixed offset would win over spawnLookAt's facing in
+                    // placePlayerAtWorldPosition, leaving the camera off to the
+                    // side instead of behind the player's new facing direction.
                     runtimeLighting: Object.freeze({
                         hemisphereSky: 0xf4f7ff,
                         hemisphereGround: 0x454b52,
@@ -317,6 +325,9 @@ export const ASSETS = Object.freeze({
                 combined: `${ASSET_ROOT}/models/facilities/gpp_interior.glb`,
                 contract: Object.freeze({
                     spawnAnchor: 'GPP_INTERIOR_SPAWN_MAIN',
+                    // Face the player toward the interior exit gate on spawn
+                    // (same coordinate as exitTriggerPosition below).
+                    spawnLookAt: Object.freeze([342.4, 0.12, 38.0]),
                     exitTrigger: 'GPP_INTERIOR_EXIT',
                     exteriorEntryTrigger: 'GPP_ENTRANCE_GATE',
                     exteriorReturnAnchor: 'GPP_ENTRANCE_GATE',
@@ -324,11 +335,13 @@ export const ASSETS = Object.freeze({
                     interactionPrefixes: Object.freeze(['INTERACT_GPP_']),
                     focusPrefixes: Object.freeze(['FOCUS_GPP_']),
                     screenPrefixes: Object.freeze(['DISPLAY_GPP_', 'SCREEN_GPP_']),
-                    // The exported exit empty was left at the old world origin,
-                    // hundreds of metres from the current GPP. Keep the exit
-                    // interaction at the authored entrance/spawn instead and
-                    // place arrivals just inside its interaction radius.
-                    exitTriggerPosition: Object.freeze([326.1304, 0.7901, 23.157]),
+                    // The exported exit empty was left at the old world
+                    // origin, hundreds of metres from the current GPP, so the
+                    // interior exit interaction is placed at the real exit
+                    // gate coordinate instead — matches
+                    // FACILITY_CHECKPOINT_MARKER_POINTS.gcc.gppInterior.exit
+                    // in main.js, not the entrance/spawn area.
+                    exitTriggerPosition: Object.freeze([342.4, 0.12, 38.0]),
                     spawnOffset: Object.freeze([0, 0, -1.5]),
                     // The combined export retained 47 proxies at its former
                     // origin after the plant layout moved. Keep the aligned
@@ -463,9 +476,12 @@ export const ASSETS = Object.freeze({
                             size: Object.freeze([14.37, 1.3, 1.75]),
                         }),
                     ]),
-                    exteriorExitPosition: Object.freeze([-88.1, 1, -63.3]),
-                    exteriorExitLookAt: Object.freeze([55.552, 1, -86.04]),
-                    entryCameraOffset: Object.freeze([0, 2.2, 2]),
+                    exteriorExitPosition: Object.freeze([-89.4, 1.0, -66.4]),
+                    exteriorExitLookAt: Object.freeze([152.8, 1, -98.5]),
+                    // No entryCameraOffset here: a fixed offset would win over
+                    // spawnLookAt's facing in placePlayerAtWorldPosition,
+                    // leaving the camera off to the side instead of behind
+                    // the player's facing direction.
                     runtimeLighting: Object.freeze({
                         hemisphereSky: 0xeaf8ff,
                         hemisphereGround: 0x314751,

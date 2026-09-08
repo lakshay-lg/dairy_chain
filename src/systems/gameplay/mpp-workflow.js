@@ -688,11 +688,21 @@ class MPPActor {
         const dx = target.x - this.root.position.x;
         const dz = target.z - this.root.position.z;
         const distance = Math.hypot(dx, dz);
-        if (distance <= 0.08) {
+        // if (distance <= 0.08) {
+        //     this.root.position.copy(target);
+        //     this.moving = false;
+        //     return true;
+        // }
+
+
+        const arrivalTolerance = 0.35;
+
+        if (distance <= arrivalTolerance) {
             this.root.position.copy(target);
             this.moving = false;
             return true;
         }
+
         this.faceTowards(target, delta);
         const step = Math.min(distance, speed * delta);
         _start.copy(this.root.position);
@@ -704,7 +714,7 @@ class MPPActor {
         this.director.moveActorSafely(this, _start, _end);
         this.root.position.copy(_end);
         this.moving = Math.hypot(_end.x - _start.x, _end.z - _start.z) > 1e-4;
-        return Math.hypot(target.x - this.root.position.x, target.z - this.root.position.z) <= 0.08;
+        return Math.hypot(target.x - this.root.position.x, target.z - this.root.position.z) <= arrivalTolerance;
     }
 
     update(delta) {
@@ -822,22 +832,36 @@ export class MPPSequence {
         }
         if (this.stage.kind === 'move') {
             const target = this.data.path[this.data.waypoint];
+
             if (!target) {
                 this.actor.moving = false;
-                if (
-                    this.data.routeFailed
-                    && (this.stage.navigate || this.stage.navigateEach)
-                    && this.stage.replanOnStall !== false
-                ) {
-                    this.data.stalledFor += delta;
-                    if (this.data.stalledFor >= 0.5) {
-                        this.replanCurrentLeg();
+
+                // A failed route is NOT an arrival.
+                // Keep the stage alive and periodically try to find a route again.
+                if (this.data.routeFailed) {
+                    if (
+                        (this.stage.navigate || this.stage.navigateEach) &&
+                        this.stage.replanOnStall !== false
+                    ) {
+                        this.data.stalledFor += delta;
+
+                        if (this.data.stalledFor >= 0.5) {
+                            this.replanCurrentLeg();
+                        }
                     }
-                } else if (!this.startNextAuthoredLeg()) {
+
+                    return;
+                }
+
+                // Only move to the next authored leg when the current
+                // destination was actually reached.
+                if (!this.startNextAuthoredLeg()) {
                     this.advance();
                 }
+
                 return;
             }
+
             if (this.actor.moveTowards(
                 target,
                 (this.stage.speed ?? 1.2) * this.director.movementSpeedMultiplier,
@@ -845,19 +869,33 @@ export class MPPSequence {
             )) {
                 this.data.stalledFor = 0;
                 this.data.waypoint += 1;
+
                 if (
-                    this.data.waypoint >= this.data.path.length
-                    && !this.startNextAuthoredLeg()
-                ) this.advance();
+                    this.data.waypoint >= this.data.path.length &&
+                    !this.startNextAuthoredLeg()
+                ) {
+                    this.advance();
+                }
             } else if (
-                (this.stage.navigate || this.stage.navigateEach)
-                && this.stage.replanOnStall !== false
+                (this.stage.navigate || this.stage.navigateEach) &&
+                this.stage.replanOnStall !== false
             ) {
+                // Only count time toward a replan while the actor is truly
+                // wedged (zero physical movement this frame). Using raw
+                // delta here mistook ordinary multi-frame travel on a long
+                // leg for a stall — under time-accelerated updates in
+                // particular, a single frame's delta can itself exceed the
+                // 0.5s threshold, forcing a mid-leg replan from whatever
+                // real-time position the actor happened to occupy that
+                // frame. A route already under way should only be
+                // abandoned when it has actually stopped progressing.
                 this.data.stalledFor = this.actor.moving ? 0 : this.data.stalledFor + delta;
+
                 if (this.data.stalledFor >= 0.5) {
                     this.replanCurrentLeg();
                 }
             }
+
             return;
         }
         this.actor.moving = false;

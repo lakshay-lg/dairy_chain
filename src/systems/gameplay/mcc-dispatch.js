@@ -534,12 +534,11 @@ export class MCCDispatchDirector {
 
         this.faceNextRoutePoint(delta);
         this.vehicle.getWorldPosition(_world);
-        let targetSpeed = 8;
+        let targetSpeed = 3;
         // Player proximity is only the departure trigger. Once moving, the
         // tanker owns its route and does not slow down when the player falls
         // behind. It eases only for the final MPP approach or a character
-        // physically blocking the lane immediately ahead.
-        if (this.routeIndex === this.route.length - 1) targetSpeed = Math.min(targetSpeed, 4);
+        // physically blocking the lane immediately ahead
 
         const obstacles = this.vehicleObstacles();
         const forwardSafetyZone = obstacles[obstacles.length - 1];
@@ -549,8 +548,8 @@ export class MCCDispatchDirector {
             (playerPosition.z - forwardSafetyZone.z) ** 2 < safetyGap * safetyGap;
         if (playerBlockingLane) targetSpeed = 0;
 
-        const rate = targetSpeed > this.speed ? 1.15 : 3.5;
-        this.speed += (targetSpeed - this.speed) * (1 - Math.exp(-rate * delta));
+        
+        this.speed = targetSpeed;
         const next = this.route[this.routeIndex];
         const ndx = next.x - _world.x;
         const ndy = next.y - _world.y;

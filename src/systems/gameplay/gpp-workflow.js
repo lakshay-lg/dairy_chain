@@ -109,36 +109,42 @@ const T = Object.freeze({
 
 const P = Object.freeze({
     entry: point(326.1, 21.4),
+    // Matches the exterior checkpoint marker's GPP exit coordinate
+    // (FACILITY_CHECKPOINT_MARKER_POINTS.gcc.gppInterior.exit in main.js).
+    exit: point(342.4, 38.0),
     entryHall: point(323.2, 23.5),
-    labOutside: point(307.2, 29.2),
-    incomingSampleHandoff: point(308.45, 28.35),
-    finalQaHandoff: point(305.85, 28.15),
-    labDoor: point(305.8, 30.6),
+    labOutside: point(300.2, 22.7),
+    // Both handoffs happen right beside NPC 3, who waits at labOutside for
+    // the whole story and never moves there itself. The old handoff points
+    // (308.45,28.35 and 305.85,28.15) were authored 8-10 units away, on the
+    // building's far side — the couriers were walking to an empty spot while
+    // NPC 3 stood elsewhere, which is why it looked automatic instead of
+    // like a real handoff.
+    incomingSampleHandoff: point(301, 21.9),
+    finalQaHandoff: point(301, 21.9),
     receptionChairOne: point(337.45, 25.6),
     receptionChairTwo: point(341.75, 25.65),
     receptionApproach: point(337.8, 23.9),
     receptionScreen: point(337.5, 27.25),
-    entryGatePanel: point(327.2, 4.2),
-    pasteuriserControl: point(280.9, -41.1),
-    pheControl: point(253.1, -40.1),
-    separatorControl: point(234.2, -8.8),
-    separatorWait: point(237.6, -6.2),
-    separatorCrateStaging: new THREE.Vector3(257.2, 1.0, -36.4),
+    entryGatePanel: point(327.2, 38.0),
+    pasteuriserControl: point(311.2, -36.2),
+    pheControl: point(280.1, -42.2),
+    separatorControl: point(252.4, -40.1),
+    separatorWait: point(256.5, -36.2),
+    separatorCrateStaging: new THREE.Vector3(247.8, 0.6, -39.7),
     // Cream is conditioned in the large west cold room.
     creamGateOuter: point(231, -45.7),
     creamGateInner: point(227.8, -45.7),
-    creamTrolleyLoading: point(210, -38.65),
-    creamTrolleyUnloading: point(225.1, -2.7),
-    churner: point(217.4, 1.1),
-    churnerPour: point(219.4, 2.25),
-    churnPanel: point(217.45, 1.15),
-    motorPanel: point(211.8, 5.3),
-    settlingBoilingPanel: point(213.55, 10.3),
-    uvPanel: point(233.1, -3.2),
-    packagingPanel: point(245.1, 19.65),
-    coldStoragePanel: point(272.65, 18.25),
-    packagingWorker: point(242.2, 24.45),
-    packagingPickup: point(246.3, 24.5),
+    churner: point(234.6, -13.6),
+    churnerPour: point(231.3, -19.2),
+    churnPanel: point(235.4, -9.4),
+    motorPanel: point(234.5, -3.3),
+    settlingBoilingPanel: point(217.4, 2.1),
+    uvPanel: point(213.7, 11.6),
+    packagingPanel: point(238.5, 19.8),
+    coldStoragePanel: point(282.5, 18.9),
+    packagingWorker: point(243.8, 26.4),
+    packagingPickup: point(244.2, 21.9),
     finalQaWorkerHome: point(249, 22.5),
     packedCrateLoading: new THREE.Vector3(247.05, 0.82, 26.8),
     // Finished packed ghee is stored in the east room.
@@ -568,45 +574,6 @@ function createCreamCrate(index) {
     return crate;
 }
 
-function createCreamTransferTrolley() {
-    const trolley = new THREE.Group();
-    trolley.name = 'GPP_RUNTIME_INSULATED_CREAM_TRANSFER_TROLLEY';
-    const frameMaterial = new THREE.MeshStandardMaterial({
-        name: 'GPP_RUNTIME_CREAM_TROLLEY_STEEL',
-        color: 0xa9bec2,
-        roughness: 0.38,
-        metalness: 0.68,
-    });
-    const deckMaterial = new THREE.MeshStandardMaterial({
-        name: 'GPP_RUNTIME_CREAM_TROLLEY_DECK',
-        color: 0x287d79,
-        roughness: 0.55,
-        metalness: 0.18,
-    });
-    const wheelMaterial = new THREE.MeshStandardMaterial({
-        name: 'GPP_RUNTIME_CREAM_TROLLEY_WHEELS',
-        color: 0x172326,
-        roughness: 0.84,
-    });
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(3.45, 0.18, 2.15), deckMaterial);
-    deck.position.y = 0.42;
-    trolley.add(deck);
-    for (const x of [-1.58, 1.58]) {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.72, 2.15), frameMaterial);
-        rail.position.set(x, 0.74, 0);
-        trolley.add(rail);
-    }
-    for (const x of [-1.38, 1.38]) {
-        for (const z of [-0.78, 0.78]) {
-            const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.12, 10), wheelMaterial);
-            wheel.rotation.z = Math.PI / 2;
-            wheel.position.set(x, 0.2, z);
-            trolley.add(wheel);
-        }
-    }
-    trolley.visible = false;
-    return markRuntimeObject(trolley);
-}
 
 function setPackedCrateBottleCount(crate, count) {
     const bottles = crate.userData.bottles;
@@ -667,12 +634,23 @@ function creamStorageRackPosition(index) {
     return new THREE.Vector3(194.8 + index * 4.1, 0.72, -40.95);
 }
 
-function creamChurnStagingPosition(index) {
-    return new THREE.Vector3(220.8 + (index % 3) * 1.65, 0.72, -2.15 - Math.floor(index / 3) * 1.55);
+// Second cold-storage aisle: the walkway between the first and second rack
+// rows (COLLIDER_GPP_COLD_RACK_WEST_01/02, verified clear by the collider
+// test's "creamRackAisle" segment). It holds the batch that has already
+// finished its two-day crystallisation and is ready to move to the churner,
+// kept separate from the fresh crates aging on the first aisle.
+function creamAisle2ApproachPosition(index) {
+    return new THREE.Vector3(194.8 + index * 4.1, FLOOR_Y, -44.85);
 }
 
-function creamTrolleySlotPosition(index) {
-    return new THREE.Vector3((index % 3 - 1) * 1.05, 0.56, (Math.floor(index / 3) - 0.5) * 0.88);
+function creamAisle2RackPosition(index) {
+    return new THREE.Vector3(194.8 + index * 4.1, 0.72, -46.5);
+}
+
+function creamChurnStagingPosition(index) {
+    // Open floor right beside the churner (P.churner / P.churnerPour),
+    // confirmed clear at the worker's real navigation radius.
+    return new THREE.Vector3(226.2 + (index % 3 - 1) * 1.5, 0.6, -21.0 - Math.floor(index / 3) * 1.5);
 }
 
 function packedStagingPosition(index) {
@@ -770,6 +748,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         this.workflowComplete = false;
         this.flow = null;
         this.creamCrates = [];
+        this.agedCreamCrates = [];
         this.packedCrates = [];
         this.bulkBottlePool = [];
         this.firstBottle = null;
@@ -948,7 +927,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
     buildRuntime() {
         const npc1 = this.createActor('npc1Receptionist', {
             profile: 'technician',
-            position: P.entry,
+            position: P.exit,
         });
         npc1.faceInstant(P.labOutside);
         const npc2 = this.createActor('npc2ProcessOperator', {
@@ -961,7 +940,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             profile: 'factoryStaffFemale',
             position: P.labOutside,
         });
-        npc3.faceInstant(P.entryHall);
+        npc3.faceInstant(P.pasteuriserControl);
 
         for (let index = 0; index < 3; index += 1) {
             const actor = this.createActor(`npc${index + 4}ColdWorker`, {
@@ -982,7 +961,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         qaCourier.faceInstant(P.packagingPickup);
 
         const incomingSample = this.addProp('incomingSample', createSampleVial('GPP_RUNTIME_INCOMING_MILK_SAMPLE'));
-        this.attach(npc1, incomingSample, new THREE.Vector3(0.24, 1.08, 0.3));
+        this.attach(npc1, incomingSample, new THREE.Vector3(0.12, 1.3, 0.44));
 
         this.flow = createProcessFlow();
         this.group.add(this.flow.mesh);
@@ -991,8 +970,21 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             crate.position.copy(creamFillPosition(index));
             this.creamCrates.push(crate);
         }
-        const creamTrolley = this.addProp('creamTransferTrolley', createCreamTransferTrolley());
-        creamTrolley.position.copy(P.creamTrolleyLoading);
+        // A second, already-crystallised batch waits on the second aisle from
+        // the start, representing cream that finished its two-day cycle
+        // before this run began. The freshly separated batch above stays on
+        // the first aisle to age; only this aged batch is relayed to the churner.
+        for (let index = 0; index < CREAM_CRATE_COUNT; index += 1) {
+            const crate = this.addProp(`agedCreamCrate${index + 1}`, createCreamCrate(index));
+            crate.name = `GPP_RUNTIME_AGED_CREAM_CRATE_${String(index + 1).padStart(2, '0')}`;
+            crate.position.copy(creamAisle2RackPosition(index));
+            crate.userData.filled = true;
+            crate.userData.fill.scale.y = 1;
+            crate.userData.fill.position.y = 0.22;
+            crate.visible = true;
+            this.agedCreamCrates.push(crate);
+        }
+
         for (let index = 0; index < PACKED_CRATE_COUNT; index += 1) {
             const crate = this.addProp(`packedCrate${index + 1}`, createPackedCrate(index));
             this.packedCrates.push(crate);
@@ -1010,11 +1002,12 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         // materials. MPPBaseDirector disposes those shared resources once when
         // the workflow group is torn down.
 
-        this.addIndicatorAnchor('rawQa', new THREE.Vector3(306.5, 2.45, 29.1));
-        this.addIndicatorAnchor('finalQa', new THREE.Vector3(306.5, 2.45, 32.1));
+        this.addIndicatorAnchor('rawQa', new THREE.Vector3(300.8, 1.0, 22.7));
+        this.addIndicatorAnchor('finalQa', new THREE.Vector3(302.9, 1.0, 22.8));
         this.addIndicatorAnchor('creamGate', new THREE.Vector3(229.35, 3.2, -45.7));
         this.addIndicatorAnchor('packedGate', new THREE.Vector3(278.05, 3.2, 19.85));
         this.addIndicatorAnchor('packedCrates', P.packedCrateLoading.clone().setY(1.45));
+        this.addIndicatorAnchor('analyzerQuality', new THREE.Vector3(243.6, 2.3, 24.5));
     }
 
     installIndicators() {
@@ -1036,13 +1029,23 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             offsetY: 0,
             maxDistance: 42,
         });
+        // Permanent certification badge, matching the MCC analyzer's
+        // 'Quality Assured' capsule — always visible, not a live readout.
+        this.statusIndicators?.set('gpp-analyzer-quality', {
+            anchor: this.indicatorAnchors.analyzerQuality,
+            visible: true,
+            kind: 'shield-badge',
+            title: 'Quality Assured',
+            offsetY: 0,
+            maxDistance: 60,
+        });
         this.statusIndicators?.set('gpp-incoming-quality', {
             anchor: this.indicatorAnchors.rawQa,
             visible: false,
             kind: 'checkpoint',
             typewriter: true,
-            title: 'Incoming milk · Testing',
-            offsetY: 0,
+            title: 'Receiving milk · Testing',
+            offsetY: 0.4,
             maxDistance: 80,
         });
         this.statusIndicators?.set('gpp-final-quality', {
@@ -1061,7 +1064,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             typewriter: true,
             title: 'Test quality assured',
             offsetY: 1.1,
-            maxDistance: 18,
+            maxDistance: 42,
         });
     }
 
@@ -1090,7 +1093,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
                 // GPP routes ignore dynamic actors during A*. A blocked worker
                 // should yield on its existing static-safe route instead of
                 // recalculating the same expensive path every half second.
-                replanOnStall: false,
+                replanOnStall: stage.replanOnStall !== false,
             };
         });
         const sequence = new MPPSequence(this, actor, collisionAwareStages, onComplete);
@@ -1115,12 +1118,12 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         const sample = this.props.incomingSample;
         this.addSequence('npc1Receptionist', [
             {
-                kind: 'move', path: [P.entryHall, point(315.2, 23.8), P.incomingSampleHandoff], speed: 2.15, carrying: true,
-                label: 'GPP RECEPTION • INCOMING SAMPLE',
+                kind: 'move', path: [P.exit, point(315.2, 23.8), P.incomingSampleHandoff], speed: 2.15, carrying: true,
+                label: 'INCOMING SAMPLE',
                 detail: 'NPC 1 is taking the shortest clear corridor from the entrance to the laboratory technician.',
             },
             {
-                kind: 'wait', duration: 1.15, pose: 'Work', carrying: true, faceTarget: P.labDoor,
+                kind: 'wait', duration: 1.15, pose: 'Work', carrying: true, faceTarget: P.labOutside,
                 label: 'MILK SAMPLE HANDOVER',
                 detail: 'The sealed tanker sample is being handed to NPC 3 outside the testing laboratory.',
                 onEnd: () => {
@@ -1130,7 +1133,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             },
             {
                 kind: 'move', path: [point(315.2, 23.8), P.receptionApproach, P.receptionChairTwo], speed: 2.3,
-                label: 'NPC 1 • RETURNING TO RECEPTION',
+                label: 'RECEPTIONIST RETURNING FROM LAB',
                 detail: 'The receptionist returns to the reception chair while laboratory testing begins.',
             },
             { kind: 'wait', duration: 0.65, pose: 'Sit', faceTarget: P.receptionScreen },
@@ -1138,7 +1141,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
     }
 
     rawTestingStages() {
-        const labels = ['Sample', 'Composition', 'Purity', '72 checks'];
+        const labels = ['Sample', 'Composition', 'Purity', 'Quality Parameters'];
         return labels.map((label, index) => ({
             label,
             state: index < this.rawTestingMilestone
@@ -1152,7 +1155,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         this.statusIndicators?.set('gpp-incoming-quality', {
             visible: true,
             kind: 'checkpoint',
-            title: 'Incoming milk · Testing',
+            title: 'Received milk · Testing',
             stages: this.rawTestingStages(),
         });
     }
@@ -1161,7 +1164,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         this.setRawTestingMilestone(0);
         this.addSequence('npc3LabTechnician', [
             {
-                kind: 'wait', duration: 1.1, pose: 'Work', faceTarget: P.labDoor,
+                kind: 'wait', duration: 1.1, pose: 'Work', faceTarget: P.pasteuriserControl,
                 label: 'LABORATORY • SAMPLE LOGGED',
                 detail: 'NPC 3 records the tanker sample before beginning the 72-parameter quality assessment.',
             },
@@ -1170,7 +1173,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
                 onStart: () => this.actors.get('npc3LabTechnician').setActive(false),
             },
         ], () => {
-            this.resetActor(this.actors.get('npc3LabTechnician'), P.labOutside, P.receptionApproach);
+            this.actors.get('npc3LabTechnician').setActive(false);
         });
     }
 
@@ -1181,44 +1184,44 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             visible: true,
             kind: 'quality',
             typewriter: true,
-            title: 'Incoming milk · Quality passed',
+            title: 'Quality Test Summary',
             lines: [
                 'No adulteration found',
                 'Sensory checks passed',
                 'SNF and fat recorded',
-                'All 72 parameters complete',
+                'Tested on All 72 parameters',
             ],
             stages: [],
         });
         const operator = this.actors.get('npc2ProcessOperator');
         operator.action = 'Idle';
         this.addSequence('npc2ProcessOperator', [
-            { kind: 'move', path: [P.receptionApproach, point(333, 18), P.entryGatePanel], speed: 3.25 },
+            { kind: 'move', path: [P.receptionApproach, point(328.6, 25.6), P.entryGatePanel], speed: 3.25 },
             {
                 kind: 'wait', duration: 1.05, pose: 'Operate', faceTarget: P.entryGatePanel,
                 label: 'ENTRY GATE IOT • RECEIVING AUTHORISED',
                 detail: 'NPC 2 opens the monitored process route after laboratory approval.',
             },
-            { kind: 'move', path: [point(327, -17), point(310, -36), P.pasteuriserControl], speed: 3.4 },
+            { kind: 'move', path: [point(323.7, -21.1), P.pasteuriserControl], speed: 3.4 },
             {
                 kind: 'wait', duration: 1.05, pose: 'Operate', faceTarget: P.pasteuriserControl,
                 label: 'PASTEURISER IOT • ACTIVE',
                 detail: 'Heat treatment is authorised from the pasteuriser panel.',
             },
-            { kind: 'move', path: [P.pheControl], speed: 3.55 },
+            { kind: 'move', path: [point(303.5, -35.7), point(295.9,-36.3), point(281.0,-36.9), point(278.4, -38.8), P.pheControl], speed: 3.55 },
             {
                 kind: 'wait', duration: 1.05, pose: 'Operate', faceTarget: P.pheControl,
                 label: 'PHE IOT • TEMPERATURE CONTROLLED',
                 detail: 'The plate heat exchanger brings the milk to its controlled process temperature.',
             },
-            { kind: 'move', path: [point(245, -32), P.separatorControl], speed: 3.55 },
+            { kind: 'move', path: [point(272.8, -39.8), point(260.8, -36.9), point(251.2, -38.6), P.separatorControl], speed: 3.55 },
             {
-                kind: 'wait', duration: 1.1, pose: 'Operate', faceTarget: P.separatorControl,
+                kind: 'wait', duration: 1.1, pose: 'Idle', faceTarget: P.separatorControl,
                 label: 'CREAM SEPARATOR IOT • ACTIVE',
                 detail: 'NPC 2 starts controlled cream separation and remains nearby to monitor the process.',
             },
             { kind: 'move', path: [P.separatorWait], speed: 2.2 },
-            { kind: 'wait', duration: 0.6, pose: 'Inspect', faceTarget: P.separatorControl },
+            { kind: 'wait', duration: 0.6, pose: 'Inspect', faceTarget: P.creamGateOuter },
         ], () => { operator.action = 'Inspect'; });
     }
 
@@ -1243,9 +1246,6 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             ...(fromStorage ? [point(224, -38.7 + laneOffset)] : []),
             P.creamGateInner.clone().add(gateOffset),
             P.creamGateOuter.clone().add(gateOffset),
-            point(234 + laneOffset, -34),
-            point(236 + laneOffset, -20),
-            point(234 + laneOffset, -8),
             destination,
         ];
     }
@@ -1253,9 +1253,6 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
     creamInboundPath(destination, laneOffset = 0) {
         const gateOffset = new THREE.Vector3(0, 0, laneOffset);
         return [
-            point(234 + laneOffset, -8),
-            point(236 + laneOffset, -20),
-            point(234 + laneOffset, -34),
             P.creamGateOuter.clone().add(gateOffset),
             P.creamGateInner.clone().add(gateOffset),
             point(224, -38.7 + laneOffset),
@@ -1268,7 +1265,12 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         const actor = this.actors.get(actorId);
         const laneOffset = (workerIndex - 1) * 1.15;
         const stages = [];
-        for (const [assignmentIndex, crateIndex] of [workerIndex, workerIndex + 3].entries()) {
+        // Each worker owns two adjacent aisle slots (not two slots spread
+        // across the row) so that whichever worker parks last never sits
+        // between another worker's drop point and the gate — the previous
+        // interleaved assignment could leave a worker stranded mid-aisle,
+        // blocking the other two workers' only way back out.
+        for (const [assignmentIndex, crateIndex] of [workerIndex * 2, workerIndex * 2 + 1].entries()) {
             const crate = this.creamCrates[crateIndex];
             const pickup = creamFillPosition(crateIndex);
             const storage = creamStorageDropPosition(crateIndex);
@@ -1305,17 +1307,8 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
                 },
             );
         }
-        if (workerIndex > 0) {
-            stages.push({
-                kind: 'move',
-                path: this.creamOutboundPath(point(239 + (workerIndex - 1) * 1.7, -5), laneOffset, { fromStorage: true }),
-                speed: 4.1,
-                label: 'COLD-ROOM DELIVERY COMPLETE',
-                detail: 'Two delivery workers return to the separator area while one cold-room worker stays with the stored cream.',
-            });
-        }
         this.addSequence(actorId, stages, () => {
-            actor.action = workerIndex === 0 ? 'Inspect' : 'Idle';
+            actor.action = 'Idle';
         });
     }
 
@@ -1332,7 +1325,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
     }
 
     showColdOrganisingStage() {
-        this.setStatus('COLD STORAGE • CRYSTALLISATION', 'Six cream crates are organised on one aisle under controlled conditions for the simulated two-day crystallisation period.');
+        this.setStatus('COLD STORAGE • CRYSTALLISATION', 'Six fresh crates age on the first aisle while a previously crystallised batch already waits on the second aisle.');
     }
 
     requestCreamRetrieval() {
@@ -1345,116 +1338,121 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             !this.creamRetrievalRequested
             || this.creamRetrievalStarted
             || this.creamStoredCount < CREAM_CRATE_COUNT
-            || actorBusy(this, 'npc4ColdWorker')
+            || [4, 5, 6].some((suffix) => actorBusy(this, `npc${suffix}ColdWorker`))
         ) return false;
         this.creamRetrievalStarted = true;
-        this.startCreamWorkerRetrieval();
-        this.setStatus('CRYSTALLISED CREAM • RETURN TO CHURNER', 'One cold-room worker retrieves all six crates one by one and stages them north of the churner.');
+        this.startCreamAgedCrateRelay();
+        this.setStatus(
+            'CRYSTALLISED CREAM • RETURN TO CHURNER',
+            'Three cold-room workers relay six already-crystallised crates from the second aisle to the churner, two waves of three.',
+        );
         return true;
     }
 
-    creamToChurnPath(destination, laneOffset = 0) {
+    // The second aisle and the churner staging area both sit close to the
+    // cold-room gate, so a straight gate-in / gate-out hop reaches either —
+    // no north-of-the-rack merge point or churner-side funnel is needed.
+    creamAisle2ToChurnPath(destination, laneOffset = 0) {
         const gateOffset = new THREE.Vector3(0, 0, laneOffset);
         return [
-            point(224, -38.7 + laneOffset),
             P.creamGateInner.clone().add(gateOffset),
             P.creamGateOuter.clone().add(gateOffset),
-            point(234 + laneOffset, -34),
-            point(236 + laneOffset, -20),
-            point(234 + laneOffset, -8),
             destination,
         ];
     }
 
-    startCreamWorkerRetrieval() {
-        const actorId = 'npc4ColdWorker';
-        const actor = this.actors.get(actorId);
-        const laneOffset = 0;
-        const trolley = this.props.creamTransferTrolley;
-        actor.setActive(true);
-        trolley.visible = true;
-        trolley.position.copy(P.creamTrolleyLoading);
-        trolley.rotation.set(0, 0, 0);
-        const stages = [];
+    churnToCreamAisle2Path(destination, laneOffset = 0) {
+        const gateOffset = new THREE.Vector3(0, 0, laneOffset);
+        return [
+            P.creamGateOuter.clone().add(gateOffset),
+            P.creamGateInner.clone().add(gateOffset),
+            destination,
+        ];
+    }
 
-        // The cold-room worker loads every crystallised crate individually.
-        // A single trolley trip then covers the long hygienic corridor, keeping
-        // the physical action close to the supplied narration instead of six
-        // repetitive full-building return walks.
-        for (let crateIndex = 0; crateIndex < CREAM_CRATE_COUNT; crateIndex += 1) {
-            const crate = this.creamCrates[crateIndex];
-            const source = creamStorageDropPosition(crateIndex);
-            const shelf = creamStorageRackPosition(crateIndex);
-            stages.push(
-                { kind: 'move', path: [source], speed: 5.8, carryRadius: 0.36 },
-                {
-                    kind: 'wait', duration: 0.4, pose: 'Work', faceTarget: shelf, carryRadius: 0.36,
-                    onEnd: () => this.attach(actor, crate, new THREE.Vector3(0, 0.76, 0.58)),
-                },
-                {
-                    kind: 'move', path: [P.creamTrolleyLoading], speed: 6.2, carrying: true, carryRadius: 0.36,
-                    label: `CRYSTALLISED CREAM ${crateIndex + 1}/${CREAM_CRATE_COUNT} • TROLLEY LOADING`,
-                    detail: 'The cold-room worker is loading each crystallised cream crate individually for hygienic transfer.',
-                },
-                {
-                    kind: 'wait', duration: 0.34, pose: 'Work', carrying: true, faceTarget: P.creamTrolleyLoading,
-                    onEnd: () => {
-                        trolley.attach(crate);
-                        crate.position.copy(creamTrolleySlotPosition(crateIndex));
-                        crate.rotation.set(0, 0, 0);
-                        actor.carrying = false;
+    churnToCreamGatePath(laneOffset = 0) {
+        const gateOffset = new THREE.Vector3(0, 0, laneOffset);
+        return [
+            P.creamGateOuter.clone().add(gateOffset),
+            P.creamGateInner.clone().add(gateOffset),
+        ];
+    }
+
+    // Three workers relay the six already-crystallised crates in two waves:
+    // each worker carries one crate from the second aisle to the churner,
+    // then goes back for a second. Two of the three then return to cold
+    // storage and disappear; the third (npc4ColdWorker) stays and — once
+    // maybeStartChurnPouring sees all six staged — pours every crate in.
+    startCreamAgedCrateRelay() {
+        const workerIds = ['npc4ColdWorker', 'npc5ColdWorker', 'npc6ColdWorker'];
+        for (const [workerIndex, actorId] of workerIds.entries()) {
+            const actor = this.actors.get(actorId);
+            actor.setActive(true);
+            const laneOffset = (workerIndex - 1) * 1.15;
+            const assigned = [workerIndex * 2, workerIndex * 2 + 1];
+            const stages = [];
+            for (const [tripIndex, crateIndex] of assigned.entries()) {
+                const crate = this.agedCreamCrates[crateIndex];
+                const pickup = creamAisle2ApproachPosition(crateIndex);
+                const shelf = creamAisle2RackPosition(crateIndex);
+                const staging = creamChurnStagingPosition(crateIndex);
+                stages.push(
+                    {
+                        kind: 'move',
+                        // The first trip starts from wherever the worker was
+                        // left after storing the fresh batch — already inside
+                        // cold storage, so it goes straight to aisle 2
+                        // without ever exiting through the gate. Only the
+                        // second trip (coming back from the churner) needs
+                        // to re-enter through the gate.
+                        path: tripIndex === 0
+                            ? [pickup]
+                            : this.churnToCreamAisle2Path(pickup, laneOffset),
+                        speed: 4.0,
+                        carryRadius: 0.36,
+                        label: `AISLE 2 • CRATE ${crateIndex + 1}/${CREAM_CRATE_COUNT}`,
+                        detail: 'A cold-room worker collects an already-crystallised crate from the second aisle.',
                     },
-                },
-            );
-        }
-        stages.push({
-            kind: 'move',
-            path: this.creamToChurnPath(P.creamTrolleyUnloading, laneOffset),
-            speed: 5.8,
-            carryRadius: 1.05,
-            label: 'CRYSTALLISED CREAM • TRANSFER TO CHURNER',
-            detail: 'The worker takes the six-crate trolley from cold storage to the cream-churner staging area.',
-            onStart: () => {
-                actor.root.add(trolley);
-                trolley.position.set(0, -FLOOR_Y, 1.38);
-                trolley.rotation.set(0, 0, 0);
-                actor.carrying = false;
-            },
-            onEnd: () => {
-                this.group.attach(trolley);
-                trolley.position.copy(P.creamTrolleyUnloading);
-                trolley.rotation.set(0, 0, 0);
-            },
-        });
-        for (let crateIndex = 0; crateIndex < CREAM_CRATE_COUNT; crateIndex += 1) {
-            const crate = this.creamCrates[crateIndex];
-            const staging = creamChurnStagingPosition(crateIndex);
-            stages.push(
-                {
-                    kind: 'wait', duration: 0.3, pose: 'Work', faceTarget: P.creamTrolleyUnloading, carryRadius: 0.36,
-                    onEnd: () => this.attach(actor, crate, new THREE.Vector3(0, 0.76, 0.58)),
-                },
-                {
-                    kind: 'move', path: [staging], speed: 5.5, carrying: true, carryRadius: 0.36,
-                    label: `CHURNER STAGING • CRATE ${crateIndex + 1}/${CREAM_CRATE_COUNT}`,
-                    detail: 'The cold-room worker unloads each crate north of the cream churner, ready for controlled feeding.',
-                },
-                {
-                    kind: 'wait', duration: 0.32, pose: 'Work', carrying: true, faceTarget: P.churner,
-                    onEnd: () => {
-                        this.detach(crate, staging);
-                        crate.userData.returned = true;
-                        this.creamReturnedCount += 1;
+                    {
+                        kind: 'wait', duration: 0.4, pose: 'Work', faceTarget: shelf, carryRadius: 0.36,
+                        onEnd: () => this.attach(actor, crate, new THREE.Vector3(0, 0.76, 0.58)),
                     },
-                },
-                ...(crateIndex < CREAM_CRATE_COUNT - 1
-                    ? [{ kind: 'move', path: [P.creamTrolleyUnloading], speed: 5.8 }]
-                    : []),
-            );
+                    {
+                        kind: 'move',
+                        path: this.creamAisle2ToChurnPath(staging, laneOffset),
+                        speed: 4.4,
+                        carrying: true,
+                        carryRadius: 0.36,
+                        label: `CRYSTALLISED CREAM ${crateIndex + 1}/${CREAM_CRATE_COUNT} • CHURNER STAGING`,
+                        detail: 'The crate is carried from the second aisle to the churner staging area.',
+                    },
+                    {
+                        kind: 'wait', duration: 0.32, pose: 'Work', carrying: true, faceTarget: P.churner,
+                        onEnd: () => {
+                            this.detach(crate, staging);
+                            crate.userData.returned = true;
+                            this.creamReturnedCount += 1;
+                            actor.carrying = false;
+                        },
+                    },
+                );
+            }
+            if (workerIndex > 0) {
+                stages.push(
+                    {
+                        kind: 'move',
+                        path: this.churnToCreamGatePath(laneOffset),
+                        speed: 4.4,
+                        label: 'COLD-ROOM WORKER • RETURNING',
+                        detail: 'The relay delivery is complete; this cold-room worker returns into cold storage.',
+                    },
+                    { kind: 'wait', duration: 0.15, onEnd: () => actor.setActive(false) },
+                );
+            }
+            this.addSequence(actorId, stages, () => {
+                if (workerIndex === 0) actor.action = 'Inspect';
+            });
         }
-        this.addSequence(actorId, stages, () => {
-            actor.action = 'Inspect';
-        });
     }
 
     requestChurnSequence() {
@@ -1477,7 +1475,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         actor.setActive(true);
         const stages = [];
         for (let index = 0; index < CREAM_CRATE_COUNT; index += 1) {
-            const crate = this.creamCrates[index];
+            const crate = this.agedCreamCrates[index];
             const staging = creamChurnStagingPosition(index);
             stages.push(
                 { kind: 'move', path: [staging], speed: 4.2, carryRadius: 0.36 },
@@ -1512,6 +1510,13 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         const actor = this.actors.get(actorId);
         actor.setActive(true);
         this.addSequence(actorId, [
+            // Wait for the aisle-2 relay to finish before approaching the
+            // churner panel: the relay's return route to the second aisle
+            // passes close by, and NPC 2 parking there early would block it.
+            {
+                kind: 'condition', pose: 'Inspect', faceTarget: P.creamGateOuter,
+                test: () => this.creamReturnedCount >= CREAM_CRATE_COUNT,
+            },
             { kind: 'move', path: [P.churnPanel], speed: 3.15 },
             {
                 kind: 'wait', duration: 1.0, pose: 'Operate', faceTarget: P.churnPanel,
@@ -1526,26 +1531,26 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             { kind: 'move', path: [P.motorPanel], speed: 3.5 },
             {
                 kind: 'wait', duration: 1.1, pose: 'Operate', faceTarget: P.motorPanel,
-                label: 'BUTTER TRANSFER MOTOR • IOT START',
+                label: 'BUTTER TRANSFER TO BOILER • IOT START',
                 detail: 'The IoT operator activates the enclosed motor that transfers butter toward boiling.',
                 onStart: () => this.setProcessFlow(GHEE_FLOW_PATH.slice(0, 4), 0xffd36e, 0xb86b00),
             },
-            { kind: 'move', path: [P.settlingBoilingPanel], speed: 3.5 },
+            { kind: 'move', path: [point(235.8, 0.4), point(234.3, 3.1), point(227.7, 5.8), point(221.1, 5.7), P.settlingBoilingPanel], speed: 3.5 },
             {
                 kind: 'wait', duration: 1.1, pose: 'Operate', faceTarget: P.settlingBoilingPanel,
-                label: 'SEDIMENTATION → BOILING • IOT CONTROL',
+                label: 'GHEE TRANSFER TO SETTLING TANK • IOT CONTROL',
                 detail: 'Controlled settling and indirect steam boiling are authorised in sequence.',
                 onStart: () => this.setProcessFlow(GHEE_FLOW_PATH.slice(2, 6), 0xffc13d, 0xb35400),
             },
             { kind: 'wait', duration: 4, pose: 'Inspect', faceTarget: P.settlingBoilingPanel },
-            { kind: 'move', path: [P.uvPanel], speed: 3.35 },
+            { kind: 'move', path: [point(215.9, 4.5), point(202.2, 4.3), point(202.6, 7.2), point(202.4, 13.4), point(212.6, 14.2), P.uvPanel], speed: 3.35 },
             {
                 kind: 'wait', duration: 1.15, pose: 'Operate', faceTarget: P.uvPanel,
                 label: 'SETTLING COMPLETE • UV FILTRATION',
                 detail: 'NPC 2 enables final filtration after the simulated settling period.',
                 onStart: () => this.setProcessFlow(GHEE_FLOW_PATH.slice(4, 7), 0xffc23e, 0xa94e00),
             },
-            { kind: 'move', path: [P.packagingPanel], speed: 3.4 },
+            { kind: 'move', path: [point(220.5, 13.3), point(240.6, 11.6), point(243.5, 16.2),  P.packagingPanel], speed: 3.4 },
             {
                 kind: 'wait', duration: 1.2, pose: 'Operate', faceTarget: P.packagingPanel,
                 label: 'PACKAGING LINE • AUTHORISED',
@@ -1556,10 +1561,10 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
                     this.maybeStartFirstBottle();
                 },
             },
-            { kind: 'move', path: [point(258, 20), point(267, 18.5), P.coldStoragePanel], speed: 3.65 },
+            { kind: 'move', path: [point(256.6, 14.1), point(275.5, 7.4), P.coldStoragePanel], speed: 3.65 },
             {
                 kind: 'wait', duration: 1.1, pose: 'Operate', faceTarget: P.coldStoragePanel,
-                label: 'COLD STORAGE IOT • RECEIVING READY',
+                label: 'COLD STORAGE IOT • PACKED GHEE STORAGE',
                 detail: 'The packed-goods room is enabled while the cold-storage team collects the completed crates.',
             },
             {
@@ -1612,6 +1617,11 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         const actorId = 'npc8FinalQaCourier';
         const actor = this.actors.get(actorId);
         this.resetActor(actor, P.packagingPickup.clone().add(new THREE.Vector3(1.2, 0, 1.1)), P.packagingPickup);
+        // NPC 3 was hidden after the incoming-milk test and has stayed
+        // invisible ever since — bring it back to labOutside so someone is
+        // actually there to receive the sample, instead of the courier
+        // arriving at an empty spot and the QA state just flipping on its own.
+        this.resetActor(this.actors.get('npc3LabTechnician'), P.labOutside, P.packagingPickup);
         this.addSequence(actorId, [
             { kind: 'move', path: [P.packagingPickup], speed: 3.8 },
             {
@@ -1619,12 +1629,12 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
                 onEnd: () => this.attach(actor, this.firstBottle, new THREE.Vector3(0.25, 0.92, 0.36)),
             },
             {
-                kind: 'move', path: [point(260, 24), point(285, 24), P.finalQaHandoff], speed: 4.25, carrying: true,
+                kind: 'move', path: [point(260, 24), P.finalQaHandoff], speed: 4.25, carrying: true,
                 label: 'FINAL PACK QA • LABORATORY SAMPLE',
                 detail: 'A packaging worker takes the first sealed ghee bottle to NPC 3 outside the testing laboratory.',
             },
             {
-                kind: 'wait', duration: 0.85, pose: 'Work', carrying: true, faceTarget: P.labDoor,
+                kind: 'wait', duration: 0.85, pose: 'Work', carrying: true, faceTarget: P.labOutside,
                 onEnd: () => {
                     this.firstBottle.visible = false;
                     actor.carrying = false;
@@ -1634,7 +1644,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
                     if (this.finalQaRequested) this.approveFinalQa();
                 },
             },
-            { kind: 'move', path: [point(285, 24), point(260, 24), P.finalQaWorkerHome], speed: 4.45 },
+            { kind: 'move', path: [point(260, 24), P.finalQaWorkerHome], speed: 4.45 },
         ], () => { actor.action = 'Work'; });
     }
 
@@ -2035,6 +2045,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             'gpp-incoming-quality',
             'gpp-final-quality',
             'gpp-packed-crate-assurance',
+            'gpp-analyzer-quality',
         ]) this.statusIndicators?.remove(id);
         super.dispose();
     }

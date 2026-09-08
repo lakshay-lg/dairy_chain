@@ -582,7 +582,7 @@ buddyGuideMarker.add(buddyGuideRing);
 scene.add(buddyGuideMarker);
 
 const buddySettings = {
-    enabled: true,
+    enabled: false,
     mode: 'Follow',
     followDistance: 2.5,
     sideOffset: 1.15,
@@ -4620,17 +4620,21 @@ interiorTransition = new FacilityInteriorTransition({
                     dairyJourneyDirector.setPhase(JOURNEY.TANKER_TRANSIT, { completeChapter: 'mcc' });
                 }
             }
-            if (
-                activeId === 'gppInterior'
-                && exteriorSceneFile === SCENES.GCC_MAIN_MAP
-                && gccFlowPhase === GCC_FLOW.GPP_INSIDE
-            ) {
+            if (activeId === 'gppInterior' && exteriorSceneFile === SCENES.GCC_MAIN_MAP) {
+                // Completing the workflow always advances the flow, even if
+                // gccFlowPhase never reached GPP_INSIDE on the way in (e.g. a
+                // direct/replayed entry into the facility) — the old code
+                // required that exact phase here, so a completed GPP workflow
+                // silently produced no outbound departure and no further
+                // animations, only the "exit to claim" toast from onComplete.
                 if (gppState?.workflowComplete && !pendingGppOutboundDeparture) {
                     pendingGppOutboundDeparture = true;
                     setGccFlowPhase(GCC_FLOW.OUTBOUND_OBSERVE);
-                } else if (!gppState?.workflowComplete) {
+                } else if (!gppState?.workflowComplete && gccFlowPhase === GCC_FLOW.GPP_INSIDE) {
                     // An early exit is allowed, but the finished-goods truck
                     // remains parked and the plant stays available to replay.
+                    // Only revert from GPP_INSIDE specifically, so this can't
+                    // knock the flow backwards from a later phase.
                     setGccFlowPhase(GCC_FLOW.TANKER_PARKED);
                 }
             }

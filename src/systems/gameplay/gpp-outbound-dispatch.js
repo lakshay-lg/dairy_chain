@@ -361,6 +361,10 @@ export class GPPOutboundDispatchDirector {
         return this.vehicle?.parent && this.vehicle.visible && !this.completed ? this.vehicle : null;
     }
 
+    getObservationTarget() {
+        return this.getVehicle();
+    }
+
     resolvePlayerCollision(current, previous) {
         return resolveCircleMovementXZ(current, previous, this.vehicleObstacles(), PLAYER_RADIUS);
     }

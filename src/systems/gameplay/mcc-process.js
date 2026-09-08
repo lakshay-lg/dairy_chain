@@ -1020,6 +1020,7 @@ export class MCCProcessDirector {
             anchor: analyzer,
             visible: true,
             kind: 'shield-badge',
+            size: 'compact',
             title: 'Quality Assured',
             offsetY: 1.15,
             maxDistance: 60,
@@ -1351,8 +1352,8 @@ export class MCCProcessDirector {
             kind: 'checkpoint',
             title: `Farmer ${this.currentDispatchBatchCount + 1}/${this.farmersPerDispatch} · Testing`,
             stages: this.testingStages(),
-            offsetY: 2.35,
-            maxDistance: 15,
+            offsetY: 2.45,
+            maxDistance: 18,
         });
     }
 
