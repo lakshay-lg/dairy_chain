@@ -1022,7 +1022,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             anchor: this.indicatorAnchors.creamGate,
             visible: true,
             kind: 'assurance',
-            size: 'large',
+            size: 'compact',
             title: 'Hygiene maintained',
             offsetY: 0,
             maxDistance: 42,
@@ -1031,7 +1031,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             anchor: this.indicatorAnchors.packedGate,
             visible: true,
             kind: 'assurance',
-            size: 'large',
+            size: 'compact',
             title: 'Hygiene maintained',
             offsetY: 0,
             maxDistance: 42,
@@ -1043,7 +1043,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             typewriter: true,
             title: 'Incoming milk · Testing',
             offsetY: 0,
-            maxDistance: 20,
+            maxDistance: 80,
         });
         this.statusIndicators?.set('gpp-final-quality', {
             anchor: this.indicatorAnchors.finalQa,
@@ -1052,7 +1052,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             typewriter: true,
             title: 'Packed ghee · Final testing',
             offsetY: 0,
-            maxDistance: 20,
+            maxDistance: 80,
         });
         this.statusIndicators?.set('gpp-packed-crate-assurance', {
             anchor: this.indicatorAnchors.packedCrates,
@@ -1102,8 +1102,13 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         this.flow.path = path.map((entry) => entry.clone());
         this.flow.mesh.material.color.setHex(color);
         this.flow.mesh.material.emissive.setHex(emissive);
-        this.flow.mesh.count = path.length > 1 ? FLOW_PARTICLE_COUNT : 0;
-        this.flow.mesh.visible = this.flow.mesh.count > 0;
+
+        // this.flow.mesh.count = path.length > 1 ? FLOW_PARTICLE_COUNT : 0;
+        // this.flow.mesh.visible = this.flow.mesh.count > 0;
+
+        // Process-flow particles temporarily disabled.
+        this.flow.mesh.count = 0;
+        this.flow.mesh.visible = false;
     }
 
     startReceptionArrival() {
@@ -1927,7 +1932,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         }
         this.updateRuntime(dt);
         this.updateCreamFilling(dt);
-        this.updateProcessFlow(dt);
+        // this.updateProcessFlow(dt);
         this.updateFirstBottle(dt);
         this.updateBulkPackaging(dt);
         this.maybeStartCreamRetrieval();

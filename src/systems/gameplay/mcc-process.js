@@ -1011,13 +1011,18 @@ export class MCCProcessDirector {
             this.onCounter(PLACEMENTS.analyzer),
         );
         analyzer.rotation.y = Math.PI / 2;
+        // Permanent certification badge, not a live analyzer-state readout —
+        // always shown regardless of the analyzer's current test cycle.
+        // maxDistance is generous enough to be reachable from anywhere in the
+        // MCC interior; occlusion (built into WorldStatusIndicatorSystem)
+        // hides it behind walls instead of a tight distance cutoff.
         this.statusIndicators?.set('mcc-analyzer-quality', {
             anchor: analyzer,
-            visible: false,
-            kind: 'pill',
-            title: 'Quality checked · Passed',
+            visible: true,
+            kind: 'shield-badge',
+            title: 'Quality Assured',
             offsetY: 1.15,
-            maxDistance: 14,
+            maxDistance: 60,
         });
         const rapidTestBay = addWorkstationProp(
             'rapidTestBay',
@@ -1378,14 +1383,8 @@ export class MCCProcessDirector {
         };
         setLight(testing, state === 'testing' ? 0xffc247 : 0x58605f, state === 'testing' ? 0xff7a00 : 0x000000, state === 'testing' ? 3 : 0);
         setLight(passed, state === 'passed' ? 0x47e59b : 0x52605b, state === 'passed' ? 0x16b86d : 0x000000, state === 'passed' ? 3.2 : 0);
-        this.statusIndicators?.set('mcc-analyzer-quality', {
-            anchor: this.props.analyzer,
-            visible: state === 'passed',
-            kind: 'pill',
-            title: 'Quality checked · Passed',
-            offsetY: 1.15,
-            maxDistance: 14,
-        });
+        // The 'Quality Assured' badge is permanent signage now (set once at
+        // creation), not a live readout of this state — no per-state update.
         if (state === 'passed') this.setTestingMilestone('analyzer');
     }
 

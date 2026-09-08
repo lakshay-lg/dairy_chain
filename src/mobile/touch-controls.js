@@ -114,6 +114,9 @@ export function createTouchControls(callbacks = {}) {
 
     moveZone.addEventListener('pointerdown', (e) => {
         if (activeId !== null) return;
+        // Touching the stick hands movement fully back to the joystick: a
+        // standing run-lock is cleared rather than silently stacking with it.
+        if (runLocked) setRunLocked(false);
         activeId = e.pointerId;
         const bounds = joystick.getBoundingClientRect();
         originX = bounds.left + bounds.width / 2;
@@ -190,6 +193,11 @@ export function createTouchControls(callbacks = {}) {
             suspended = Boolean(active);
             syncGameplayControls();
         },
+        // For callers that hide the RUN button through their own CSS/state
+        // (rather than setSuspended, which would also hide the joystick) —
+        // otherwise a run-lock left on keeps auto-advancing the character
+        // with no visible, reachable button left to turn it back off.
+        setRunLocked,
         get itemMode() { return itemMode; },
         get suspended() { return suspended; },
         get runLocked() { return runLocked; },

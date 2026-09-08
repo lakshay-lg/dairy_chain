@@ -682,9 +682,11 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
         autoStart = false,
         onReceivingComplete = null,
         onOrderComplete = null,
+        statusIndicators = null,
         ...options
     }) {
         super({ ...options, groupName: 'DC_INTERIOR_WORKFLOW_RUNTIME' });
+        this.statusIndicators = statusIndicators;
         this.autoStart = autoStart;
         this.onReceivingComplete = onReceivingComplete;
         this.onOrderComplete = onOrderComplete;
@@ -713,6 +715,7 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
             this.ready = true;
             this.setStatus('DC RECEIVING READY', 'Observe the receiving lane to begin placing the six incoming crates into cold storage.');
             if (this.autoStart) this.startReceiving();
+            this.installColdStorageHygieneSign();
             return true;
         } catch (error) {
             console.error('[dc-workflow] failed to initialize interior workflow', error);
@@ -1109,6 +1112,33 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
             actors: this.actorDebug(),
             dynamicObstacleCount: this.getDynamicObstacles().length,
         };
+    }
+
+    // No authored gate/door object exists for this room, so the anchor is a
+    // hand-placed point at the same in/out threshold the cold-storage
+    // workers already walk through (INTERIOR.coldGateInside), raised to wall
+    // sign height — same precedent GPP's own cold-gate signs use.
+    installColdStorageHygieneSign() {
+        const anchor = new THREE.Object3D();
+        anchor.position.set(INTERIOR.coldGateInside.x, 2.4, INTERIOR.coldGateInside.z);
+        anchor.userData.ignoreCollision = true;
+        anchor.userData.ignoreEditorSelection = true;
+        this.group.add(anchor);
+        this.coldStorageHygieneAnchor = anchor;
+        this.statusIndicators?.set('dc-cold-storage-hygiene', {
+            anchor,
+            visible: true,
+            kind: 'assurance',
+            size: 'compact',
+            title: 'Hygiene maintained',
+            offsetY: 0,
+            maxDistance: 40,
+        });
+    }
+
+    dispose() {
+        this.statusIndicators?.remove('dc-cold-storage-hygiene');
+        super.dispose();
     }
 }
 

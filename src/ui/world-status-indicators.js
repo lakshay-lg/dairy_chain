@@ -1,8 +1,42 @@
 import * as THREE from 'three';
+import { isOcclusionRayBlocked } from '../systems/environment/advertising-billboards.js';
 
 const DEFAULT_MAX_DISTANCE = 14;
+// Skips the line-of-sight raycast once this close to the camera, and clears
+// the ray's near/far ends short of both endpoints so the indicator's own
+// (invisible) anchor and any collider noise right at the camera don't count
+// as an occluder.
+const OCCLUSION_RAY_MARGIN = 0.15;
 const _worldPosition = new THREE.Vector3();
 const _screenPosition = new THREE.Vector3();
+const _occlusionOrigin = new THREE.Vector3();
+const _occlusionDirection = new THREE.Vector3();
+
+// Progress-bar color grading: red -> orange -> yellow -> green as the
+// fraction of completed stages increases.
+const PROGRESS_COLOR_STOPS = [
+    [0, [229, 72, 77]],
+    [0.34, [237, 137, 54]],
+    [0.67, [237, 197, 66]],
+    [1, [56, 193, 118]],
+];
+
+function progressColor(value) {
+    const v = THREE.MathUtils.clamp(value, 0, 1);
+    for (let i = 1; i < PROGRESS_COLOR_STOPS.length; i += 1) {
+        const [prevT, prevC] = PROGRESS_COLOR_STOPS[i - 1];
+        const [nextT, nextC] = PROGRESS_COLOR_STOPS[i];
+        if (v <= nextT) {
+            const t = (v - prevT) / Math.max(1e-6, nextT - prevT);
+            const r = Math.round(THREE.MathUtils.lerp(prevC[0], nextC[0], t));
+            const g = Math.round(THREE.MathUtils.lerp(prevC[1], nextC[1], t));
+            const b = Math.round(THREE.MathUtils.lerp(prevC[2], nextC[2], t));
+            return `rgb(${r},${g},${b})`;
+        }
+    }
+    const [, last] = PROGRESS_COLOR_STOPS[PROGRESS_COLOR_STOPS.length - 1];
+    return `rgb(${last[0]},${last[1]},${last[2]})`;
+}
 
 const STYLES = `
 #world-status-indicators{position:fixed;inset:0;z-index:116;overflow:hidden;pointer-events:none;font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
@@ -26,6 +60,25 @@ const STYLES = `
 .world-status-indicator[data-size='large'] .world-status-indicator__heading{gap:11px;padding:13px 16px;font-size:14px;line-height:1.2}
 .world-status-indicator[data-size='large'] .world-status-indicator__shield{width:25px;height:28px}
 .world-status-indicator[data-size='large'] .world-status-indicator__lines{padding:0 16px 14px;font-size:12px}
+.world-status-indicator[data-size='compact']{max-width:min(230px,calc(100vw - 24px))}
+.world-status-indicator[data-size='compact'] .world-status-indicator__card{border-width:2px;border-radius:14px}
+.world-status-indicator[data-size='compact'] .world-status-indicator__heading{padding:9px 14px;font-size:14px;gap:9px;white-space:normal;text-align:center;justify-content:center}
+.world-status-indicator[data-size='compact'] .world-status-indicator__shield{width:22px;height:24px}
+.world-status-indicator[data-kind='shield-badge'] .world-status-indicator__card{border-radius:999px;border-color:rgba(113,236,169,.68);background:linear-gradient(145deg,rgba(11,48,34,.97),rgba(5,27,23,.95))}
+.world-status-indicator[data-kind='shield-badge']{max-width:min(230px,calc(100vw - 24px))}
+.world-status-indicator[data-kind='shield-badge'] .world-status-indicator__heading{justify-content:center;gap:10px;padding:10px 22px;color:#9af3c5;font-size:13px;text-transform:none;letter-spacing:.02em}
+.world-status-indicator[data-kind='shield-badge'] .world-status-indicator__dot{display:none}
+.world-status-indicator[data-kind='shield-badge'] .world-status-indicator__shield{display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:22px;height:22px;padding:3px;border:1.5px solid rgba(113,236,169,.6);border-radius:50%;background:rgba(113,236,169,.16)}
+.world-status-indicator[data-kind='shield-badge'] .world-status-indicator__lines,
+.world-status-indicator[data-kind='shield-badge'] .world-status-indicator__stages{display:none}
+.world-status-indicator__wipe{display:none;min-height:2.4em;padding:2px 16px 8px;color:#f4fffb;font-size:15px;font-weight:850;line-height:1.2;letter-spacing:.01em;text-align:center}
+.world-status-indicator__progress{display:none;height:6px;margin:0 16px 12px;overflow:hidden;border-radius:999px;background:rgba(255,255,255,.14)}
+.world-status-indicator__progress-fill{width:0%;height:100%;border-radius:inherit;background:#e5484d;transition:width .35s ease,background-color .35s ease}
+.world-status-indicator[data-kind='progress']{max-width:min(340px,calc(100vw - 24px))}
+.world-status-indicator[data-kind='progress'] .world-status-indicator__wipe,
+.world-status-indicator[data-kind='progress'] .world-status-indicator__progress{display:block}
+.world-status-indicator[data-kind='progress'] .world-status-indicator__lines,
+.world-status-indicator[data-kind='progress'] .world-status-indicator__stages{display:none}
 .world-status-indicator__stages{display:flex;align-items:flex-start;gap:0;padding:2px 10px 10px;min-width:250px}
 .world-status-indicator__stage{position:relative;flex:1;min-width:0;padding-top:18px;color:#688e86;font-size:8px;font-weight:750;line-height:1.15;text-align:center}
 .world-status-indicator__stage::before{content:'';position:absolute;top:4px;left:50%;width:9px;height:9px;border:2px solid #567b74;border-radius:50%;background:#102e2a;transform:translateX(-50%);z-index:1}
@@ -63,8 +116,9 @@ function normalizedStages(stages) {
 }
 
 export class WorldStatusIndicatorSystem {
-    constructor({ documentRef = globalThis.document } = {}) {
+    constructor({ documentRef = globalThis.document, getOcclusionCollider = null } = {}) {
         this.document = documentRef;
+        this.getOcclusionCollider = typeof getOcclusionCollider === 'function' ? getOcclusionCollider : null;
         this.entries = new Map();
         this.layer = null;
         if (!this.document) return;
@@ -89,6 +143,10 @@ export class WorldStatusIndicatorSystem {
                         <span class="world-status-indicator__shield" aria-hidden="true"><svg viewBox="0 0 24 26"><path d="M12 1.8 21 5v7.1c0 5.7-3.8 10.2-9 12.1-5.2-1.9-9-6.4-9-12.1V5z"/><path d="m7.8 12.7 2.7 2.8 5.9-6.2"/></svg></span>
                         <span data-world-status-heading></span>
                     </div>
+                    <div class="world-status-indicator__wipe" data-world-status-wipe></div>
+                    <div class="world-status-indicator__progress" data-world-status-progress>
+                        <div class="world-status-indicator__progress-fill" data-world-status-progress-fill></div>
+                    </div>
                     <div class="world-status-indicator__lines" data-world-status-lines></div>
                     <div class="world-status-indicator__stages" data-world-status-stages hidden></div>
                 </div>`;
@@ -97,6 +155,8 @@ export class WorldStatusIndicatorSystem {
                 id: key,
                 element,
                 heading: element.querySelector('[data-world-status-heading]'),
+                wipe: element.querySelector('[data-world-status-wipe]'),
+                progressFill: element.querySelector('[data-world-status-progress-fill]'),
                 lines: element.querySelector('[data-world-status-lines]'),
                 stages: element.querySelector('[data-world-status-stages]'),
                 anchor: null,
@@ -109,6 +169,11 @@ export class WorldStatusIndicatorSystem {
                 title: '',
                 lineValues: [],
                 stageValues: [],
+                wipeTarget: '',
+                wipeDisplayed: '',
+                wipeFrom: '',
+                wipeStart: null,
+                progressValue: -1,
                 offsetY: 0,
                 maxDistance: DEFAULT_MAX_DISTANCE,
             };
@@ -122,7 +187,7 @@ export class WorldStatusIndicatorSystem {
             entry.maxDistance = Math.max(1, Number(state.maxDistance) || DEFAULT_MAX_DISTANCE);
         }
         const kind = String(state.kind ?? entry.kind ?? 'pill');
-        const size = state.size === 'large' ? 'large' : (state.size === 'normal' ? 'normal' : entry.size);
+        const size = ['large', 'normal', 'compact'].includes(state.size) ? state.size : entry.size;
         const typewriter = 'typewriter' in state ? Boolean(state.typewriter) : entry.typewriter;
         const title = String(state.title ?? entry.title ?? '');
         const lines = Array.isArray(state.lines)
@@ -142,7 +207,25 @@ export class WorldStatusIndicatorSystem {
         entry.lineValues = lines;
         entry.stageValues = stages;
         if (contentChanged) this.renderEntry(entry);
+        if ('wipeText' in state) this.setWipeText(entry, state.wipeText);
+        if ('progress' in state) this.setProgress(entry, state.progress);
         return entry;
+    }
+
+    setWipeText(entry, text) {
+        const next = String(text ?? '');
+        if (entry.wipeTarget === next) return;
+        entry.wipeFrom = entry.wipeDisplayed;
+        entry.wipeTarget = next;
+        entry.wipeStart = null;
+    }
+
+    setProgress(entry, value) {
+        const next = THREE.MathUtils.clamp(Number(value) || 0, 0, 1);
+        if (entry.progressValue === next) return;
+        entry.progressValue = next;
+        entry.progressFill.style.width = `${Math.round(next * 100)}%`;
+        entry.progressFill.style.backgroundColor = progressColor(next);
     }
 
     renderEntry(entry) {
@@ -191,6 +274,41 @@ export class WorldStatusIndicatorSystem {
         });
     }
 
+    // "Progress" kind only: erases the previously displayed phrase character
+    // by character, then types the new target in — rather than the additive,
+    // never-erasing typewriter above, which is built for a growing checklist.
+    updateWipeText(entry) {
+        if (entry.kind !== 'progress') return;
+        const reducedMotion = this.document.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        if (reducedMotion) {
+            if (entry.wipeDisplayed !== entry.wipeTarget) {
+                entry.wipeDisplayed = entry.wipeTarget;
+                entry.wipe.textContent = entry.wipeDisplayed;
+            }
+            return;
+        }
+        const now = this.document.defaultView?.performance?.now?.() ?? Date.now();
+        if (entry.wipeStart == null) entry.wipeStart = now;
+        const elapsed = now - entry.wipeStart;
+        const eraseDuration = entry.wipeFrom.length ? Math.min(260, entry.wipeFrom.length * 14) : 0;
+        const charDuration = 32;
+        let displayed;
+        if (elapsed < eraseDuration) {
+            const remaining = Math.max(0, Math.round(entry.wipeFrom.length * (1 - elapsed / eraseDuration)));
+            displayed = entry.wipeFrom.slice(0, remaining);
+        } else {
+            const typedCount = Math.max(0, Math.min(
+                entry.wipeTarget.length,
+                Math.floor((elapsed - eraseDuration) / charDuration),
+            ));
+            displayed = entry.wipeTarget.slice(0, typedCount);
+        }
+        if (displayed !== entry.wipeDisplayed) {
+            entry.wipeDisplayed = displayed;
+            entry.wipe.textContent = displayed;
+        }
+    }
+
     hide(id) {
         const entry = this.entries.get(String(id));
         if (!entry) return false;
@@ -236,6 +354,24 @@ export class WorldStatusIndicatorSystem {
                 entry.element.style.display = 'none';
                 continue;
             }
+            if (this.getOcclusionCollider) {
+                camera.getWorldPosition(_occlusionOrigin);
+                _occlusionDirection.subVectors(_worldPosition, _occlusionOrigin);
+                const rayDistance = _occlusionDirection.length();
+                if (rayDistance > OCCLUSION_RAY_MARGIN) {
+                    _occlusionDirection.multiplyScalar(1 / rayDistance);
+                    const occluded = isOcclusionRayBlocked({
+                        collider: this.getOcclusionCollider() ?? null,
+                        origin: _occlusionOrigin,
+                        direction: _occlusionDirection,
+                        distance: rayDistance - OCCLUSION_RAY_MARGIN,
+                    });
+                    if (occluded) {
+                        entry.element.style.display = 'none';
+                        continue;
+                    }
+                }
+            }
             const fadeStart = entry.maxDistance * 0.72;
             const fade = distance <= fadeStart
                 ? 1
@@ -243,6 +379,7 @@ export class WorldStatusIndicatorSystem {
             const scale = 0.92 + Math.max(0, fade) * 0.08;
             entry.element.style.display = 'block';
             this.updateTypewriter(entry);
+            this.updateWipeText(entry);
             entry.element.style.left = `${(_screenPosition.x * 0.5 + 0.5) * width}px`;
             entry.element.style.top = `${(-_screenPosition.y * 0.5 + 0.5) * height}px`;
             entry.element.style.opacity = Math.max(0, fade).toFixed(2);
@@ -264,6 +401,8 @@ export class WorldStatusIndicatorSystem {
             title: entry.title,
             lines: [...entry.lineValues],
             stages: entry.stageValues.map((stage) => ({ ...stage })),
+            wipeText: entry.wipeTarget,
+            progress: entry.progressValue,
             attached: Boolean(entry.anchor?.parent),
         }]));
     }

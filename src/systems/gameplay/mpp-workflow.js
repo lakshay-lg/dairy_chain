@@ -1352,9 +1352,11 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
         onIntakeComplete = null,
         onPackagingComplete = null,
         packageTextureUrl = DEFAULT_PACKAGE_TEXTURE,
+        statusIndicators = null,
         ...options
     }) {
         super({ ...options, groupName: 'MPP_INTERIOR_WORKFLOW_RUNTIME' });
+        this.statusIndicators = statusIndicators;
         this.sampleReady = sampleReady;
         this.onIntakeComplete = onIntakeComplete;
         this.onPackagingComplete = onPackagingComplete;
@@ -1419,6 +1421,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             if (this.disposed) return false;
             this.ready = true;
             this.setStatus('MPP PROCESS READY', 'Observe raw receiving to begin laboratory approval for the arrived batch.');
+            this.installColdStorageHygieneSign();
             return true;
         } catch (error) {
             console.error('[mpp-workflow] failed to initialize interior sequence', error);
@@ -2043,7 +2046,24 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
         };
     }
 
+    // The cold room's airlock inner door is a real authored object right at
+    // the room's threshold, unlike most other facilities' hand-placed points.
+    installColdStorageHygieneSign() {
+        const door = this.root.getObjectByName('MPP_COLD_AIRLOCK_INNER_DOOR');
+        if (!door) return;
+        this.statusIndicators?.set('mpp-cold-storage-hygiene', {
+            anchor: door,
+            visible: true,
+            kind: 'assurance',
+            size: 'compact',
+            title: 'Hygiene maintained',
+            offsetY: 2.2,
+            maxDistance: 40,
+        });
+    }
+
     dispose() {
+        this.statusIndicators?.remove('mpp-cold-storage-hygiene');
         this.packageTexture?.dispose();
         this.packageTexture = null;
         super.dispose();

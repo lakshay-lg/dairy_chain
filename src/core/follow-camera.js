@@ -42,6 +42,11 @@ export class FollowCamera {
         this.currentDistance = camera.position.distanceTo(controls.target);
         this.manualOrbiting = false;
         this.manualOrbitCooldown = 0;
+        // Set while the player must stay oriented toward a fixed point (e.g. a
+        // facility screen). Soft-locks yaw the same way heading-follow does:
+        // manual orbiting still overrides it, and it eases back once released.
+        this.focusPoint = null;
+        this.focusDirection = new THREE.Vector3();
 
         // OrbitControls emits these only for actual pointer/wheel interaction,
         // so normal camera updates do not accidentally disable heading assist.
@@ -52,6 +57,15 @@ export class FollowCamera {
             this.manualOrbiting = false;
             this.manualOrbitCooldown = this.settings.manualOrbitDelay ?? 1.35;
         });
+    }
+
+    setFocusPoint(point) {
+        if (!point) {
+            this.focusPoint = null;
+            return;
+        }
+        if (!this.focusPoint) this.focusPoint = new THREE.Vector3();
+        this.focusPoint.copy(point);
     }
 
     syncFromCurrent() {
@@ -86,6 +100,26 @@ export class FollowCamera {
         this.targetShift.subVectors(this.controls.target, this.previousTarget);
         this.camera.position.add(this.targetShift);
 
+        // Same gate as the yaw lock below: manual dragging always wins while
+        // it's happening, and this only resumes once the cooldown clears —
+        // otherwise it would fight the player's own vertical drag input.
+        const focusActive = Boolean(this.focusPoint);
+        const focusLockAllowed = settings.headingFollow !== false
+            && !this.manualOrbiting && this.manualOrbitCooldown <= 0;
+        if (focusActive && focusLockAllowed) {
+            // Applied directly to the target's height, after the general
+            // player-follow step above rather than blended into it, and
+            // eased at the same headingSharpness pace as the yaw lock below
+            // — so both axes recover from a manual drag at matching speed
+            // instead of vertical snapping noticeably faster or slower. The
+            // caller already bakes the desired framing padding into
+            // focusPoint.y (see GPPTestingVideoSystem.getCameraFocusPoint),
+            // so easing straight toward it is correct at any distance,
+            // unlike a fixed blend fraction toward the raw screen height.
+            const verticalAlpha = 1 - Math.exp(-(settings.headingSharpness ?? 1.45) * dt);
+            this.controls.target.y = THREE.MathUtils.lerp(this.controls.target.y, this.focusPoint.y, verticalAlpha);
+        }
+
         this.offset.subVectors(this.camera.position, this.controls.target);
         if (this.offset.lengthSq() < 1e-6) this.offset.set(0, 1.5, 5);
 
@@ -93,14 +127,29 @@ export class FollowCamera {
         // preserved, and recent manual orbit input always takes priority.
         const speed = Math.hypot(horizontalVelocity.x, horizontalVelocity.z);
         const minSpeed = settings.headingMinSpeed ?? 0.75;
-        if (settings.headingFollow !== false &&
-            !this.manualOrbiting && this.manualOrbitCooldown <= 0 && speed > minSpeed) {
+        if (focusLockAllowed && (focusActive || speed > minSpeed)) {
             const horizontalRadius = Math.hypot(this.offset.x, this.offset.z);
             if (horizontalRadius > 1e-4) {
                 const currentYaw = Math.atan2(this.offset.x, this.offset.z);
-                const desiredYaw = Math.atan2(-horizontalVelocity.x, -horizontalVelocity.z);
-                const fullSpeed = Math.max(minSpeed + 0.01, settings.headingFullSpeed ?? 7);
-                const speedWeight = THREE.MathUtils.smoothstep(speed, minSpeed, fullSpeed);
+                let desiredYaw;
+                let speedWeight;
+                if (focusActive) {
+                    // Camera stays on the far side of the player from the focus
+                    // point, so player and target line up in view beyond them.
+                    this.focusDirection.set(
+                        this.controls.target.x - this.focusPoint.x,
+                        0,
+                        this.controls.target.z - this.focusPoint.z,
+                    );
+                    desiredYaw = this.focusDirection.lengthSq() > 1e-6
+                        ? Math.atan2(this.focusDirection.x, this.focusDirection.z)
+                        : currentYaw;
+                    speedWeight = 1;
+                } else {
+                    desiredYaw = Math.atan2(-horizontalVelocity.x, -horizontalVelocity.z);
+                    const fullSpeed = Math.max(minSpeed + 0.01, settings.headingFullSpeed ?? 7);
+                    speedWeight = THREE.MathUtils.smoothstep(speed, minSpeed, fullSpeed);
+                }
                 const yawAlpha = 1 - Math.exp(-(settings.headingSharpness ?? 1.45) * speedWeight * dt);
                 const nextYaw = currentYaw + shortestAngle(currentYaw, desiredYaw) * yawAlpha;
                 this.offset.x = Math.sin(nextYaw) * horizontalRadius;

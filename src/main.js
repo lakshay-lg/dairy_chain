@@ -451,6 +451,7 @@ function syncGameplayInputAvailability() {
     gameShell?.setExternalOverlayActive(capturesNonShellGameplayInput());
     const captured = capturesGameplayInput();
     syncGppWorkflowPauseReasons(captured);
+    gppTestingVideoSystem?.setExternallyPaused(captured);
     if (captured) {
         clearGameplayInput();
         if (openWorldAutopilot?.active) {
@@ -1876,6 +1877,84 @@ function clearFacilityExteriorInteractions() {
     }
 }
 
+// The two "Ghee Processing Plant" signs baked into the GCC exterior model are
+// authored 3D text geometry (nodes 'Text' and 'Text.001' in ghee-main-map.glb
+// — confirmed by inspecting the glTF JSON directly), not a texture, so their
+// wording can't be edited without touching the source file. Instead each
+// original text mesh is hidden and a matching flat, transparent canvas-text
+// plane reading the new copy is placed in its exact spot (same parent
+// transform, same local bbox), leaving the backing board/wall mesh and the
+// .glb itself untouched.
+const GPP_EXTERIOR_SIGN_REPLACEMENTS = Object.freeze([
+    // Ground sign in front of the building.
+    { nodeName: 'Text', width: 20.21, height: 2.07, centerX: 10.22, centerZ: -0.52 },
+    // Smaller sign mounted higher on the building wall. The loader strips the
+    // dot from this node's authored name ('Text.001' -> 'Text001'), unlike
+    // the ground sign's plain 'Text' — confirmed by traversing the live scene.
+    { nodeName: 'Text001', width: 13.47, height: 1.38, centerX: 6.81, centerZ: -0.35 },
+]);
+const GPP_EXTERIOR_SIGN_TEXT = 'Processing Plant';
+
+function createGppExteriorSignTexture(documentRef) {
+    const canvas = documentRef.createElement('canvas');
+    canvas.width = 1024;
+    canvas.height = 128;
+    const context = canvas.getContext('2d');
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.fillStyle = '#1c1c1c';
+    let fontSize = 92;
+    context.font = `700 ${fontSize}px Arial, sans-serif`;
+    const maxTextWidth = canvas.width - 60;
+    const measured = context.measureText(GPP_EXTERIOR_SIGN_TEXT).width;
+    if (measured > maxTextWidth) {
+        fontSize *= maxTextWidth / measured;
+        context.font = `700 ${fontSize}px Arial, sans-serif`;
+    }
+    context.fillText(GPP_EXTERIOR_SIGN_TEXT, canvas.width / 2, canvas.height / 2);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+}
+
+function applyGppExteriorSignOverrides(root) {
+    if (!root || !globalThis.document) return;
+    for (const { nodeName, width, height, centerX, centerZ } of GPP_EXTERIOR_SIGN_REPLACEMENTS) {
+        const original = root.getObjectByName(nodeName);
+        if (!original?.parent) {
+            console.warn(`[gpp-sign] could not find node "${nodeName}" under the loaded exterior scene; leaving it untouched.`);
+            continue;
+        }
+        original.visible = false;
+        original.userData.ignoreCollision = true;
+        const plane = new THREE.Mesh(
+            new THREE.PlaneGeometry(width, height),
+            new THREE.MeshBasicMaterial({
+                map: createGppExteriorSignTexture(globalThis.document),
+                transparent: true,
+                side: THREE.DoubleSide,
+                toneMapped: false,
+            }),
+        );
+        // The original text mesh already lies flat in its own local XZ plane
+        // (its extrusion/thickness axis is local Y) — matching that here
+        // keeps this replacement aligned once the parent's authored
+        // rotation stands the whole group upright in world space.
+        plane.rotation.x = -Math.PI / 2;
+        plane.position.set(centerX, 0.05, centerZ);
+        plane.userData.ignoreCollision = true;
+        plane.userData.ignoreEditorSelection = true;
+        plane.renderOrder = 5;
+        const replacement = new THREE.Group();
+        replacement.name = `${nodeName}_SIGN_REPLACEMENT`;
+        replacement.position.copy(original.position);
+        replacement.quaternion.copy(original.quaternion);
+        replacement.scale.copy(original.scale);
+        replacement.add(plane);
+        original.parent.add(replacement);
+    }
+}
+
 const MAIN_MAP_FACILITIES = Object.freeze([
     Object.freeze({
         id: 'COLD_STORAGE',
@@ -2329,11 +2408,14 @@ const journeyObservationMarker = new JourneyObservationMarker({
 const facilityCheckpointMarker = new FacilityCheckpointMarker({
     scene,
 });
-const worldStatusIndicators = new WorldStatusIndicatorSystem();
+const worldStatusIndicators = new WorldStatusIndicatorSystem({
+    getOcclusionCollider: () => worldCollider,
+});
 const navigationArrow = new NavigationArrow({ scene });
 openWorldAutopilot = new OpenWorldAutopilot();
 const journeyObservationTarget = new THREE.Vector3();
 const autopilotEntryTarget = new THREE.Vector3();
+const gppVideoFocusPoint = new THREE.Vector3();
 const objectiveCameraForward = new THREE.Vector3();
 let currentJourneyObservationGate = null;
 let lastAutopilotArrivalId = null;
@@ -3022,6 +3104,13 @@ function updateActiveGameplayDirectors(delta, playerPosition) {
     if (interiorWorkflow === 'gppInterior') {
         // Observation remains responsive while the GPP simulation is frozen.
         gppTestingVideoSystem?.update(playerPosition, delta);
+        // Soft-lock the camera toward the screen while watching; joystick
+        // movement still works, and manual orbiting still overrides this.
+        followCamera.setFocusPoint(
+            gppTestingVideoSystem?.inside
+                ? gppTestingVideoSystem.getCameraFocusPoint(camera, gppVideoFocusPoint)
+                : null,
+        );
         if (gppTestingVideoSystem?.inside && !gppTestingVideoSystem.completed) {
             // Keep this guidance occupying the same top-centre layer as the
             // journey-saved toast for the full observation session.
@@ -3038,6 +3127,8 @@ function updateActiveGameplayDirectors(delta, playerPosition) {
         } else {
             gameShell?.hideToast(GPP_VIDEO_WARNING_TOAST_KEY);
         }
+    } else if (followCamera.focusPoint) {
+        followCamera.setFocusPoint(null);
     }
     if (npcNavigationEditor?.paused) return;
 
@@ -4133,6 +4224,7 @@ function loadScene(filename) {
 
             if (filename === SCENES.GCC_MAIN_MAP) {
                 prepareEmbeddedFacilityInteractions(currentBgScene);
+                applyGppExteriorSignOverrides(currentBgScene);
                 syncExteriorJourneyDirectors();
             }
 
@@ -4666,6 +4758,12 @@ interiorTransition = new FacilityInteriorTransition({
                             return;
                         }
                         if (inside) {
+                            // The RUN button hides while watching (focus mode
+                            // is CSS-only and touch-controls has no idea why
+                            // it's hidden), so a run-lock left on would keep
+                            // auto-advancing the player straight into the
+                            // screen with no reachable button left to stop it.
+                            touchControls?.setRunLocked(false);
                             gameShell?.showToast({
                                 key: GPP_VIDEO_WARNING_TOAST_KEY,
                                 title: 'GPP process and voice paused',
@@ -4705,6 +4803,7 @@ interiorTransition = new FacilityInteriorTransition({
                 mppInteriorWorkflowDirector?.dispose();
                 mppInteriorWorkflowDirector = new MPPInteriorWorkflowDirector({
                     root: interiorRoot,
+                    statusIndicators: worldStatusIndicators,
                     sampleReady: mppSampleReady || [
                         JOURNEY.MPP_INTAKE_OBSERVE,
                         JOURNEY.MPP_INTAKE_RUNNING,
@@ -4732,6 +4831,7 @@ interiorTransition = new FacilityInteriorTransition({
                 dcInteriorWorkflowDirector = new DCInteriorWorkflowDirector({
                     root: interiorRoot,
                     loader,
+                    statusIndicators: worldStatusIndicators,
                     propAssetUrl: ASSETS.models.props.dcWorkflow,
                     onReceivingComplete: () => {
                         dairyJourneyDirector.setPhase(JOURNEY.DC_ORDER_OBSERVE);
@@ -5418,6 +5518,11 @@ function animate() {
         if (touchControls && touchControls.input.magnitude > 0.001) {
             inputDirection.addScaledVector(playerForward, touchControls.input.moveY);
             inputDirection.addScaledVector(playerRight, touchControls.input.moveX);
+        } else if (touchControls?.input.run) {
+            // RUN with the stick untouched auto-advances the character forward;
+            // touching the stick cancels the lock (see touch-controls.js) and
+            // movement falls through to the joystick branch above instead.
+            inputDirection.add(playerForward);
         } else {
             if (keys.w) inputDirection.add(playerForward);
             if (keys.s) inputDirection.sub(playerForward);
@@ -5600,6 +5705,7 @@ function animate() {
     if (!editorCapturesInput) {
         followCamera.update(delta, playerMotion.velocity);
         controls.update();
+        gppTestingVideoSystem?.fitScreenToViewport(camera);
     }
 
     updateCowHealthIndicators(renderCamera);
