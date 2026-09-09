@@ -345,6 +345,19 @@ const playerSettings = {
     character: savedCharacter ?? 'Custom Avatar'
 };
 const playerMotion = new PlayerMotion();
+// MCC and the Distribution Center are small, tightly laid-out interiors —
+// full outdoor joystick/run speed blows past the process stations before
+// the player can actually focus on them. Both walk and run are scaled down
+// together by the same factor; every other interior and the open world are
+// unaffected.
+const INTERIOR_SPEED_MULTIPLIER = Object.freeze({
+    mccInterior: 0.4,
+    coldStorageInterior: 0.4,
+});
+function currentInteriorSpeedScale() {
+    if (interiorTransition?.state !== 'interior') return 1;
+    return INTERIOR_SPEED_MULTIPLIER[interiorTransition.activeId] ?? 1;
+}
 if (!CHARACTER_MODELS.includes(playerSettings.character)) playerSettings.character = 'Custom Avatar';
 
 function applyCharacterSelection() {
@@ -443,6 +456,16 @@ function syncGppWorkflowPauseReasons(captured = capturesGameplayInput()) {
     gppInteriorWorkflowDirector?.setPauseReason('npc-navigation', Boolean(npcNavigationEditor?.paused));
 }
 
+// Same problem as GPP's narration: the pause screen zeroes delta, which
+// freezes every visual sequence, but the narration's HTMLAudioElement plays
+// in real wall-clock time regardless of delta, so it kept talking through a
+// paused MCC animation.
+function syncMccWorkflowPauseReasons(captured = capturesGameplayInput()) {
+    mccProcessDirector?.setPauseReason('ui-overlay', Boolean(captured));
+    mccProcessDirector?.setPauseReason('document-hidden', Boolean(document.hidden));
+    mccProcessDirector?.setPauseReason('npc-navigation', Boolean(npcNavigationEditor?.paused));
+}
+
 function isEditingText(target) {
     return Boolean(target?.isContentEditable || target?.closest?.('input, textarea, select'));
 }
@@ -451,6 +474,7 @@ function syncGameplayInputAvailability() {
     gameShell?.setExternalOverlayActive(capturesNonShellGameplayInput());
     const captured = capturesGameplayInput();
     syncGppWorkflowPauseReasons(captured);
+    syncMccWorkflowPauseReasons(captured);
     gppTestingVideoSystem?.setExternallyPaused(captured);
     if (captured) {
         clearGameplayInput();
@@ -2441,6 +2465,24 @@ const worldStatusIndicators = new WorldStatusIndicatorSystem({
     getOcclusionCollider: () => worldCollider,
 });
 const navigationArrow = new NavigationArrow({ scene });
+// GPP's own "look here next" guide — same look and back-and-forth motion as
+// the main navigation arrow, but it tracks the interior storyline's current
+// focus actor instead of an autopilot destination, and it's colored
+// differently so the two are never confused if a player somehow sees both.
+const gppFocusArrow = new NavigationArrow({ scene, color: 0xffc94a });
+const gppFocusTarget = new THREE.Vector3();
+const gppFocusFrustum = new THREE.Frustum();
+const gppFocusProjScreenMatrix = new THREE.Matrix4();
+const GPP_FOCUS_HIDE_RADIUS = 10;
+
+// Used to decide when the GPP focus arrow can hide: the target NPC must be
+// both close by and actually inside the camera's view frustum, not just
+// nearby off to the side or behind the player.
+function isPositionOnScreen(position, cam) {
+    gppFocusProjScreenMatrix.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    gppFocusFrustum.setFromProjectionMatrix(gppFocusProjScreenMatrix);
+    return gppFocusFrustum.containsPoint(position);
+}
 openWorldAutopilot = new OpenWorldAutopilot();
 const journeyObservationTarget = new THREE.Vector3();
 const autopilotEntryTarget = new THREE.Vector3();
@@ -3237,6 +3279,25 @@ function updateActiveGameplayDirectors(delta, playerPosition) {
         && !gameShell.capturesInput()
         && !interiorTransition?.locked,
     ));
+
+    if (interiorWorkflow === 'gppInterior') {
+        const focusTarget = gppInteriorWorkflowDirector?.resolveFocusTarget(gppFocusTarget) ?? null;
+        let focusEnabled = false;
+        if (focusTarget) {
+            const distance = playerMesh.position.distanceTo(focusTarget);
+            const onScreen = isPositionOnScreen(focusTarget, camera);
+            focusEnabled = Boolean(
+                gameShell?.started
+                && !gameShell.loading
+                && !gameShell.capturesInput()
+                && !interiorTransition?.locked
+                && !(distance <= GPP_FOCUS_HIDE_RADIUS && onScreen),
+            );
+        }
+        gppFocusArrow.update(playerMesh.position, focusTarget, focusEnabled);
+    } else {
+        gppFocusArrow.update(null, null, false);
+    }
 }
 
 function resolveActivePlayerDynamicCollisions(current, previous) {
@@ -3775,6 +3836,7 @@ function disposeCurrentEnvironment() {
     colliderDebugOverlay.clear();
     openWorldAutopilot?.cancel('environment-change');
     navigationArrow.update(null, null, false);
+    gppFocusArrow.update(null, null, false);
     currentJourneyObservationGate = null;
     lastAutopilotArrivalId = null;
     gameShell?.setAutopilot(null);
@@ -4786,6 +4848,7 @@ interiorTransition = new FacilityInteriorTransition({
                     },
                 });
                 void mccProcessDirector.init();
+                syncMccWorkflowPauseReasons();
             }
             if (
                 interiorTransition?.activeId === 'gppInterior'
@@ -5450,6 +5513,7 @@ function animate() {
     renderElapsedTime += frameDelta;
     const editorCapturesInput = capturesGameplayInput();
     syncGppWorkflowPauseReasons(editorCapturesInput);
+    syncMccWorkflowPauseReasons(editorCapturesInput);
     const delta = editorCapturesInput ? 0 : frameDelta;
     if (!editorCapturesInput) gameplayElapsedTime += frameDelta;
     const elapsedTime = gameplayElapsedTime;
@@ -5622,7 +5686,8 @@ function animate() {
         }
     }
     const touchRun = touchControls ? touchControls.input.run : false;
-    const requestedSpeed = playerSettings.speed * (
+    const effectiveBaseSpeed = playerSettings.speed * currentInteriorSpeedScale();
+    const requestedSpeed = effectiveBaseSpeed * (
         autopilotDriving
             ? AUTOPILOT_SPEED_MULTIPLIER
             : (keys.shift || touchRun) ? playerSettings.runMultiplier : 1
@@ -5638,7 +5703,7 @@ function animate() {
     playerMotion.writeMovementDelta(movementDelta, delta);
     const horizontalSpeed = playerMotion.speed;
     const isMoving = horizontalSpeed > 0.15 && isGrounded;
-    const isRunning = isMoving && horizontalSpeed > playerSettings.speed * 1.08;
+    const isRunning = isMoving && horizontalSpeed > effectiveBaseSpeed * 1.08;
     // Smoothly fade player moving state for ripple dissipation
     waterUniforms.uPlayerMoving.value = THREE.MathUtils.lerp(waterUniforms.uPlayerMoving.value, isMoving ? 1.0 : 0.0, delta * 5);
 
@@ -5655,7 +5720,7 @@ function animate() {
         playerMesh.rotation.y += diff * turnAlpha;
     }
 
-    const targetMoveBlend = isMoving ? THREE.MathUtils.clamp(horizontalSpeed / playerSettings.speed, 0, 1) : 0;
+    const targetMoveBlend = isMoving ? THREE.MathUtils.clamp(horizontalSpeed / effectiveBaseSpeed, 0, 1) : 0;
     playerMesh.userData.moveBlend = THREE.MathUtils.damp(playerMesh.userData.moveBlend ?? 0, targetMoveBlend, 10, delta);
     const moveBlend = playerMesh.userData.moveBlend;
     const walk = playerMesh.userData.walkCycle;

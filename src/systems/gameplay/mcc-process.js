@@ -752,6 +752,7 @@ export class MCCProcessDirector {
         this.getVolume = getVolume;
         this.audioFactory = audioFactory;
         this.narration = null;
+        this.pauseReasons = new Set();
         // One-time latches for narration pacing — unlike testingMilestones
         // (reset every farmer by startCycle()), these only ever flip once so
         // the voice-over's single pass through the whole process can't be
@@ -855,6 +856,7 @@ export class MCCProcessDirector {
                     audioFactory: this.audioFactory,
                     canAdvance: (cueIndex) => this.canAdvanceNarration(cueIndex),
                 });
+                this.narration.setPaused(this.pauseReasons.size > 0);
                 this.narration.start();
                 if (this.autoStart) this.startCycle();
                 return true;
@@ -887,6 +889,21 @@ export class MCCProcessDirector {
         if (cueIndex === 8) return this.narrationFlags.filtering;
         if (cueIndex === 9) return this.batchTransferComplete;
         return true;
+    }
+
+    // Mirrors GPP's own pause-reason set: the caller's update(delta) already
+    // passes delta=0 while any reason is active, which freezes every visual
+    // sequence, but the narration's HTMLAudioElement plays in real wall-clock
+    // time and doesn't care about delta — without this it kept talking right
+    // through a paused screen. Multiple independent reasons (UI overlay, the
+    // window losing visibility, etc.) can be active at once, so this counts
+    // rather than just setting a flag.
+    setPauseReason(reason, active) {
+        const key = String(reason ?? '').trim();
+        if (!key) throw new TypeError('An MCC pause reason is required.');
+        if (active) this.pauseReasons.add(key);
+        else this.pauseReasons.delete(key);
+        this.narration?.setPaused(this.pauseReasons.size > 0);
     }
 
     resolveCounterTopY() {
