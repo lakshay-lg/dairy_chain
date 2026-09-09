@@ -961,12 +961,12 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         this.setRawTestingMilestone(0);
         this.addSequence('npc3LabTechnician', [
             {
-                kind: 'wait', duration: 1.1, pose: 'Work', faceTarget: P.pasteuriserControl,
+                kind: 'wait', duration: 0.1, pose: 'Work', faceTarget: P.pasteuriserControl,
                 label: 'LABORATORY • SAMPLE LOGGED',
                 detail: 'NPC 3 records the tanker sample before beginning the 72-parameter quality assessment.',
             },
             {
-                kind: 'wait', duration: 31, pose: 'Operate',
+                kind: 'wait', duration: 32, pose: 'Operate',
                 onStart: () => {
                     this.actors.get('npc3LabTechnician').setActive(false);
                     this.setFocus('lab-entrance');
@@ -997,29 +997,30 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         const operator = this.actors.get('npc2ProcessOperator');
         operator.action = 'Idle';
         this.addSequence('npc2ProcessOperator', [
-            { kind: 'move', path: [P.receptionApproach, point(328.6, 25.6), P.entryGatePanel], speed: 3.25 },
+            {kind: 'wait', duration: 12, pose: 'Operate', faceTarget: P.entryGatePanel},
+            { kind: 'move', path: [P.receptionApproach, point(328.6, 25.6), P.entryGatePanel], speed: 1.2 },
             // Narration lingers here on the IoT-receiving lines (captions 8-9)
             // right after approval — hold the gate-panel pose long enough for
             // that instead of rushing straight to the pasteuriser, which used
             // to leave NPC 2 standing at the pasteuriser panel ~11s before the
             // narration even reached that topic.
             {
-                kind: 'wait', duration: 8, pose: 'Operate', faceTarget: P.entryGatePanel,
+                kind: 'wait', duration: 5, pose: 'Operate', faceTarget: P.entryGatePanel,
                 label: 'ENTRY GATE IOT • RECEIVING AUTHORISED',
                 detail: 'NPC 2 opens the monitored process route after laboratory approval.',
             },
             // Slowed from 3.4 so arrival lines up with caption 13 ("The milk
             // is pasteurised…") starting at T.PASTEURISATION instead of
             // arriving ~11s before the narration gets there.
-            { kind: 'move', path: [point(323.7, -21.1), P.pasteuriserControl], speed: 2.9 },
+            { kind: 'move', path: [point(323.7, -21.1), P.pasteuriserControl], speed: 2.6 },
             {
-                kind: 'wait', duration: 1.05, pose: 'Operate', faceTarget: P.pasteuriserControl,
+                kind: 'wait', duration: 2.05, pose: 'Operate', faceTarget: P.pasteuriserControl,
                 label: 'PASTEURISER IOT • ACTIVE',
                 detail: 'Heat treatment is authorised from the pasteuriser panel.',
             },
-            { kind: 'move', path: [point(303.5, -35.7), point(295.9,-36.3), point(281.0,-36.9), point(278.4, -38.8), P.pheControl], speed: 3.55 },
+            { kind: 'move', path: [point(303.5, -35.7), point(295.9,-36.3), point(281.0,-36.9), point(278.4, -38.8), P.pheControl], speed: 2.95 },
             {
-                kind: 'wait', duration: 1.05, pose: 'Operate', faceTarget: P.pheControl,
+                kind: 'wait', duration: 2.05, pose: 'Operate', faceTarget: P.pheControl,
                 label: 'PHE IOT • TEMPERATURE CONTROLLED',
                 detail: 'The plate heat exchanger brings the milk to its controlled process temperature.',
             },
@@ -1027,16 +1028,16 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             // reached just before caption 13's window ends at
             // T.LOW_FAT_STORAGE, instead of overshooting into caption 14
             // before the panel is even authorised.
-            { kind: 'move', path: [point(272.8, -39.8), point(260.8, -36.9), point(251.2, -38.6), P.separatorControl], speed: 3.7 },
+            { kind: 'move', path: [point(272.8, -39.8), point(260.8, -36.9), point(251.2, -38.6), P.separatorControl], speed: 3.0 },
             {
-                kind: 'wait', duration: 1.1, pose: 'Idle', faceTarget: P.separatorControl,
+                kind: 'wait', duration: 3.1, pose: 'Operate', faceTarget: P.separatorControl,
                 label: 'CREAM SEPARATOR IOT • ACTIVE',
                 detail: 'NPC 2 starts controlled cream separation and remains nearby to monitor the process.',
             },
             { kind: 'move', path: [P.separatorWait], speed: 2.2 },
-            { kind: 'wait', duration: 0.6, pose: 'Inspect', faceTarget: P.creamGateOuter },
+            { kind: 'wait', duration: 0.6, pose: 'Idle', faceTarget: P.creamGateOuter },
         ], () => {
-            operator.action = 'Inspect';
+            operator.action = 'Idle';
             this.npc2SeparatorDone = true;
             this.maybeFocusChurnWorker();
         });
@@ -1339,12 +1340,12 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             // churner panel: the relay's return route to the second aisle
             // passes close by, and NPC 2 parking there early would block it.
             {
-                kind: 'condition', pose: 'Inspect', faceTarget: P.creamGateOuter,
-                test: () => this.creamReturnedCount >= CREAM_CRATE_COUNT,
+                kind: 'condition', pose: 'Idle', faceTarget: P.creamGateOuter,
+                test: () => this.creamReturnedCount >= 5,
             },
-            { kind: 'move', path: [P.churnPanel], speed: 3.15 },
+            { kind: 'move', path: [P.churnPanel], speed: 2.15 },
             {
-                kind: 'wait', duration: 1.0, pose: 'Operate', faceTarget: P.churnPanel,
+                kind: 'wait', duration: 3.0, pose: 'Operate', faceTarget: P.churnPanel,
                 label: 'CREAM CHURNER • IOT START',
                 detail: 'NPC 2 authorises the controlled churning cycle.',
             },
@@ -1353,31 +1354,32 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
                 test: () => this.creamCratesPoured >= CREAM_CRATE_COUNT,
             },
             { kind: 'wait', duration: 4, pose: 'Inspect', faceTarget: P.churner },
-            { kind: 'move', path: [P.motorPanel], speed: 3.5 },
+            { kind: 'move', path: [P.motorPanel], speed: 2.0 },
             {
-                kind: 'wait', duration: 1.1, pose: 'Operate', faceTarget: P.motorPanel,
+                kind: 'wait', duration: 4.1, pose: 'Operate', faceTarget: P.motorPanel,
                 label: 'BUTTER TRANSFER TO BOILER • IOT START',
                 detail: 'The IoT operator activates the enclosed motor that transfers butter toward boiling.',
                 onStart: () => this.setProcessFlow(GHEE_FLOW_PATH.slice(0, 4), 0xffd36e, 0xb86b00),
             },
-            { kind: 'move', path: [point(235.8, 0.4), point(234.3, 3.1), point(227.7, 5.8), point(221.1, 5.7), P.settlingBoilingPanel], speed: 3.5 },
+            {kind: 'wait', duration: 24, pose: 'Idle', faceTarget: P.motorPanel},
+            { kind: 'move', path: [point(235.8, 0.4), point(234.3, 3.1), point(227.7, 5.8), point(221.1, 5.7), P.settlingBoilingPanel], speed: 2.0 },
             {
-                kind: 'wait', duration: 1.1, pose: 'Operate', faceTarget: P.settlingBoilingPanel,
+                kind: 'wait', duration: 3.1, pose: 'Operate', faceTarget: P.settlingBoilingPanel,
                 label: 'GHEE TRANSFER TO SETTLING TANK • IOT CONTROL',
                 detail: 'Controlled settling and indirect steam boiling are authorised in sequence.',
                 onStart: () => this.setProcessFlow(GHEE_FLOW_PATH.slice(2, 6), 0xffc13d, 0xb35400),
             },
             { kind: 'wait', duration: 4, pose: 'Inspect', faceTarget: P.settlingBoilingPanel },
-            { kind: 'move', path: [point(215.9, 4.5), point(202.2, 4.3), point(202.6, 7.2), point(202.4, 13.4), point(212.6, 14.2), P.uvPanel], speed: 3.35 },
+            { kind: 'move', path: [point(215.9, 4.5), point(202.2, 4.3), point(202.6, 7.2), point(202.4, 13.4), point(212.6, 14.2), P.uvPanel], speed: 3.4 },
             {
-                kind: 'wait', duration: 1.15, pose: 'Operate', faceTarget: P.uvPanel,
+                kind: 'wait', duration: 2.0, pose: 'Operate', faceTarget: P.uvPanel,
                 label: 'SETTLING COMPLETE • UV FILTRATION',
                 detail: 'NPC 2 enables final filtration after the simulated settling period.',
                 onStart: () => this.setProcessFlow(GHEE_FLOW_PATH.slice(4, 7), 0xffc23e, 0xa94e00),
             },
-            { kind: 'move', path: [point(220.5, 13.3), point(240.6, 11.6), point(243.5, 16.2),  P.packagingPanel], speed: 3.4 },
+            { kind: 'move', path: [point(220.5, 13.3), point(240.6, 11.6), point(243.5, 16.2),  P.packagingPanel], speed: 3.0 },
             {
-                kind: 'wait', duration: 1.2, pose: 'Operate', faceTarget: P.packagingPanel,
+                kind: 'wait', duration: 3.2, pose: 'Operate', faceTarget: P.packagingPanel,
                 label: 'PACKAGING LINE • AUTHORISED',
                 detail: 'The packaging line is ready for first-bottle quality verification.',
                 onStart: () => this.setProcessFlow(GHEE_FLOW_PATH.slice(-3), 0xffce56, 0xa94e00),
@@ -1396,7 +1398,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
                 kind: 'condition', pose: 'Inspect', faceTarget: P.packagingPanel,
                 test: () => this.firstBottleStarted,
             },
-            { kind: 'move', path: [point(256.6, 14.1), point(275.5, 7.4), P.coldStoragePanel], speed: 3.65 },
+            { kind: 'move', path: [point(256.6, 14.1), point(275.5, 7.4), P.coldStoragePanel], speed: 2.0 },
             {
                 kind: 'wait', duration: 1.1, pose: 'Operate', faceTarget: P.coldStoragePanel,
                 label: 'COLD STORAGE IOT • PACKED GHEE STORAGE',
@@ -1411,7 +1413,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
                 label: 'COLD STORAGE IOT • LOAD CONFIRMED',
                 detail: 'All quality-assured crates are on the lowest rack row. The production flow is complete.',
             },
-            { kind: 'move', path: [point(267, 18.5), point(280, 22), point(310, 23), P.receptionChairOne], speed: 3.9 },
+            { kind: 'move', path: [point(267, 18.5), point(280, 22), point(310, 23), P.receptionChairOne], speed: 3.0 },
             { kind: 'wait', duration: 0.6, pose: 'Sit', faceTarget: P.receptionScreen },
         ], () => {
             actor.action = 'Sit';
