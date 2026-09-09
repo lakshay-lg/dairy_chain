@@ -1794,13 +1794,13 @@ export function createGameShell(options = {}) {
     return new GameShell(options);
 }
 
-export function createGameShellNarrationHud(gameShell) {
+export function createGameShellNarrationHud(gameShell, eyebrow = 'Ghee Processing Plant') {
     let title = 'Current objective';
     let toggleVoice = null;
     let narration = null;
 
     const render = () => gameShell?.setObjective({
-        eyebrow: 'Ghee Processing Plant',
+        eyebrow,
         title,
         narration,
     });

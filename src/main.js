@@ -4710,7 +4710,10 @@ interiorTransition = new FacilityInteriorTransition({
                     loader,
                     assetUrl: ASSETS.models.characters.mccNpcs,
                     workstationAssetUrl: ASSETS.models.props.mccTestingWorkstationV2,
+                    hud: createGameShellNarrationHud(gameShell, 'Milk Collection Centre'),
                     statusIndicators: worldStatusIndicators,
+                    voiceBaseUrl: ASSETS.audio.mccStoryline,
+                    getVolume: () => (gameShell?.settings.masterVolume ?? 72) / 100,
                     onFarmerBatchComplete: () => {
                         if (exteriorSceneFile === SCENES.GCC_MAIN_MAP) {
                             const firstCompletion = gccFlowPhase !== GCC_FLOW.MCC_COMPLETE;

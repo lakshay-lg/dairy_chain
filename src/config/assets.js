@@ -7,6 +7,7 @@ export const ASSETS = Object.freeze({
     }),
     audio: Object.freeze({
         gppStoryline: `${ASSET_ROOT}/audio/gpp-storyline`,
+        mccStoryline: `${ASSET_ROOT}/audio/mcc-storyline`,
     }),
     video: Object.freeze({
         gppTesting: `${ASSET_ROOT}/video/ghee-testing-kit.mp4`,
