@@ -607,12 +607,14 @@ const buddyController = new BuddyController({
     onStateChange: (state) => {
         buddySettings.status = state.motionState;
     },
+    
     onArrive: ({ label }) => {
         buddyGuideMarker.visible = false;
         buddySettings.mode = 'Follow';
         buddySettings.status = `Arrived: ${label}`;
     },
 });
+buddyController.setEnabled(false);
 buddyController.relocateNearTarget();
 
 function setBuddyFollow() {
@@ -756,7 +758,7 @@ const cameraSettings = {
 const timeSettings = {
     timeOfDay: 12.0,
     realtimeSync: false,
-    timeMultiplier: 30.0 // Start in daylight; a full day/night cycle takes 48 minutes.
+    timeMultiplier: 1.0 // Start in daylight; a full day/night cycle takes 48 minutes.
 };
 const envSettings = {
     sceneFile: DEFAULT_SCENE,
@@ -1345,6 +1347,7 @@ function toggleDebugMode() {
             buddyFolder.add(buddySettings, 'enabled').name('Enabled').onChange((enabled) => {
                 buddyController.setEnabled(enabled);
             });
+
             buddyFolder.add(buddySettings, 'mode', ['Follow', 'Wait']).name('Behavior').onChange((mode) => {
                 if (mode === 'Wait') setBuddyWait();
                 else setBuddyFollow();
