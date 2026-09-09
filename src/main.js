@@ -85,7 +85,7 @@ import { RegionalFruitOrchard } from './systems/crops/regional-fruit-orchard.js'
 import { Windmills } from './systems/props/windmills.js';
 import { isTouchDevice, onViewportChange } from './mobile/device.js';
 import { createTouchControls } from './mobile/touch-controls.js';
-import { MapSignpostSystem } from './systems/environment/map-signposts.js';
+import { GroundDirectionSignSystem } from './systems/environment/ground-direction-signs.js';
 import { MCCProcessDirector } from './systems/gameplay/mcc-process.js';
 import {
     MCCDispatchDirector,
@@ -2114,7 +2114,7 @@ let currentBgScene = null;
 let sceneLoadToken = 0;
 let facilitySystem = null;
 let billboardSystem = null;
-let mapSignpostSystem = null;
+let groundDirectionSignSystem = null;
 let interiorTransition = null;
 let mccProcessDirector = null;
 let mccDispatchDirector = null;
@@ -2132,6 +2132,14 @@ let dcExteriorWorkflowDirector = null;
 let dcInteriorWorkflowDirector = null;
 const dairyJourneyDirector = new DairyJourneyDirector();
 const JOURNEY = DAIRY_JOURNEY_PHASES;
+// DAIRY_JOURNEY_PHASES is declared in strict narrative order, so its key
+// order doubles as an ordinal timeline — used to tell "this facility hasn't
+// started yet" (bootstrap it on entry) apart from "already in progress or
+// finished" (leave the phase alone so re-entering never regresses it).
+const JOURNEY_PHASE_ORDER = Object.values(JOURNEY);
+function journeyPhaseIndex(phase) {
+    return JOURNEY_PHASE_ORDER.indexOf(phase);
+}
 const GCC_FLOW = Object.freeze({
     MCC_OBSERVE: 'gcc-mcc-observe',
     MCC_RUNNING: 'gcc-mcc-running',
@@ -2158,6 +2166,24 @@ const FACILITY_CHECKPOINT_MARKER_POINTS = Object.freeze({
         mppInterior: Object.freeze({ entry: Object.freeze([-140.9, 0.12, 7.5]), exit: Object.freeze([70.3, 0.6, 28.5]) }),
         coldStorageInterior: Object.freeze({ entry: Object.freeze([-245.2, 0.12, -148.9]), exit: Object.freeze([8.2, 0.6, 5.9]) }),
     }),
+});
+
+// Ground-level wayfinding arrows, authored per-map as (from -> to, label)
+// pairs. Replaces the old crossroad signpost poles.
+const GROUND_DIRECTION_SIGNS = Object.freeze({
+    gcc: Object.freeze([
+        Object.freeze({ from: [2.5, 1.1, -101.7], to: [0.8, 1.1, -101.4], label: 'Processing Plant' }),
+        Object.freeze({ from: [-53.5, 1.1, -71.6], to: [-51.5, 1.1, -71.8], label: 'Milk Collection Center' }),
+    ]),
+    farm: Object.freeze([
+        Object.freeze({ from: [42.4, 1.1, -126.1], to: [43.2, 1.1, -127.4], label: 'Farm' }),
+        Object.freeze({ from: [26.2, 1.1, -99.3], to: [25.5, 1.1, -98.0], label: 'Processing Plant' }),
+        Object.freeze({ from: [-104.8, 1.1, -18.4], to: [-103.4, 1.1, -18.1], label: 'Milk Collection Center' }),
+        Object.freeze({ from: [-149.1, 1.1, -32.3], to: [-150.4, 1.1, -32.8], label: 'Distribution Center' }),
+        Object.freeze({ from: [-223.4, 1.1, -115.4], to: [-223.3, 1.1, -113.6], label: 'Processing Plant' }),
+        Object.freeze({ from: [-219.9, 1.1, -164.0], to: [-219.1, 1.1, -165.9], label: 'City' }),
+        Object.freeze({ from: [113.2, 1.1, -228.2], to: [112.4, 1.1, -227.0], label: 'Milk Collection Center' }),
+    ]),
 });
 
 const GCC_FLOW_COPY = Object.freeze({
@@ -2429,7 +2455,15 @@ function getFacilityCheckpointMarkerPoint(facilityId, type) {
     return point ? new THREE.Vector3().fromArray(point) : null;
 }
 
-function resolveFacilityCheckpointMarker() {
+const FACILITY_ENTER_MARKER_RADIUS = 20;
+
+// Enter/Exit door prompts are a pure proximity cue now — every facility
+// door on the current map shows "Enter" as soon as the player is close
+// enough, and every interior shows "Exit", regardless of gccFlowPhase /
+// dairyJourneyDirector.phase. The event-stage state machine still drives
+// autopilot targeting elsewhere; it no longer gates whether a door merely
+// *displays* its prompt.
+function resolveFacilityCheckpointMarker(playerPosition) {
     if (
         !gameShell?.started
         || !gameShell.settings.showGuidance
@@ -2442,29 +2476,22 @@ function resolveFacilityCheckpointMarker() {
         return position ? { position, type: 'Exit' } : null;
     }
 
-    if (exteriorSceneFile === SCENES.GCC_MAIN_MAP) {
-        const facilityId = gccFlowPhase === GCC_FLOW.MCC_OBSERVE
-            ? 'mccInterior'
-            : gccFlowPhase === GCC_FLOW.TANKER_PARKED
-                ? 'gppInterior'
-                : null;
-        const position = facilityId
-            ? getFacilityCheckpointMarkerPoint(facilityId, 'entry')
-            : null;
-        return position ? { position, type: 'Enter' } : null;
+    if (!playerPosition) return null;
+    const mapPoints = exteriorSceneFile === SCENES.GCC_MAIN_MAP
+        ? FACILITY_CHECKPOINT_MARKER_POINTS.gcc
+        : FACILITY_CHECKPOINT_MARKER_POINTS.farm;
+    let nearestPosition = null;
+    let nearestDistance = FACILITY_ENTER_MARKER_RADIUS;
+    for (const facilityId of Object.keys(mapPoints)) {
+        const position = getFacilityCheckpointMarkerPoint(facilityId, 'entry');
+        if (!position) continue;
+        const distance = position.distanceTo(playerPosition);
+        if (distance < nearestDistance) {
+            nearestDistance = distance;
+            nearestPosition = position;
+        }
     }
-
-    const facilityId = dairyJourneyDirector.phase === JOURNEY.MCC_OBSERVE
-        ? 'mccInterior'
-        : dairyJourneyDirector.phase === JOURNEY.MPP_ENTRY_READY
-            ? 'mppInterior'
-            : dairyJourneyDirector.phase === JOURNEY.DC_ENTRY_READY
-                ? 'coldStorageInterior'
-                : null;
-    const position = facilityId
-        ? getFacilityCheckpointMarkerPoint(facilityId, 'entry')
-        : null;
-    return position ? { position, type: 'Enter' } : null;
+    return nearestPosition ? { position: nearestPosition, type: 'Enter' } : null;
 }
 const AUTOPILOT_ENTRY_TARGETS = Object.freeze({
     [JOURNEY.MCC_OBSERVE]: Object.freeze({
@@ -2974,7 +3001,17 @@ function journeyGate(phase, id, position, radius, trigger, options = {}) {
 function resolveDairyJourneyObservationGate() {
     const phase = dairyJourneyDirector.phase;
     if (exteriorSceneFile === SCENES.GCC_MAIN_MAP) {
-        if (gccFlowPhase === GCC_FLOW.MCC_OBSERVE) {
+        // MCC restarts its own cycle any time the player is standing in its
+        // collection lane and it's genuinely idle — independent of
+        // gccFlowPhase, so walking back in to replay MCC always works even
+        // after the event-stage has moved on (e.g. the player skipped ahead
+        // to GPP first). The event stage itself is only advanced here when
+        // this is the normal, in-sequence first visit; an out-of-sequence
+        // restart leaves gccFlowPhase — and autopilot targeting — alone.
+        if (
+            interiorTransition?.activeId === 'mccInterior'
+            && mccProcessDirector?.getDebugState()?.waitingForTrigger
+        ) {
             return journeyGate(
                 phase,
                 'gcc-mcc-collection-lane',
@@ -2982,7 +3019,7 @@ function resolveDairyJourneyObservationGate() {
                 8,
                 () => {
                     if (!mccProcessDirector?.startCycle()) return false;
-                    setGccFlowPhase(GCC_FLOW.MCC_RUNNING);
+                    if (gccFlowPhase === GCC_FLOW.MCC_OBSERVE) setGccFlowPhase(GCC_FLOW.MCC_RUNNING);
                     return true;
                 },
             );
@@ -3015,10 +3052,17 @@ function resolveDairyJourneyObservationGate() {
         }
         return null;
     }
-    if (phase === JOURNEY.MCC_OBSERVE) {
+    // Same as the GCC branch above: restart MCC any time it's idle and the
+    // player is in its lane, regardless of the current journey phase, so
+    // replaying it out of sequence always works without disturbing the
+    // journey phase (and therefore autopilot) when this is a replay.
+    if (
+        interiorTransition?.activeId === 'mccInterior'
+        && mccProcessDirector?.getDebugState()?.waitingForTrigger
+    ) {
         return journeyGate(phase, 'mcc-collection-lane', mccProcessDirector?.getObservationTarget(journeyObservationTarget), 1, () => {
             if (!mccProcessDirector?.startCycle()) return false;
-            dairyJourneyDirector.setPhase(JOURNEY.MCC_RUNNING);
+            if (phase === JOURNEY.MCC_OBSERVE) dairyJourneyDirector.setPhase(JOURNEY.MCC_RUNNING);
             return true;
         });
     }
@@ -3183,7 +3227,7 @@ function updateActiveGameplayDirectors(delta, playerPosition) {
             && !interiorTransition?.locked
         ),
     });
-    facilityCheckpointMarker.update(gameShell?.settings.reducedMotion ? 0 : delta, resolveFacilityCheckpointMarker());
+    facilityCheckpointMarker.update(gameShell?.settings.reducedMotion ? 0 : delta, resolveFacilityCheckpointMarker(playerPosition));
     navigationArrow.update(playerMesh.position, resolveNavigationArrowTarget(), Boolean(
         gameShell?.started
         && !gameShell.loading
@@ -3332,7 +3376,7 @@ window.setColliderDebugEnabled = (enabled) => {
     return applyColliderDebugSetting();
 };
 window.getBillboardState = (id = null) => billboardSystem?.getState(id) ?? null;
-window.getMapSignpostState = () => mapSignpostSystem?.getState() ?? null;
+window.getMapSignpostState = () => groundDirectionSignSystem?.getState() ?? null;
 window.getMCCProcessState = () => mccProcessDirector?.getDebugState() ?? null;
 window.getMCCDispatchState = () => mccDispatchDirector?.getDebugState() ?? null;
 window.getGPPOutboundDispatchState = () => gppOutboundDispatchDirector?.getDebugState() ?? null;
@@ -3764,8 +3808,8 @@ function disposeCurrentEnvironment() {
     dcInteriorWorkflowDirector = null;
     sceneEditor?.detachScene();
     resetMountainRiverRuntime();
-    mapSignpostSystem?.dispose();
-    mapSignpostSystem = null;
+    groundDirectionSignSystem?.dispose();
+    groundDirectionSignSystem = null;
     billboardSystem?.dispose();
     billboardSystem = null;
     markBillboardDebugUnavailable();
@@ -3926,13 +3970,6 @@ function loadScene(filename) {
                     ),
                 });
                 adaptiveStylization.refresh(regionalFruitOrchard.group);
-                mapSignpostSystem = new MapSignpostSystem({
-                    root: currentBgScene,
-                    maxAnisotropy: Math.min(
-                        renderer.capabilities.getMaxAnisotropy(),
-                        activeGraphicsProfile.maxAnisotropy,
-                    ),
-                });
 
                 // Initialize the dynamic river system on the main scene so it doesn't get baked into the collision Octree!
                 // You can change the shape of the river by modifying these points:
@@ -4037,6 +4074,21 @@ function loadScene(filename) {
                 vfxBirds = new BirdFlock(currentBgScene, 15);
                 vfxRainbow = new Rainbow(currentBgScene);
                 applyGraphicsQualityToEffects();
+            }
+
+            {
+                const signDefinitions = filename === SCENES.GCC_MAIN_MAP
+                    ? GROUND_DIRECTION_SIGNS.gcc
+                    : isFarmMainScene(filename)
+                        ? GROUND_DIRECTION_SIGNS.farm
+                        : null;
+                if (signDefinitions) {
+                    groundDirectionSignSystem = new GroundDirectionSignSystem({
+                        root: currentBgScene,
+                        definitions: signDefinitions,
+                        sampleGround: (x, z, fallbackY) => groundYUnder(currentBgScene, x, z, fallbackY),
+                    });
+                }
             }
 
                 if (usesTerrainGroundTexture(filename)) {
@@ -4804,7 +4856,11 @@ interiorTransition = new FacilityInteriorTransition({
                 void gppTestingVideoSystem.initialize();
             }
             if (interiorTransition?.activeId === 'mppInterior') {
-                if (dairyJourneyDirector.phase === JOURNEY.MPP_ENTRY_READY) {
+                // Entering MPP always starts its own animation, whether or
+                // not MCC was ever finished — only skip this when MPP's own
+                // flow is already in progress or done, so re-entering never
+                // rewinds real progress.
+                if (journeyPhaseIndex(dairyJourneyDirector.phase) < journeyPhaseIndex(JOURNEY.MPP_INTAKE_OBSERVE)) {
                     dairyJourneyDirector.setPhase(JOURNEY.MPP_INTAKE_OBSERVE);
                 }
                 mppInteriorWorkflowDirector?.dispose();
@@ -4831,7 +4887,10 @@ interiorTransition = new FacilityInteriorTransition({
                 void mppInteriorWorkflowDirector.init();
             }
             if (interiorTransition?.activeId === 'coldStorageInterior') {
-                if (dairyJourneyDirector.phase === JOURNEY.DC_ENTRY_READY) {
+                // Same as MPP: entering DC always starts its own animation
+                // regardless of whether MPP was finished first, unless DC's
+                // own flow is already under way or complete.
+                if (journeyPhaseIndex(dairyJourneyDirector.phase) < journeyPhaseIndex(JOURNEY.DC_RECEIVING_OBSERVE)) {
                     dairyJourneyDirector.setPhase(JOURNEY.DC_RECEIVING_OBSERVE);
                 }
                 dcInteriorWorkflowDirector?.dispose();
