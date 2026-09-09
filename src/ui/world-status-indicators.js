@@ -79,6 +79,9 @@ const STYLES = `
 .world-status-indicator[data-kind='progress'] .world-status-indicator__progress{display:block}
 .world-status-indicator[data-kind='progress'] .world-status-indicator__lines,
 .world-status-indicator[data-kind='progress'] .world-status-indicator__stages{display:none}
+.world-status-indicator[data-kind='checkpoint-progress']{max-width:min(390px,calc(100vw - 24px))}
+.world-status-indicator[data-kind='checkpoint-progress'] .world-status-indicator__progress{display:block}
+.world-status-indicator[data-kind='checkpoint-progress'] .world-status-indicator__lines{display:none}
 .world-status-indicator__stages{display:flex;align-items:flex-start;gap:0;padding:2px 10px 10px;min-width:250px}
 .world-status-indicator__stage{position:relative;flex:1;min-width:0;padding-top:18px;color:#688e86;font-size:8px;font-weight:750;line-height:1.15;text-align:center}
 .world-status-indicator__stage::before{content:'';position:absolute;top:4px;left:50%;width:9px;height:9px;border:2px solid #567b74;border-radius:50%;background:#102e2a;transform:translateX(-50%);z-index:1}

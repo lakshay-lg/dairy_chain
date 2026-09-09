@@ -259,6 +259,7 @@ try {
             technician2MaxX: -Infinity,
             technician1FacingSamples: 0,
             technician1MaxFacingError: 0,
+            tasteActionSamples: 0,
             technician2FacingSamples: 0,
             technician2MaxFacingError: 0,
         };
@@ -282,10 +283,11 @@ try {
                 technician2.root.position.x,
             );
             if (
-                ['inspect', 'smell', 'temperature'].includes(technician1.action)
+                ['inspect', 'taste', 'smell', 'temperature'].includes(technician1.action)
                 && technician1.actionProgress > 0.35
             ) {
                 pathValidation.technician1FacingSamples += 1;
+                if (technician1.action === 'taste') pathValidation.tasteActionSamples += 1;
                 pathValidation.technician1MaxFacingError = Math.max(
                     pathValidation.technician1MaxFacingError,
                     angleError(technician1, new THREE.Vector3(4.72, 1.87, -0.18)),
@@ -319,9 +321,11 @@ try {
         const processState = process.getDebugState();
         const indicatorStateAtDispatch = Object.fromEntries([...indicatorState].map(([id, state]) => [id, {
             visible: state.visible,
+            kind: state.kind,
             title: state.title,
             lines: state.lines,
             stages: state.stages,
+            progress: state.progress,
         }]));
         for (let frame = 0; frame < 300; frame += 1) process.update(1 / 60, farPlayer);
         const continuedProcessState = process.getDebugState();
@@ -413,6 +417,7 @@ try {
         `Technician 2 left the inside L-counter lane: x=${result.pathValidation.technician2MaxX}`,
     );
     assert(result.pathValidation.technician1FacingSamples > 0, 'Technician 1 test-facing orientation was not exercised');
+    assert(result.pathValidation.tasteActionSamples > 0, 'the Taste checkpoint must have a real NPC animation');
     assert(
         result.pathValidation.technician1MaxFacingError < 0.08,
         `Technician 1 faced away from the inspection table by ${result.pathValidation.technician1MaxFacingError} radians`,
@@ -475,7 +480,17 @@ try {
     assert(result.continuedProcessState.cycle > 3, 'the next farmer should enter automatically after the first dispatch');
     assert.equal(result.continuedProcessState.analyzerState !== 'passed' || result.continuedProcessState.tests.approved, true, 'PASS must clear when the next farmer begins testing');
     assert.equal(result.indicatorStateAtDispatch['mcc-analyzer-quality']?.visible, true, 'the nearby analyzer PASS pill should remain visible until the next farmer');
-    assert(result.indicatorEvents.some((event) => event.id === 'mcc-farmer-testing' && event.stages?.some((stage) => stage.state === 'complete')), 'farmer testing should publish checkpoint milestones');
+    const farmerTestingEvents = result.indicatorEvents.filter((event) => event.id === 'mcc-farmer-testing');
+    assert(farmerTestingEvents.some((event) => event.kind === 'checkpoint-progress'),
+        'farmer testing should use the checkpoint progress presentation');
+    assert(farmerTestingEvents.some((event) => event.progress > 0 && event.progress < 1),
+        'the unlabeled overall testing bar should advance between checkpoints');
+    assert(farmerTestingEvents.some((event) =>
+        event.stages?.map((stage) => stage.label).join('|') === 'Appearance|Taste|Smell|Temperature'),
+    'the active reception phase should expose its detailed checkpoints');
+    assert(farmerTestingEvents.every((event) => !event.stages?.some((stage) =>
+        ['Sample', 'Reception', 'Analyzer', 'Approval'].includes(stage.label))),
+    'major testing stage names must remain hidden');
     // Staff no longer expose dynamic blockers — NPCs and the player pass
     // freely through one another. Only props (the supervisor's chair here)
     // still block the player.

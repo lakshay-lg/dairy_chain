@@ -18,6 +18,21 @@ const _boundsCorner = new THREE.Vector3();
 
 export const MCC_FARMERS_PER_DISPATCH = 3;
 const DUMP_RIM_CLEARANCE = 0.12;
+const MCC_TESTING_CHECKPOINTS = Object.freeze({
+    sample: Object.freeze(['Tools ready', 'Composite sample', 'Sample split', 'Cup queued']),
+    reception: Object.freeze(['Appearance', 'Taste', 'Smell', 'Temperature']),
+    analyzer: Object.freeze(['Sample loaded', 'Analyze', 'Record result', 'Pass rack']),
+    approval: Object.freeze(['Supervisor review', 'Approved']),
+});
+const MCC_TESTING_PHASES = Object.freeze(Object.keys(MCC_TESTING_CHECKPOINTS));
+
+function createTestingCheckpointState() {
+    return Object.fromEntries(MCC_TESTING_PHASES.map((phase) => [phase, {
+        started: false,
+        activeIndex: 0,
+        completed: MCC_TESTING_CHECKPOINTS[phase].map(() => false),
+    }]));
+}
 
 const point = (x, z, y = FLOOR_Y) => new THREE.Vector3(x, y, z);
 const clamp01 = (value) => Math.max(0, Math.min(1, value));
@@ -773,6 +788,7 @@ export class MCCProcessDirector {
             analyzer: false,
             approval: false,
         };
+        this.testingCheckpointState = createTestingCheckpointState();
         this.loopStarted = false;
         this.cycleCooldown = 0;
         this.trolleyAttached = false;
@@ -1335,20 +1351,30 @@ export class MCCProcessDirector {
         this.hud.show(title, detail);
     }
 
-    testingStages() {
-        const stages = [
-            ['sample', 'Sample'],
-            ['reception', 'Reception'],
-            ['analyzer', 'Analyzer'],
-            ['approval', 'Approval'],
-        ];
-        const firstPending = stages.findIndex(([id]) => !this.testingMilestones[id]);
-        return stages.map(([id, label], index) => ({
+    activeTestingCheckpoints() {
+        const phase = MCC_TESTING_PHASES.find((key) => {
+            const state = this.testingCheckpointState[key];
+            return state.started && state.completed.some((complete) => !complete);
+        }) ?? [...MCC_TESTING_PHASES].reverse().find((key) =>
+            this.testingCheckpointState[key].started)
+            ?? MCC_TESTING_PHASES[0];
+        const state = this.testingCheckpointState[phase];
+        return MCC_TESTING_CHECKPOINTS[phase].map((label, index) => ({
             label,
-            state: this.testingMilestones[id]
+            state: state.completed[index]
                 ? 'complete'
-                : index === firstPending ? 'active' : 'pending',
+                : index === state.activeIndex ? 'active' : 'pending',
         }));
+    }
+
+    testingCheckpointProgress() {
+        let completed = 0;
+        let total = 0;
+        for (const phase of MCC_TESTING_PHASES) {
+            total += this.testingCheckpointState[phase].completed.length;
+            completed += this.testingCheckpointState[phase].completed.filter(Boolean).length;
+        }
+        return total > 0 ? completed / total : 0;
     }
 
     syncFarmerTestingIndicator(visible = true) {
@@ -1356,12 +1382,29 @@ export class MCCProcessDirector {
         this.statusIndicators?.set('mcc-farmer-testing', {
             anchor: this.activeFarmer.root,
             visible,
-            kind: 'checkpoint',
+            kind: 'checkpoint-progress',
             title: `Farmer ${this.currentDispatchBatchCount + 1}/${this.farmersPerDispatch} · Testing`,
-            stages: this.testingStages(),
+            stages: this.activeTestingCheckpoints(),
+            progress: this.testingCheckpointProgress(),
             offsetY: 2.45,
             maxDistance: 18,
         });
+    }
+
+    beginTestingCheckpoint(phase, index) {
+        const state = this.testingCheckpointState[phase];
+        if (!state || !Number.isInteger(index) || index < 0 || index >= state.completed.length) return;
+        state.started = true;
+        state.activeIndex = index;
+        this.syncFarmerTestingIndicator(true);
+    }
+
+    completeTestingCheckpoint(phase, index) {
+        const state = this.testingCheckpointState[phase];
+        if (!state || !Number.isInteger(index) || index < 0 || index >= state.completed.length) return;
+        state.completed[index] = true;
+        if (state.activeIndex === index && index + 1 < state.completed.length) state.activeIndex = index + 1;
+        this.syncFarmerTestingIndicator(true);
     }
 
     setTestingMilestone(id, complete = true) {
@@ -1393,7 +1436,6 @@ export class MCCProcessDirector {
         setLight(passed, state === 'passed' ? 0x47e59b : 0x52605b, state === 'passed' ? 0x16b86d : 0x000000, state === 'passed' ? 3.2 : 0);
         // The 'Quality Assured' badge is permanent signage now (set once at
         // creation), not a live readout of this state — no per-state update.
-        if (state === 'passed') this.setTestingMilestone('analyzer');
     }
 
     setInspectionLight(active) {
@@ -1563,6 +1605,7 @@ export class MCCProcessDirector {
             analyzer: false,
             approval: false,
         };
+        this.testingCheckpointState = createTestingCheckpointState();
         this.collectionTransferStarted = false;
         this.collectionTransferComplete = false;
         this.batchTransferComplete = false;
@@ -1627,7 +1670,12 @@ export class MCCProcessDirector {
             {
                 kind: 'wait', duration: 1.7, pose: 'approved',
                 label: 'FARMER APPROVED', detail: 'All checks passed. The milk can now be poured into the dump tank.',
-                onEnd: () => this.hideFarmerTestingIndicator(),
+                onStart: () => this.beginTestingCheckpoint('approval', 1),
+                onEnd: () => {
+                    this.completeTestingCheckpoint('approval', 1);
+                    this.setTestingMilestone('approval');
+                    this.hideFarmerTestingIndicator();
+                },
             },
             {
                 kind: 'move', path: PATHS.farmerCollect, speed: 1.05,
@@ -1786,7 +1834,7 @@ export class MCCProcessDirector {
         const {
             analyzerCup, inspectionCup, compositeJug, sampleDipper, thermometer,
         } = this.props;
-        this.setTestingMilestone('sample');
+        this.beginTestingCheckpoint('sample', 0);
 
         const stages = [
             {
@@ -1799,6 +1847,7 @@ export class MCCProcessDirector {
                     this.attachProp(actor, 'L', sampleDipper, new THREE.Vector3(0, -0.3, 0.02));
                     actor.carrying = true;
                 },
+                onEnd: () => this.completeTestingCheckpoint('sample', 0),
             },
             {
                 kind: 'move', path: PATHS.technician1ToSample, speed: 1.2, carrying: true,
@@ -1810,6 +1859,12 @@ export class MCCProcessDirector {
                 faceTarget: PLACEMENTS.scaleTrolley,
                 label: `COMPOSITE SAMPLE • CAN ${index + 1}/${this.containerCount}`,
                 detail: 'A small portion is drawn from each milk can into one representative sample.',
+                onStart: index === 0
+                    ? () => this.beginTestingCheckpoint('sample', 1)
+                    : undefined,
+                onEnd: index === this.containerCount - 1
+                    ? () => this.completeTestingCheckpoint('sample', 1)
+                    : undefined,
             })),
             {
                 kind: 'move', path: PATHS.technician1Home, speed: 1.18, carrying: true,
@@ -1839,9 +1894,13 @@ export class MCCProcessDirector {
                 faceTarget: PLACEMENTS.samplingDock,
                 label: 'SPLITTING THE REPRESENTATIVE SAMPLE',
                 detail: 'The mixed sample is divided into a reception-check cup and a sealed analyzer cup.',
-                onStart: () => this.attachProp(actor, 'R', compositeJug, new THREE.Vector3(0, -0.2, 0.02)),
+                onStart: () => {
+                    this.beginTestingCheckpoint('sample', 2);
+                    this.attachProp(actor, 'R', compositeJug, new THREE.Vector3(0, -0.2, 0.02));
+                },
                 onUpdate: (director, currentActor, progress) => director.updateSampleTransfer(currentActor, progress),
                 onEnd: () => {
+                    this.completeTestingCheckpoint('sample', 2);
                     this.props.sampleStream.visible = false;
                     this.setSampleCupFilled(inspectionCup, true);
                     this.setSampleCupFilled(analyzerCup, true);
@@ -1856,7 +1915,10 @@ export class MCCProcessDirector {
                 kind: 'move', path: PATHS.technician1ToRack, speed: 1.05, carrying: true,
                 label: 'QUEUING ANALYZER SAMPLE',
                 detail: 'The sealed analyzer cup is moving to the blue IN position.',
-                onStart: () => this.attachProp(actor, 'R', analyzerCup),
+                onStart: () => {
+                    this.beginTestingCheckpoint('sample', 3);
+                    this.attachProp(actor, 'R', analyzerCup);
+                },
             },
             {
                 kind: 'wait', duration: 1.0, pose: 'place',
@@ -1869,6 +1931,8 @@ export class MCCProcessDirector {
                         'MCC_SAMPLE_RACK_V2_DOCK_INCOMING',
                         this.onCounter(new THREE.Vector3(5.93, 0.085, -0.215)),
                     );
+                    this.completeTestingCheckpoint('sample', 3);
+                    this.setTestingMilestone('sample');
                     this.startTechnician2();
                 },
             },
@@ -1883,15 +1947,27 @@ export class MCCProcessDirector {
                 label: 'APPEARANCE CHECK • COLOUR & CLARITY',
                 detail: 'The sample is raised against the white inspection light to check colour and visible abnormalities.',
                 onStart: () => {
+                    this.beginTestingCheckpoint('reception', 0);
                     this.setInspectionLight(true);
                     this.attachProp(actor, 'L', inspectionCup);
                 },
+                onEnd: () => this.completeTestingCheckpoint('reception', 0),
+            },
+            {
+                kind: 'wait', duration: 2.6, pose: 'taste',
+                faceTarget: PLACEMENTS.inspectionStation,
+                label: 'TASTE CHECK',
+                detail: 'A controlled sensory taste check confirms the milk has no abnormal flavour.',
+                onStart: () => this.beginTestingCheckpoint('reception', 1),
+                onEnd: () => this.completeTestingCheckpoint('reception', 1),
             },
             {
                 kind: 'wait', duration: 2.8, pose: 'smell',
                 faceTarget: PLACEMENTS.inspectionStation,
                 label: 'ODOUR CHECK',
                 detail: 'The cup is held near the nose for a clear freshness and off-odour check.',
+                onStart: () => this.beginTestingCheckpoint('reception', 2),
+                onEnd: () => this.completeTestingCheckpoint('reception', 2),
             },
             {
                 kind: 'wait', duration: 0.9, pose: 'place',
@@ -1908,12 +1984,18 @@ export class MCCProcessDirector {
                 faceTarget: PLACEMENTS.inspectionStation,
                 label: 'TEMPERATURE CHECK',
                 detail: 'The sanitized digital probe is immersed in the reception sample and allowed to stabilize.',
-                onStart: () => this.attachProp(actor, 'R', thermometer, new THREE.Vector3(0, -0.25, 0.02)),
-                onEnd: () => this.placePropAtAnchor(
-                    thermometer,
-                    'MCC_PROP_INSPECTION_STATION_V2__THERMOMETER_DOCK',
-                    this.onCounter(new THREE.Vector3(4.95, 0.07, -0.12)),
-                ),
+                onStart: () => {
+                    this.beginTestingCheckpoint('reception', 3);
+                    this.attachProp(actor, 'R', thermometer, new THREE.Vector3(0, -0.25, 0.02));
+                },
+                onEnd: () => {
+                    this.completeTestingCheckpoint('reception', 3);
+                    this.placePropAtAnchor(
+                        thermometer,
+                        'MCC_PROP_INSPECTION_STATION_V2__THERMOMETER_DOCK',
+                        this.onCounter(new THREE.Vector3(4.95, 0.07, -0.12)),
+                    );
+                },
             },
             {
                 kind: 'move', path: PATHS.technician1ReturnHome, speed: 1.05,
@@ -1955,11 +2037,15 @@ export class MCCProcessDirector {
                 faceTarget: PLACEMENTS.analyzer,
                 label: 'POSITIONING UNDER ASPIRATION PROBE',
                 detail: 'The sample cup is aligned in the analyzer’s marked locator.',
-                onEnd: () => this.placePropAtAnchor(
-                    cup,
-                    'MCC_ANALYZER_V2_SAMPLE_DOCK',
-                    this.onCounter(new THREE.Vector3(8.2, 0.13, -1.48)),
-                ),
+                onStart: () => this.beginTestingCheckpoint('analyzer', 0),
+                onEnd: () => {
+                    this.completeTestingCheckpoint('analyzer', 0);
+                    this.placePropAtAnchor(
+                        cup,
+                        'MCC_ANALYZER_V2_SAMPLE_DOCK',
+                        this.onCounter(new THREE.Vector3(8.2, 0.13, -1.48)),
+                    );
+                },
             },
             {
                 kind: 'wait', duration: 1.25, pose: 'operate',
@@ -1972,13 +2058,19 @@ export class MCCProcessDirector {
                 kind: 'wait', duration: 4.0, pose: 'analyze',
                 faceTarget: PLACEMENTS.analyzer,
                 label: 'ANALYZER RUNNING', detail: 'The amber TESTING indicator remains lit while the sample is aspirated and processed.',
-                onEnd: () => this.setAnalyzerState('passed'),
+                onStart: () => this.beginTestingCheckpoint('analyzer', 1),
+                onEnd: () => {
+                    this.completeTestingCheckpoint('analyzer', 1);
+                    this.setAnalyzerState('passed');
+                },
             },
             {
                 kind: 'wait', duration: 1.35, pose: 'record',
                 faceTarget: PLACEMENTS.analyzer,
                 label: 'ANALYZER RESULT • PASS',
                 detail: 'Technician 2 verifies and records the displayed result before removing the cup.',
+                onStart: () => this.beginTestingCheckpoint('analyzer', 2),
+                onEnd: () => this.completeTestingCheckpoint('analyzer', 2),
             },
             {
                 kind: 'wait', duration: 0.9, pose: 'pick',
@@ -1989,16 +2081,20 @@ export class MCCProcessDirector {
             {
                 kind: 'move', path: PATHS.technician2ToPassRack, speed: 1.05, carrying: true,
                 label: 'MOVING SAMPLE TO PASS RACK', detail: 'The tested cup follows the same clear lane back to the green PASS position.',
+                onStart: () => this.beginTestingCheckpoint('analyzer', 3),
             },
             {
                 kind: 'wait', duration: 1.0, pose: 'place',
                 faceTarget: PLACEMENTS.sampleRack,
                 label: 'ANALYZER SAMPLE • PASS',
-                onEnd: () => this.placePropAtAnchor(
-                    cup,
-                    'MCC_SAMPLE_RACK_V2_DOCK_TESTED',
-                    this.onCounter(new THREE.Vector3(6.2, 0.085, -0.215)),
-                ),
+                onEnd: () => {
+                    this.placePropAtAnchor(
+                        cup,
+                        'MCC_SAMPLE_RACK_V2_DOCK_TESTED',
+                        this.onCounter(new THREE.Vector3(6.2, 0.085, -0.215)),
+                    );
+                    this.completeTestingCheckpoint('analyzer', 3);
+                },
             },
             {
                 kind: 'move', path: PATHS.technician2Home, speed: 1.12,
@@ -2007,6 +2103,8 @@ export class MCCProcessDirector {
         ];
         const sequence = new MCCSequence(this, actor, stages, () => {
             this.tech2Complete = true;
+            this.completeTestingCheckpoint('analyzer', 3);
+            this.setTestingMilestone('analyzer');
             actor.carrying = false;
             this.checkTestsComplete();
         });
@@ -2021,10 +2119,12 @@ export class MCCProcessDirector {
             kind: 'wait', duration: 1.8, pose: 'approved',
             label: 'SUPERVISOR REVIEW',
             detail: 'Both reception and analyzer results are confirmed before the farmer’s milk is released.',
+            onStart: () => this.beginTestingCheckpoint('approval', 0),
         }], () => {
+            this.completeTestingCheckpoint('approval', 0);
+            this.beginTestingCheckpoint('approval', 1);
             this.testsComplete = true;
             this.approvalInProgress = false;
-            this.setTestingMilestone('approval');
             supervisor.action = 'supervise';
             supervisor.actionProgress = 0.5;
             this.setStatus('ALL TESTS PASSED', 'The supervisor has cleared this farmer’s milk for the dump tank.');
