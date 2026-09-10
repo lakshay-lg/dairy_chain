@@ -9,7 +9,22 @@ const PLAYER_RADIUS = 0.42;
 const INTERIOR_FLOOR_Y = 1.22;
 const EXTERIOR_START_DISTANCE = 28;
 const CITY_POSITION = Object.freeze([-105, 0.04, -237]);
-const DC_UNLOAD_TRIGGER_WORLD = new THREE.Vector3(-241, 1.2, -136.1);
+const DC_UNLOAD_TRIGGER_WORLD = new THREE.Vector3(-236.6, 1.2, -149.5);
+// Hand-authored crate-relay path for the outer unloading workers, in world
+// space. Point 0 is the storage-side start/disappear point; point 4 is the
+// pickup point beside the parked reefer. Converted to the facility's local
+// frame once its ground-truth transform is known (installAtGate()).
+const DC_CRATE_WORKER_PATH_WORLD = Object.freeze([
+    new THREE.Vector3(-245.8, 0.03, -146.9),
+    new THREE.Vector3(-243.4, 0.03, -146.5),
+    new THREE.Vector3(-242.7, 0.03, -144.2),
+    new THREE.Vector3(-241.3, 0.03, -139.5),
+    new THREE.Vector3(-241.4, 0.03, -138.1),
+]);
+// 3 workers x 2 crates = the 6-crate load, matching the GPP cold-storage
+// crate crews this was modelled after.
+const DC_CRATE_WORKER_COUNT = 3;
+const DC_CRATE_WORKER_LANE_OFFSET = 0.35;
 const EXTERIOR_RETURN_ANCHOR = 'COLD_STORAGE_EXTERIOR_RETURN_MAIN';
 const BACKPACK_POSITION = Object.freeze([0, 0.78, -0.34]);
 const BACKPACK_ROTATION = Object.freeze([0, Math.PI, 0]);
@@ -692,6 +707,19 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
         this.receivingNotified = false;
         this.orderStarted = false;
         this.orderNotified = false;
+        this.focusState = null;
+    }
+
+    setFocus(state) {
+        this.focusState = state;
+    }
+
+    resolveFocusTarget(target = new THREE.Vector3()) {
+        if (!this.ready || !this.focusState) return null;
+        const actor = this.actors.get(this.focusState);
+        if (!actor) return null;
+        actor.root.getWorldPosition(target);
+        return target;
     }
 
     async init() {
@@ -730,7 +758,7 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
             position: INTERIOR.operator1,
             palette: { topSecondary: 0x236a76, accent: 0xe8a23d },
         });
-        operator1.root.rotation.y = Math.PI;
+        operator1.root.rotation.y = 0;
         operator1.action = 'Sit';
 
         const operator2 = this.createActor('operator2Male', {
@@ -738,8 +766,8 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
             position: INTERIOR.operator2,
             palette: { topSecondary: 0x2b6688, accent: 0x36b5a5 },
         });
-        operator2.root.rotation.y = Math.PI;
-        operator2.action = 'Sit';
+        operator2.root.rotation.y = 0;
+        operator2.action = 'Idle';
 
         const delivery = this.createActor('deliveryBoy', {
             profile: 'delivery',
@@ -845,18 +873,20 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
         if (!this.ready || this.disposed || this.receivingStarted) return false;
         this.receivingStarted = true;
         this.setStatus('DC RECEIVING ACTIVE', 'Four workers are carrying filled crates from the main gate to cold-room racks.');
+        this.setFocus('worker1');
         for (let index = 0; index < 4; index += 1) this.startWorkerLoop(index, index * 1.25);
         return true;
     }
 
     operatorRetrievalPath() {
         return [
-            point(10.15, -6.35),
-            point(14.2, -6.35),
-            point(14.2, -3.65),
-            point(13.5, -3.45),
-            point(7.45, -3.2),
-            point(5.1, -3.2),
+            // Starting point unchanged (operator2's own seat) — only the
+            // walk from there to the cold-storage gate is authored below;
+            // everything from the gate onward is untouched.
+            point(9.9, -9.7),
+            point(6.5, -8.9),
+            point(5.2, -4.9),
+            point(2.0, -2.9),
             INTERIOR.coldGateOutside,
             INTERIOR.coldGateInside,
             point(0.15, -0.65),
@@ -954,6 +984,7 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
         if (this.deliveryActive || this.disposed || this.completedWorkerIds.size < 4 || this.completedDeliveryCycles > 0) return false;
         this.deliveryActive = true;
         this.operatorCrateReady = false;
+        this.setFocus('deliveryBoy');
         const delivery = this.actors.get('deliveryBoy');
         const operator1 = this.actors.get('operator1Female');
         const operator2 = this.actors.get('operator2Male');
@@ -962,9 +993,9 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
         const crate = this.props.retrievalCrate;
 
         delivery.reset(INTERIOR.gate.clone().add(new THREE.Vector3(0.65, 0, 0.65)), Math.PI);
-        operator1.reset(INTERIOR.operator1, Math.PI);
+        operator1.reset(INTERIOR.operator1, 0);
         operator1.action = 'Sit';
-        operator2.reset(INTERIOR.operator2, Math.PI);
+        operator2.reset(INTERIOR.operator2, 0);
         operator2.action = 'Sit';
         crate.visible = false;
         phone.visible = false;
@@ -1031,6 +1062,7 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
             delivery.setActive(false);
             this.completedDeliveryCycles += 1;
             this.deliveryActive = false;
+            this.setFocus(null);
             this.setStatus('ORDER READY FOR HOME DELIVERY', 'The packed order has left reception. Exit the DC and meet the courier outside.');
             if (!this.orderNotified) {
                 this.orderNotified = true;
@@ -1282,14 +1314,9 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
                 }
             }
 
-            for (let index = 0; index < 4; index += 1) {
-                const actor = this.createActor(`unloader${index + 1}`, {
-                    profile: 'worker',
-                    position: exteriorPoint((index - 1.5) * 0.45, -3.2),
-                    palette: { accent: index % 2 ? 0xf0aa35 : 0x35b8c8 },
-                });
-                actor.root.rotation.y = 0;
-            }
+            // Crate workers are intentionally NOT created here — they must
+            // not exist (or be visible, standing idle) until beginUnloading()
+            // actually fires. See beginUnloading()/startCrateWorker().
         }
         const delivery = this.createActor('cityDeliveryBoy', {
             profile: 'delivery',
@@ -1466,33 +1493,46 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         return this.unloadMarker.getWorldPosition(target);
     }
 
-    startUnloader(index, delay = 0) {
-        const actor = this.actors.get(`unloader${index + 1}`);
-        if (!actor || !this.crateQueue.length) return;
-        // Reserve the crate now so several returning workers cannot claim the
-        // same final queue entry before any of them reaches the truck.
+    // One worker's crate-relay leg: walk the authored path (with this
+    // worker's own lane offset) out to the truck, pick up a crate, retrace
+    // the same path back to the start, drop it, then vanish — reappearing
+    // only if this worker still has another crate queued.
+    startCrateWorker(workerIndex, delay = 0) {
+        if (!this.crateWorkerLocalPath?.length || !this.crateQueue.length) return;
+        const laneOffset = (workerIndex - (DC_CRATE_WORKER_COUNT - 1) / 2) * DC_CRATE_WORKER_LANE_OFFSET;
+        const path = this.crateWorkerLocalPath;
+        const direction = path.at(-1).clone().sub(path[0]).setY(0).normalize();
+        const perpendicular = new THREE.Vector3(-direction.z, 0, direction.x);
+        const jittered = path.map((waypoint) => waypoint.clone().addScaledVector(perpendicular, laneOffset));
+        const outbound = jittered.slice(1);
+        const inbound = jittered.slice(0, -1).reverse();
+
+        const actorId = `crateWorker${workerIndex + 1}`;
+        let actor = this.actors.get(actorId);
+        if (actor) actor.reset(jittered[0], 0);
+        else {
+            actor = this.createActor(actorId, {
+                profile: 'worker',
+                position: jittered[0],
+                palette: { accent: workerIndex % 2 ? 0xf0aa35 : 0x35b8c8 },
+            });
+        }
+        // Reserve the crate now so a worker looping back for a second trip
+        // cannot claim the same queue entry another worker already took.
         const reservedCrate = this.crateQueue.shift();
-        const gateX = (index - 1.5) * 0.45;
-        actor.reset(exteriorPoint(gateX, -3.2), 0);
-        const truckSide = exteriorPoint(index % 2 ? 1.65 : -1.65, 4.1 - Math.floor(index / 2) * 1.0);
         const sequence = new DCSequence(this, actor, [
             { kind: 'wait', duration: delay },
-            { kind: 'move', path: [exteriorPoint(gateX, 0.45), truckSide], speed: 1.25 },
+            { kind: 'move', path: outbound, speed: 1.35 },
             {
-                kind: 'wait', duration: 0.8, pose: 'Work', faceTarget: exteriorPoint(0, 4.5),
+                kind: 'wait', duration: 0.6, pose: 'Work',
                 onEnd: () => {
                     this.attachToActor(actor, reservedCrate, new THREE.Vector3(0, 1.02, 0.5));
                     actor.carrying = true;
                 },
             },
+            { kind: 'move', path: inbound, speed: 1.15, carrying: true },
             {
-                kind: 'move',
-                path: [exteriorPoint(gateX, 0.45), exteriorPoint(gateX, -4.15)],
-                speed: 1.16,
-                carrying: true,
-            },
-            {
-                kind: 'wait', duration: 0.7, carrying: true,
+                kind: 'wait', duration: 0.6, carrying: true,
                 onEnd: () => {
                     reservedCrate.visible = false;
                     actor.carrying = false;
@@ -1501,7 +1541,7 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
             },
         ], () => {
             actor.setActive(false);
-            if (this.crateQueue.length) this.startUnloader(index, 1.2);
+            if (this.crateQueue.length) this.startCrateWorker(workerIndex, 0.6);
             else if (this.completedCrates >= 6 && !this.unloadingNotified) {
                 this.unloadingNotified = true;
                 this.setStatus('DC UNLOADING COMPLETE', 'All six sealed containers have moved from the refrigerated truck into cold storage.');
@@ -1514,8 +1554,14 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
     beginUnloading() {
         if (!this.enableReceiving || !this.installed || this.started) return false;
         this.started = true;
-        this.setStatus('DC OUTSIDE • UNLOADING', 'Four workers are collecting sealed dairy containers from the refrigerated truck.');
-        for (let index = 0; index < 4; index += 1) this.startUnloader(index, index * 1.35);
+        this.setStatus('DC OUTSIDE • UNLOADING', 'Workers are collecting sealed dairy containers from the refrigerated truck.');
+        this.group.updateMatrixWorld(true);
+        this.crateWorkerLocalPath = DC_CRATE_WORKER_PATH_WORLD.map(
+            (point) => this.group.worldToLocal(point.clone()),
+        );
+        for (let index = 0; index < DC_CRATE_WORKER_COUNT; index += 1) {
+            this.startCrateWorker(index, index * 1.6);
+        }
         return true;
     }
 
@@ -1567,7 +1613,7 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
             enableReceiving: this.enableReceiving,
             waitingForUnloadingTrigger: this.enableReceiving && this.installed && !this.started,
             unloadingNotified: this.unloadingNotified,
-            workerCount: [...this.actors.keys()].filter((id) => id.startsWith('unloader')).length,
+            workerCount: [...this.actors.keys()].filter((id) => id.startsWith('crateWorker')).length,
             deliveryBoyCount: this.actors.has('cityDeliveryBoy') ? 1 : 0,
             deliveryVehicle: this.props.deliveryBike?.name ?? null,
             deliveryBackpackAttached: Boolean(

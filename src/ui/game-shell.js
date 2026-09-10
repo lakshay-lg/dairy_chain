@@ -1017,8 +1017,8 @@ export class GameShell {
                         <div class="game-shell__stats" data-shell-completion-stats hidden></div>
                         <div class="game-shell__completion-reward" data-shell-completion-reward hidden></div>
                         <div class="game-shell__completion-actions">
-                            <button class="game-shell__button" data-primary="true" data-shell-completion-primary type="button">Keep exploring</button>
-                            <button class="game-shell__button" data-shell-completion-secondary type="button">Return to title</button>
+                            <button class="game-shell__button" data-shell-completion-primary type="button">Keep exploring</button>
+                            <button class="game-shell__button" data-primary="true" data-shell-completion-secondary type="button">Return to title</button>
                         </div>
                     </div>
                 </div>

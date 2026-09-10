@@ -394,28 +394,68 @@ const PLAYER_BOUNDARY_MAPS = new Set([
     SCENES.GCC_MAIN_MAP,
     SCENES.OPTIMIZED_MAIN_MAP,
 ]);
-const PLAYER_BOUNDARY_MARGIN = -2;
 const PLAYER_BOUNDARY_FLOOR = -100;
 const PLAYER_BOUNDARY_CEILING = 100;
+
+// Four world-space corners per map (only .x/.z are read — THREE.Vector3 or a
+// plain {x, z} both work), given in order around the rectangle so that
+// walking corner-to-corner in sequence (wrapping from the last back to the
+// first) traces its perimeter. A map with no entry here falls back to a wall
+// flush with the scene's own bounding box. Fill these in once the real map
+// edges are known.
+const PLAYER_BOUNDARY_CORNERS = {
+    [SCENES.OPTIMIZED_MAIN_MAP]: [
+        new THREE.Vector3(397.0, 1.0, -357.4),
+        new THREE.Vector3(397.4, 1.0, 200.5),
+        new THREE.Vector3(-324.3, 13.5, 200.5),
+        new THREE.Vector3(-336.1, 1.0, -357.2),
+    ],
+    [SCENES.GCC_MAIN_MAP]: [
+        new THREE.Vector3(-160.2, 1.0, 9.0),
+        new THREE.Vector3(53.7, 1.0, 9.0),
+        new THREE.Vector3(53.7, 1.0, -149.8),
+        new THREE.Vector3(-160.2, 1.0, -149.8),
+    ],
+};
+
+// One vertical quad per edge, from corner[i] to corner[i + 1] (wrapping),
+// spanning minY..maxY. Used both for the explicit-corner rectangles above
+// and for the bounding-box fallback, so both paths produce identical
+// geometry for the same four corners.
+function buildBoundaryWallQuads(corners, minY, maxY) {
+    return corners.map((corner, index) => {
+        const next = corners[(index + 1) % corners.length];
+        return [
+            [corner.x, minY, corner.z], [corner.x, maxY, corner.z],
+            [next.x, maxY, next.z], [next.x, minY, next.z],
+        ];
+    });
+}
 
 function appendPlayerBoundaryWalls(root, collider) {
     if (!collider?.tris || root !== currentBgScene || !PLAYER_BOUNDARY_MAPS.has(exteriorSceneFile)) return collider;
     root.updateMatrixWorld(true);
-    const bounds = new THREE.Box3().setFromObject(root);
-    if (!Number.isFinite(bounds.min.x + bounds.min.z + bounds.max.x + bounds.max.z)) return collider;
 
-    const minX = bounds.min.x - PLAYER_BOUNDARY_MARGIN;
-    const maxX = bounds.max.x + PLAYER_BOUNDARY_MARGIN;
-    const minZ = bounds.min.z - PLAYER_BOUNDARY_MARGIN;
-    const maxZ = bounds.max.z + PLAYER_BOUNDARY_MARGIN;
-    const minY = Math.min(PLAYER_BOUNDARY_FLOOR, bounds.min.y - PLAYER_BOUNDARY_MARGIN);
-    const maxY = Math.max(PLAYER_BOUNDARY_CEILING, bounds.max.y + PLAYER_BOUNDARY_MARGIN);
-    const walls = [
-        [[minX, minY, minZ], [minX, maxY, minZ], [minX, maxY, maxZ], [minX, minY, maxZ]],
-        [[maxX, minY, maxZ], [maxX, maxY, maxZ], [maxX, maxY, minZ], [maxX, minY, minZ]],
-        [[maxX, minY, minZ], [maxX, maxY, minZ], [minX, maxY, minZ], [minX, minY, minZ]],
-        [[minX, minY, maxZ], [minX, maxY, maxZ], [maxX, maxY, maxZ], [maxX, minY, maxZ]],
-    ];
+    const configuredCorners = PLAYER_BOUNDARY_CORNERS[exteriorSceneFile];
+    let walls;
+    if (Array.isArray(configuredCorners) && configuredCorners.length === 4) {
+        walls = buildBoundaryWallQuads(configuredCorners, PLAYER_BOUNDARY_FLOOR, PLAYER_BOUNDARY_CEILING);
+    } else {
+        const bounds = new THREE.Box3().setFromObject(root);
+        if (!Number.isFinite(bounds.min.x + bounds.min.z + bounds.max.x + bounds.max.z)) return collider;
+        const minY = Math.min(PLAYER_BOUNDARY_FLOOR, bounds.min.y);
+        const maxY = Math.max(PLAYER_BOUNDARY_CEILING, bounds.max.y);
+        walls = buildBoundaryWallQuads(
+            [
+                { x: bounds.min.x, z: bounds.min.z },
+                { x: bounds.min.x, z: bounds.max.z },
+                { x: bounds.max.x, z: bounds.max.z },
+                { x: bounds.max.x, z: bounds.min.z },
+            ],
+            minY, maxY,
+        );
+    }
+
     const boundaryTriangles = new Float32Array(walls.length * 18);
     let offset = 0;
     for (const [a, b, c, d] of walls) {
@@ -466,6 +506,15 @@ function syncMccWorkflowPauseReasons(captured = capturesGameplayInput()) {
     mccProcessDirector?.setPauseReason('npc-navigation', Boolean(npcNavigationEditor?.paused));
 }
 
+// Same problem as GPP's/MCC's narration: real wall-clock HTMLAudioElement
+// playback doesn't stop just because delta is zeroed, so MPP's voiceover
+// needs the same explicit pause-reason wiring.
+function syncMppWorkflowPauseReasons(captured = capturesGameplayInput()) {
+    mppInteriorWorkflowDirector?.setPauseReason('ui-overlay', Boolean(captured));
+    mppInteriorWorkflowDirector?.setPauseReason('document-hidden', Boolean(document.hidden));
+    mppInteriorWorkflowDirector?.setPauseReason('npc-navigation', Boolean(npcNavigationEditor?.paused));
+}
+
 function isEditingText(target) {
     return Boolean(target?.isContentEditable || target?.closest?.('input, textarea, select'));
 }
@@ -475,6 +524,7 @@ function syncGameplayInputAvailability() {
     const captured = capturesGameplayInput();
     syncGppWorkflowPauseReasons(captured);
     syncMccWorkflowPauseReasons(captured);
+    syncMppWorkflowPauseReasons(captured);
     gppTestingVideoSystem?.setExternallyPaused(captured);
     if (captured) {
         clearGameplayInput();
@@ -2250,8 +2300,21 @@ function journeyChapter(state) {
     return { ...JOURNEY_CHAPTERS[index], index };
 }
 
+// These interiors run their own narrated objective card (wired via
+// createGameShellNarrationHud, giving each facility's process director sole
+// ownership of the shared objective-card DOM — transcript, voice toggle, and
+// all). Without this guard, a journey-phase change firing while the player is
+// inside one of them (e.g. onIntakeComplete advancing MPP to
+// MPP_PACKAGING_OBSERVE) calls gameShell.setObjective() with this function's
+// own title/progress and no narration payload, which both wipes the
+// facility's transcript/voice UI and — since this function's `progress` is
+// always a number, never null — leaves the otherwise-always-hidden progress
+// bar visibly stuck on until the facility's own hud happens to re-render.
+const NARRATED_INTERIOR_IDS = Object.freeze(['mccInterior', 'gppInterior', 'mppInterior']);
+
 function syncGccObjective() {
     if (!gameShell || exteriorSceneFile !== SCENES.GCC_MAIN_MAP) return;
+    if (NARRATED_INTERIOR_IDS.includes(interiorTransition?.activeId)) return;
     const [step, label, title] = GCC_FLOW_COPY[gccFlowPhase] ?? GCC_FLOW_COPY[GCC_FLOW.MCC_OBSERVE];
     const observationState = dairyJourneyDirector.getState().observation;
     const observation = observationState.available
@@ -2289,6 +2352,8 @@ function setGccFlowPhase(phase) {
                 { value: '100%', label: 'GCC route' },
             ],
             reward: '✓ Temperature control and hygiene maintained end to end',
+            secondaryLabel: 'Watch Milk Process',
+            onSecondary: () => { void mapSwitcher?.toggle(); },
         });
     }
     return gccFlowPhase;
@@ -2324,6 +2389,7 @@ function syncJourneyObjective(state = dairyJourneyDirector.getState()) {
         syncGccObjective();
         return;
     }
+    if (NARRATED_INTERIOR_IDS.includes(interiorTransition?.activeId)) return;
     if (!isFarmMainScene(exteriorSceneFile)) {
         gameShell?.clearObjective();
         return;
@@ -2365,6 +2431,8 @@ function showJourneyCompletion(state) {
             title: 'Free exploration enabled',
             message: 'You can keep exploring the dairy world, or restart from the pause menu.',
         }),
+        secondaryLabel: 'Watch Ghee Process',
+        onSecondary: () => { void mapSwitcher?.toggle(); },
     });
 }
 
@@ -2475,6 +2543,29 @@ const gppFocusFrustum = new THREE.Frustum();
 const gppFocusProjScreenMatrix = new THREE.Matrix4();
 const GPP_FOCUS_HIDE_RADIUS = 10;
 
+// Small downward-pointing cone hovering over the currently focused NPC's
+// head, so the player can spot who to watch even once they're close enough
+// that the arrow above has already hidden itself. Only shown when the focus
+// is an actual actor — not the fixed 'lab-entrance' point, which has no NPC
+// standing at it to mark.
+const GPP_FOCUS_CONE_HEIGHT = 2.25;
+const gppFocusConeMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffc94a,
+    transparent: true,
+    opacity: 0.84,
+    depthWrite: false,
+    toneMapped: false,
+});
+const gppFocusCone = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.3, 16), gppFocusConeMaterial);
+gppFocusCone.name = 'GPP_FOCUS_NPC_CONE_RUNTIME';
+gppFocusCone.rotation.x = Math.PI;
+gppFocusCone.renderOrder = 30;
+gppFocusCone.visible = false;
+gppFocusCone.userData.ignoreCollision = true;
+gppFocusCone.userData.ignoreEditorSelection = true;
+scene.add(gppFocusCone);
+let gppFocusConeTime = 0;
+
 // Used to decide when the GPP focus arrow can hide: the target NPC must be
 // both close by and actually inside the camera's view frustum, not just
 // nearby off to the side or behind the player.
@@ -2483,6 +2574,55 @@ function isPositionOnScreen(position, cam) {
     gppFocusFrustum.setFromProjectionMatrix(gppFocusProjScreenMatrix);
     return gppFocusFrustum.containsPoint(position);
 }
+
+// MPP interior's own "look here next" guide — identical mechanism to GPP's
+// (same NavigationArrow look, same cone-over-the-head marker, same
+// hide-when-close-and-onscreen rule via the shared isPositionOnScreen()).
+const mppFocusArrow = new NavigationArrow({ scene, color: 0xffc94a });
+const mppFocusTarget = new THREE.Vector3();
+const MPP_FOCUS_HIDE_RADIUS = 10;
+const MPP_FOCUS_CONE_HEIGHT = 2.25;
+const mppFocusConeMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffc94a,
+    transparent: true,
+    opacity: 0.84,
+    depthWrite: false,
+    toneMapped: false,
+});
+const mppFocusCone = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.3, 16), mppFocusConeMaterial);
+mppFocusCone.name = 'MPP_FOCUS_NPC_CONE_RUNTIME';
+mppFocusCone.rotation.x = Math.PI;
+mppFocusCone.renderOrder = 30;
+mppFocusCone.visible = false;
+mppFocusCone.userData.ignoreCollision = true;
+mppFocusCone.userData.ignoreEditorSelection = true;
+scene.add(mppFocusCone);
+let mppFocusConeTime = 0;
+
+// DC interior's own "look here next" guide — identical mechanism to GPP's
+// and MPP's (same NavigationArrow look, same cone-over-the-head marker, same
+// hide-when-close-and-onscreen rule via the shared isPositionOnScreen()).
+const dcFocusArrow = new NavigationArrow({ scene, color: 0xffc94a });
+const dcFocusTarget = new THREE.Vector3();
+const DC_FOCUS_HIDE_RADIUS = 10;
+const DC_FOCUS_CONE_HEIGHT = 2.25;
+const dcFocusConeMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffc94a,
+    transparent: true,
+    opacity: 0.84,
+    depthWrite: false,
+    toneMapped: false,
+});
+const dcFocusCone = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.3, 16), dcFocusConeMaterial);
+dcFocusCone.name = 'DC_FOCUS_NPC_CONE_RUNTIME';
+dcFocusCone.rotation.x = Math.PI;
+dcFocusCone.renderOrder = 30;
+dcFocusCone.visible = false;
+dcFocusCone.userData.ignoreCollision = true;
+dcFocusCone.userData.ignoreEditorSelection = true;
+scene.add(dcFocusCone);
+let dcFocusConeTime = 0;
+
 openWorldAutopilot = new OpenWorldAutopilot();
 const journeyObservationTarget = new THREE.Vector3();
 const autopilotEntryTarget = new THREE.Vector3();
@@ -2604,6 +2744,29 @@ function resolveOpenWorldAutopilotTarget() {
         };
     }
 
+    // Same reasoning as the matching fallback in resolveNavigationArrowTarget():
+    // these two phases can have no gate yet (DC_UNLOAD_OBSERVE while
+    // DCExteriorWorkflowDirector is still mid-install) or never have one at
+    // all (HOME_DELIVERY_TRANSIT has no dwell circle), so autopilot needs an
+    // explicit target rather than going dark.
+    if (exteriorSceneFile !== SCENES.GCC_MAIN_MAP) {
+        const phase = dairyJourneyDirector.phase;
+        const dispatchTarget = phase === JOURNEY.DC_UNLOAD_OBSERVE
+            ? mppDispatchDirector?.getVehicle?.()?.getWorldPosition?.(autopilotEntryTarget)
+            : phase === JOURNEY.HOME_DELIVERY_TRANSIT
+                ? dcExteriorWorkflowDirector?.getObservationTarget('home', autopilotEntryTarget)
+                : null;
+        if (dispatchTarget) {
+            return {
+                id: `dispatch:${phase}`,
+                kind: 'dispatch',
+                label: dairyJourneyDirector.getState().objective,
+                position: dispatchTarget.clone(),
+                arrivalRadius: 3,
+            };
+        }
+    }
+
     const entry = exteriorSceneFile === SCENES.GCC_MAIN_MAP
         ? GCC_AUTOPILOT_ENTRY_TARGETS[gccFlowPhase]
         : AUTOPILOT_ENTRY_TARGETS[dairyJourneyDirector.phase];
@@ -2641,14 +2804,31 @@ function resolveNavigationArrowTarget() {
     const phase = exteriorSceneFile === SCENES.GCC_MAIN_MAP
         ? gccFlowPhase
         : dairyJourneyDirector.phase;
+    // The GPP outbound delivery is deliberately excluded here: once the
+    // fleet vehicle starts driving, it should no longer be arrow-guided —
+    // the player already watched it depart and the arrow chasing it down
+    // the road adds nothing.
     const dispatch = phase === GCC_FLOW.TANKER_TRANSIT || phase === JOURNEY.TANKER_TRANSIT
         ? mccDispatchDirector?.getVehicle?.()
         : phase === JOURNEY.FLATBED_TRANSIT
             ? mppDispatchDirector?.getVehicle?.()
-            : phase === GCC_FLOW.OUTBOUND_TRANSIT
-                ? gppOutboundDispatchDirector?.getVehicle?.()
+            // The unload-observe gate depends on DCExteriorWorkflowDirector
+            // finishing several install checks (gate trigger, crates) once
+            // the reefer arrives, and can sit unresolved for a few frames —
+            // fall back to the reefer itself so guidance is never dark while
+            // that settles.
+            : phase === JOURNEY.DC_UNLOAD_OBSERVE
+                ? mppDispatchDirector?.getVehicle?.()
                 : null;
     if (dispatch?.getWorldPosition) return dispatch.getWorldPosition(new THREE.Vector3());
+
+    // TRANSIT phases have no observation gate at all (no dwell circle to
+    // stand in) — the delivery-boy actor is the only thing worth pointing
+    // at while the home-delivery leg is playing out.
+    if (phase === JOURNEY.HOME_DELIVERY_TRANSIT) {
+        const courier = dcExteriorWorkflowDirector?.getObservationTarget('home', new THREE.Vector3());
+        if (courier) return courier;
+    }
 
     return resolveOpenWorldAutopilotTarget()?.position ?? null;
 }
@@ -3057,17 +3237,13 @@ function resolveDairyJourneyObservationGate() {
             interiorTransition?.activeId === 'mccInterior'
             && mccProcessDirector?.getDebugState()?.waitingForTrigger
         ) {
-            return journeyGate(
-                phase,
-                'gcc-mcc-collection-lane',
-                mccProcessDirector?.getObservationTarget(journeyObservationTarget),
-                8,
-                () => {
-                    if (!mccProcessDirector?.startCycle()) return false;
-                    if (gccFlowPhase === GCC_FLOW.MCC_OBSERVE) setGccFlowPhase(GCC_FLOW.MCC_RUNNING);
-                    return true;
-                },
-            );
+            // No more stand-in-the-circle requirement — the process starts
+            // the instant the interior is ready, retried every frame until
+            // the director confirms it (it no-ops once already running).
+            if (mccProcessDirector?.startCycle() && gccFlowPhase === GCC_FLOW.MCC_OBSERVE) {
+                setGccFlowPhase(GCC_FLOW.MCC_RUNNING);
+            }
+            return null;
         }
         if (gccFlowPhase === GCC_FLOW.TANKER_OBSERVE) {
             return journeyGate(
@@ -3105,14 +3281,15 @@ function resolveDairyJourneyObservationGate() {
         interiorTransition?.activeId === 'mccInterior'
         && mccProcessDirector?.getDebugState()?.waitingForTrigger
     ) {
-        return journeyGate(phase, 'mcc-collection-lane', mccProcessDirector?.getObservationTarget(journeyObservationTarget), 1, () => {
-            if (!mccProcessDirector?.startCycle()) return false;
-            if (phase === JOURNEY.MCC_OBSERVE) dairyJourneyDirector.setPhase(JOURNEY.MCC_RUNNING);
-            return true;
-        });
+        // No more stand-in-the-circle requirement — see the matching GCC
+        // branch above for why this just fires directly every frame.
+        if (mccProcessDirector?.startCycle() && phase === JOURNEY.MCC_OBSERVE) {
+            dairyJourneyDirector.setPhase(JOURNEY.MCC_RUNNING);
+        }
+        return null;
     }
     if (phase === JOURNEY.TANKER_OBSERVE) {
-        return journeyGate(phase, 'mcc-tanker', mccDispatchDirector?.getObservationTarget(journeyObservationTarget), 11, () => {
+        return journeyGate(phase, 'mcc-tanker', mccDispatchDirector?.getObservationTarget(journeyObservationTarget), 9, () => {
             if (!mccDispatchDirector?.beginDeparture()) return false;
             dairyJourneyDirector.setPhase(JOURNEY.TANKER_TRANSIT);
             return true;
@@ -3126,18 +3303,18 @@ function resolveDairyJourneyObservationGate() {
         }, { dwellSeconds: 1, useExistingMarker: true });
     }
     if (phase === JOURNEY.MPP_INTAKE_OBSERVE) {
-        return journeyGate(phase, 'mpp-intake', mppInteriorWorkflowDirector?.getObservationTarget('intake', journeyObservationTarget), 9, () => {
-            if (!mppInteriorWorkflowDirector?.startLabApproval()) return false;
+        // Interior animation starter — auto-fires, no observation circle.
+        if (mppInteriorWorkflowDirector?.startLabApproval()) {
             dairyJourneyDirector.setPhase(JOURNEY.MPP_INTAKE_RUNNING);
-            return true;
-        });
+        }
+        return null;
     }
     if (phase === JOURNEY.MPP_PACKAGING_OBSERVE) {
-        return journeyGate(phase, 'mpp-packaging', mppInteriorWorkflowDirector?.getObservationTarget('packaging', journeyObservationTarget), 10, () => {
-            if (!mppInteriorWorkflowDirector?.startPackaging()) return false;
+        // Interior animation starter — auto-fires, no observation circle.
+        if (mppInteriorWorkflowDirector?.startPackaging()) {
             dairyJourneyDirector.setPhase(JOURNEY.MPP_PACKAGING_RUNNING);
-            return true;
-        });
+        }
+        return null;
     }
     if (phase === JOURNEY.FLATBED_OBSERVE) {
         return journeyGate(phase, 'mpp-flatbed', mppDispatchDirector?.getObservationTarget(journeyObservationTarget), 12, () => {
@@ -3154,18 +3331,18 @@ function resolveDairyJourneyObservationGate() {
         }, { dwellSeconds: 1, useExistingMarker: true });
     }
     if (phase === JOURNEY.DC_RECEIVING_OBSERVE) {
-        return journeyGate(phase, 'dc-receiving', dcInteriorWorkflowDirector?.getObservationTarget('receiving', journeyObservationTarget), 10, () => {
-            if (!dcInteriorWorkflowDirector?.startReceiving()) return false;
+        // Interior animation starter — auto-fires, no observation circle.
+        if (dcInteriorWorkflowDirector?.startReceiving()) {
             dairyJourneyDirector.setPhase(JOURNEY.DC_RECEIVING);
-            return true;
-        });
+        }
+        return null;
     }
     if (phase === JOURNEY.DC_ORDER_OBSERVE) {
-        return journeyGate(phase, 'dc-order-desk', dcInteriorWorkflowDirector?.getObservationTarget('order', journeyObservationTarget), 9, () => {
-            if (!dcInteriorWorkflowDirector?.startOrder()) return false;
+        // Interior animation starter — auto-fires, no observation circle.
+        if (dcInteriorWorkflowDirector?.startOrder()) {
             dairyJourneyDirector.setPhase(JOURNEY.DC_ORDER);
-            return true;
-        });
+        }
+        return null;
     }
     if (phase === JOURNEY.HOME_DELIVERY_OBSERVE) {
         return journeyGate(phase, 'dc-home-courier', dcExteriorWorkflowDirector?.getObservationTarget('home', journeyObservationTarget), 11, () => {
@@ -3232,7 +3409,6 @@ function updateActiveGameplayDirectors(delta, playerPosition) {
     } else if (interiorWorkflow === 'dcInterior') {
         dcInteriorWorkflowDirector?.update(delta, playerPosition);
     } else if (transitionState === 'exterior') {
-        const nearMpp = isPlayerNearExteriorSite('MPP', playerPosition);
         const nearDc = isPlayerNearExteriorSite('COLD_STORAGE', playerPosition);
 
         // Dispatch owns its movement, including asset/road preparation after a
@@ -3244,7 +3420,11 @@ function updateActiveGameplayDirectors(delta, playerPosition) {
         // along the road even when the player stays at the gate.
         gppOutboundDispatchDirector?.update(delta, playerPosition);
 
-        if (nearMpp) mppExteriorWorkflowDirector?.update(delta, playerPosition);
+        // Also distance-independent: gating this behind nearMpp meant install()
+        // (and therefore getObservationTarget(), which the nav arrow/autopilot
+        // read every frame regardless of distance) never ran until the player
+        // was already close — guidance stayed dark the whole walk over.
+        mppExteriorWorkflowDirector?.update(delta, playerPosition);
 
         mppDispatchDirector?.update(delta, playerPosition);
 
@@ -3295,8 +3475,80 @@ function updateActiveGameplayDirectors(delta, playerPosition) {
             );
         }
         gppFocusArrow.update(playerMesh.position, focusTarget, focusEnabled);
+
+        const isActorFocus = Boolean(focusTarget)
+            && gppInteriorWorkflowDirector?.focusState
+            && gppInteriorWorkflowDirector.focusState !== 'lab-entrance';
+        gppFocusCone.visible = isActorFocus;
+        if (isActorFocus) {
+            gppFocusConeTime += delta;
+            const wave = Math.sin(gppFocusConeTime * 3.2);
+            gppFocusCone.position.set(focusTarget.x, focusTarget.y + GPP_FOCUS_CONE_HEIGHT + wave * 0.12, focusTarget.z);
+            gppFocusCone.rotation.y += delta * 1.6;
+        }
     } else {
         gppFocusArrow.update(null, null, false);
+        gppFocusCone.visible = false;
+    }
+
+    if (interiorWorkflow === 'mppInterior') {
+        const focusTarget = mppInteriorWorkflowDirector?.resolveFocusTarget(mppFocusTarget) ?? null;
+        let focusEnabled = false;
+        if (focusTarget) {
+            const distance = playerMesh.position.distanceTo(focusTarget);
+            const onScreen = isPositionOnScreen(focusTarget, camera);
+            focusEnabled = Boolean(
+                gameShell?.started
+                && !gameShell.loading
+                && !gameShell.capturesInput()
+                && !interiorTransition?.locked
+                && !(distance <= MPP_FOCUS_HIDE_RADIUS && onScreen),
+            );
+        }
+        mppFocusArrow.update(playerMesh.position, focusTarget, focusEnabled);
+
+        const isActorFocus = Boolean(focusTarget)
+            && mppInteriorWorkflowDirector?.focusState
+            && mppInteriorWorkflowDirector.focusState !== 'lab-door';
+        mppFocusCone.visible = isActorFocus;
+        if (isActorFocus) {
+            mppFocusConeTime += delta;
+            const wave = Math.sin(mppFocusConeTime * 3.2);
+            mppFocusCone.position.set(focusTarget.x, focusTarget.y + MPP_FOCUS_CONE_HEIGHT + wave * 0.12, focusTarget.z);
+            mppFocusCone.rotation.y += delta * 1.6;
+        }
+    } else {
+        mppFocusArrow.update(null, null, false);
+        mppFocusCone.visible = false;
+    }
+
+    if (interiorWorkflow === 'dcInterior') {
+        const focusTarget = dcInteriorWorkflowDirector?.resolveFocusTarget(dcFocusTarget) ?? null;
+        let focusEnabled = false;
+        if (focusTarget) {
+            const distance = playerMesh.position.distanceTo(focusTarget);
+            const onScreen = isPositionOnScreen(focusTarget, camera);
+            focusEnabled = Boolean(
+                gameShell?.started
+                && !gameShell.loading
+                && !gameShell.capturesInput()
+                && !interiorTransition?.locked
+                && !(distance <= DC_FOCUS_HIDE_RADIUS && onScreen),
+            );
+        }
+        dcFocusArrow.update(playerMesh.position, focusTarget, focusEnabled);
+
+        const isActorFocus = Boolean(focusTarget) && Boolean(dcInteriorWorkflowDirector?.focusState);
+        dcFocusCone.visible = isActorFocus;
+        if (isActorFocus) {
+            dcFocusConeTime += delta;
+            const wave = Math.sin(dcFocusConeTime * 3.2);
+            dcFocusCone.position.set(focusTarget.x, focusTarget.y + DC_FOCUS_CONE_HEIGHT + wave * 0.12, focusTarget.z);
+            dcFocusCone.rotation.y += delta * 1.6;
+        }
+    } else {
+        dcFocusArrow.update(null, null, false);
+        dcFocusCone.visible = false;
     }
 }
 
@@ -3837,6 +4089,11 @@ function disposeCurrentEnvironment() {
     openWorldAutopilot?.cancel('environment-change');
     navigationArrow.update(null, null, false);
     gppFocusArrow.update(null, null, false);
+    gppFocusCone.visible = false;
+    mppFocusArrow.update(null, null, false);
+    mppFocusCone.visible = false;
+    dcFocusArrow.update(null, null, false);
+    dcFocusCone.visible = false;
     currentJourneyObservationGate = null;
     lastAutopilotArrivalId = null;
     gameShell?.setAutopilot(null);
@@ -4933,6 +5190,9 @@ interiorTransition = new FacilityInteriorTransition({
                 mppInteriorWorkflowDirector = new MPPInteriorWorkflowDirector({
                     root: interiorRoot,
                     statusIndicators: worldStatusIndicators,
+                    hud: createGameShellNarrationHud(gameShell, 'Milk Processing Plant'),
+                    voiceBaseUrl: ASSETS.audio.mppStoryline,
+                    getVolume: () => (gameShell?.settings.masterVolume ?? 72) / 100,
                     sampleReady: mppSampleReady || [
                         JOURNEY.MPP_INTAKE_OBSERVE,
                         JOURNEY.MPP_INTAKE_RUNNING,
@@ -4951,6 +5211,7 @@ interiorTransition = new FacilityInteriorTransition({
                     },
                 });
                 void mppInteriorWorkflowDirector.init();
+                syncMppWorkflowPauseReasons();
             }
             if (interiorTransition?.activeId === 'coldStorageInterior') {
                 // Same as MPP: entering DC always starts its own animation
@@ -5514,6 +5775,7 @@ function animate() {
     const editorCapturesInput = capturesGameplayInput();
     syncGppWorkflowPauseReasons(editorCapturesInput);
     syncMccWorkflowPauseReasons(editorCapturesInput);
+    syncMppWorkflowPauseReasons(editorCapturesInput);
     const delta = editorCapturesInput ? 0 : frameDelta;
     if (!editorCapturesInput) gameplayElapsedTime += frameDelta;
     const elapsedTime = gameplayElapsedTime;

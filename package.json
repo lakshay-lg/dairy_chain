@@ -51,5 +51,8 @@
   "devDependencies": {
     "@gltf-transform/cli": "^4.5.0",
     "three": "^0.160.0"
+  },
+  "allowScripts": {
+    "puppeteer@25.3.0": true
   }
 }

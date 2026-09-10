@@ -18,6 +18,11 @@ const BULK_BOTTLE_COUNT = PACKED_CRATE_COUNT * BOTTLES_PER_CRATE;
 const BULK_BOTTLE_HEADWAY = 0.38;
 const BULK_BOTTLE_TRAVEL_SECONDS = 3.8;
 const FLOW_PARTICLE_COUNT = 14;
+// The packed-ghee cold room's authored door panel (node "GHEE_COLD_DOOR" in
+// the combined GLB) — made translucent so the crate traffic and cold-room
+// interior stay visible through it instead of reading as a solid wall.
+const GHEE_COLD_DOOR_NODE_NAME = 'GHEE_COLD_DOOR';
+const GHEE_COLD_DOOR_OPACITY = 0.25;
 const _matrix = new THREE.Matrix4();
 const _position = new THREE.Vector3();
 const _scale = new THREE.Vector3(1, 1, 1);
@@ -624,6 +629,8 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             // placing actors so their starts and routes respect those meshes.
             this.navigation = new InteriorNavigation(this.root);
             this.buildRuntime();
+            this.applyColdStorageGateTransparency();
+            this.creamColdDoorOverlay = this.createCreamColdDoorOverlay();
             await Promise.all([...this.actors.values()].map((actor) => actor.character.whenReady()));
             if (this.disposed) return false;
             this.ready = true;
@@ -643,6 +650,57 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             this.setStatus('GPP WORKFLOW UNAVAILABLE', 'The plant remains explorable, but the narrated process could not be prepared.');
             return false;
         }
+    }
+
+    // Clones the door's material before touching opacity — the source
+    // material (MPP_MAT_PaleBluePanel) is shared with unrelated cold-storage
+    // geometry elsewhere in the same GLB (the airlock door, outbound staging
+    // and the static cold-storage batch mesh), so mutating it in place would
+    // make those transparent too.
+    applyColdStorageGateTransparency() {
+        const door = this.root?.getObjectByName?.(GHEE_COLD_DOOR_NODE_NAME);
+        if (!door?.isMesh) return;
+        const wasArray = Array.isArray(door.material);
+        const materials = (wasArray ? door.material : [door.material]).map((material) => {
+            if (!material) return material;
+            const clone = material.clone();
+            clone.transparent = true;
+            clone.opacity = GHEE_COLD_DOOR_OPACITY;
+            clone.depthWrite = false;
+            return clone;
+        });
+        door.material = wasArray ? materials : materials[0];
+    }
+
+    // The cream/butter cold room's doorway (the gap between
+    // COLLIDER_GPP_CREAM_COLD_EAST_WALL_A and _EAST_WALL_B) has no matching
+    // door mesh in the source GLB — confirmed by cross-referencing every
+    // mesh in the file that uses the same door material (MPP_MAT_PaleBluePanel):
+    // only GHEE_COLD_DOOR and one unrelated airlock door elsewhere exist: the
+    // surface visible at this opening belongs to the room's fused structural
+    // batch geometry, which can't be made transparent without also hiding
+    // the walls around it. This adds a stand-in translucent panel instead —
+    // sized to GHEE_COLD_DOOR's real proportions, purely visual (no collider,
+    // so it never blocks the already-open passage).
+    createCreamColdDoorOverlay() {
+        const geometry = new THREE.BoxGeometry(0.23, 6.5, 4.25);
+        const material = new THREE.MeshStandardMaterial({
+            color: 0xbcd7e8,
+            emissive: 0x1a2c33,
+            emissiveIntensity: 0.25,
+            metalness: 0.35,
+            roughness: 0.35,
+            transparent: true,
+            opacity: GHEE_COLD_DOOR_OPACITY,
+            depthWrite: false,
+        });
+        const door = new THREE.Mesh(geometry, material);
+        door.name = 'GPP_CREAM_COLD_DOOR_OVERLAY_RUNTIME';
+        door.position.set(229.4, 3.25, -45.7);
+        door.userData.ignoreCollision = true;
+        door.userData.ignoreEditorSelection = true;
+        this.root.add(door);
+        return door;
     }
 
     addIndicatorAnchor(id, position) {
@@ -1889,6 +1947,12 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         if (this.disposed) return;
         this.narration?.dispose();
         this.narration = null;
+        if (this.creamColdDoorOverlay) {
+            this.creamColdDoorOverlay.removeFromParent();
+            this.creamColdDoorOverlay.geometry.dispose();
+            this.creamColdDoorOverlay.material.dispose();
+            this.creamColdDoorOverlay = null;
+        }
         for (const id of [
             'gpp-cold-gate-cream-hygiene',
             'gpp-cold-gate-packed-hygiene',

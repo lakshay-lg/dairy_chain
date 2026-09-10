@@ -8,6 +8,7 @@ export const ASSETS = Object.freeze({
     audio: Object.freeze({
         gppStoryline: `${ASSET_ROOT}/audio/gpp-storyline`,
         mccStoryline: `${ASSET_ROOT}/audio/mcc-storyline`,
+        mppStoryline: `${ASSET_ROOT}/audio/mpp-storyline`,
     }),
     video: Object.freeze({
         gppTesting: `${ASSET_ROOT}/video/ghee-testing-kit.mp4`,
@@ -131,6 +132,9 @@ export const ASSETS = Object.freeze({
                                 'DC_COLD_STORAGE_GATE_SEAM_02',
                                 'DC_COLD_STORAGE_GATE_SEAM_03',
                             ]),
+                            // Walk-through cold-storage gate — stay visible as
+                            // a translucent panel instead of vanishing entirely.
+                            visualOpacity: 0.25,
                             // The authored front partition is one solid box
                             // behind the door. Replace it with a side section
                             // and header so the 2.92 m opening is truly walkable.
@@ -166,6 +170,21 @@ export const ASSETS = Object.freeze({
                             visualNames: Object.freeze([
                                 'DC_DOCK_03_SECTIONAL_DOOR',
                             ]),
+                        }),
+                    ]),
+                    runtimeColliders: Object.freeze([
+                        // Requested straight collider between (9.8, 2.2, 6.3)
+                        // and (6.3, 2.2, 6.3) — a thin wall/barrier along x at
+                        // that z. Only a centreline and no width/height were
+                        // given, so this assumes a 0.35 m thick wall running
+                        // floor (y=0) to comfortably overhead (y=4.4, so the
+                        // given y=2.2 sits at its vertical centre) — adjust
+                        // the size here if a different thickness/height was
+                        // intended.
+                        Object.freeze({
+                            name: 'COLLIDER_DC_RECEPTION_RAIL',
+                            position: Object.freeze([8.05, 2.2, 6.3]),
+                            size: Object.freeze([3.5, 4.4, 0.35]),
                         }),
                     ]),
                     runtimeLighting: Object.freeze({
@@ -575,6 +594,23 @@ export const ASSETS = Object.freeze({
                             visualNames: Object.freeze([
                                 'MPP_COLD_AIRLOCK_INNER_DOOR',
                             ]),
+                            // Walk-through cold-storage gate — stay visible as
+                            // a translucent panel instead of vanishing entirely.
+                            visualOpacity: 0.25,
+                        }),
+                    ]),
+                    // MPP_PACKAGING_INSPECTION (the long belt/table run between
+                    // the pouch packers and the crate-loading pickup point) has
+                    // no COLLIDER_ counterpart in the core GLB — only the two
+                    // packer machines themselves do (COLLIDER_MPP_POUCH_PACKER_A/B).
+                    // Box measured directly from MPP_PACKAGING_INSPECTION's own
+                    // mesh bounds in mpp_interior.glb (world min [2.472, 0.655,
+                    // -5.764], max [16.844, 1.218, -4.014]).
+                    runtimeColliders: Object.freeze([
+                        Object.freeze({
+                            name: 'COLLIDER_MPP_PACKAGING_INSPECTION',
+                            position: Object.freeze([9.66, 0.94, -4.89]),
+                            size: Object.freeze([14.37, 0.56, 1.75]),
                         }),
                     ]),
                     runtimeLighting: Object.freeze({
