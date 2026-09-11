@@ -1333,6 +1333,10 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
         this.parkingRouteIndex = 0;
         this.parkingSpeed = 0;
         this.parking = false;
+        // Which actor the "look here next" arrow/cone should track — see
+        // setFocus()/resolveFocusTarget() (same mechanism as the interior
+        // directors' focus system).
+        this.focusState = null;
         this.marker = new ActionAreaMarker({
             root: this.root,
             name: 'MPP_TANKER_TRIGGER_MARKER_RUNTIME',
@@ -1403,7 +1407,7 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
         this.parkingRouteIndex = 0;
         vehicle.userData.mppParkingBay = 'screenshot-reference-wall-bay';
         this.setStatus(
-            'MPP RECEIVING STARTED',
+            'Milk RECEIVING STARTED',
             'The parked temperature-controlled tanker is ready for intake sampling.',
         );
         const samplingStarted = this.startTechnicianSampling(vehicle);
@@ -1426,6 +1430,7 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
         const vial = this.props.dispatchSample;
         const initialHeading = Math.atan2(path[1].x - path[0].x, path[1].z - path[0].z);
         actor.reset(path[0], initialHeading);
+        this.setFocus('outsideLabTechnician');
         const outbound = path.slice(1);
         const inbound = path.slice(0, -1).reverse();
         const sequence = new MPPSequence(this, actor, [
@@ -1447,11 +1452,23 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
         ], () => {
             actor.setActive(false);
             this.sampleCollected = true;
+            this.setFocus(null);
             this.onSampleCollected?.();
-            this.setStatus('ENTER THE MPP', 'The intake sample is ready. Enter through the MPP gate to follow laboratory approval.');
+            this.setStatus('ENTER THE Plant', 'The intake sample is ready. Enter through the gate to follow laboratory approval.');
         });
         this.sequences.add(sequence);
         return true;
+    }
+
+    setFocus(state) {
+        this.focusState = state;
+    }
+
+    resolveFocusTarget(target = new THREE.Vector3()) {
+        if (!this.focusState) return null;
+        const actor = this.actors.get(this.focusState);
+        if (!actor?.root) return null;
+        return actor.root.getWorldPosition(target);
     }
 
     moveParkingVehicle(vehicle, target, delta) {
@@ -1513,7 +1530,7 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
             if (vehicle) {
                 vehicle.getWorldPosition(_world);
                 if (_world.distanceTo(playerPosition) <= EXTERIOR_START_DISTANCE) this.startSampling(vehicle);
-                else this.setStatus('MPP INTAKE READY', 'Approach the arrived milk tanker to begin intake sampling.');
+                else this.setStatus('Milk INTAKE READY', 'Approach the arrived milk tanker to begin sampling.');
             }
         }
         this.updateRuntime(dt);
@@ -1526,6 +1543,7 @@ export class MPPExteriorWorkflowDirector extends MPPBaseDirector {
             installed: this.installed,
             started: this.started,
             sampleCollected: this.sampleCollected,
+            focusState: this.focusState,
             parking: this.parking,
             parkingRoutePointCount: this.parkingRoute.length,
             parkingRouteIndex: this.parkingRouteIndex,
@@ -1667,7 +1685,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             await Promise.all([...this.actors.values()].map((actor) => actor.character.whenReady()));
             if (this.disposed) return false;
             this.ready = true;
-            this.setStatus('MPP PROCESS READY', 'Observe raw receiving to begin laboratory approval for the arrived batch.');
+            this.setStatus('MILK PROCESSING READY', 'Observe raw receiving to begin laboratory approval for the arrived batch.');
             this.installColdStorageHygieneSign();
             this.installQualityIndicators();
             this.setFocus('npc3');
@@ -1683,7 +1701,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             return true;
         } catch (error) {
             console.error('[mpp-workflow] failed to initialize interior sequence', error);
-            this.setStatus('MPP WORKFLOW UNAVAILABLE', 'The authored packaging or laboratory objects could not be prepared.');
+            this.setStatus('MILK WORKFLOW UNAVAILABLE', 'The authored packaging or laboratory objects could not be prepared.');
             return false;
         }
     }
@@ -1780,15 +1798,15 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
         const stages = [
             {
                 kind: 'move', path: outbound.slice(1), speed: 1.4, carrying: true,
-                label: 'MPP RAW RECEIVING • NPC 1 ENTERING',
+                label: 'MILK RAW RECEIVING',
                 detail: this.sampleReady
-                    ? 'NPC 1 is carrying the sealed tanker sample to NPC 3 outside the laboratory.'
-                    : 'NPC 1 is taking the prepared milk sample to NPC 3 outside the laboratory.',
+                    ? 'RECEPTIONIST is carrying the sealed tanker sample to PACKAGING OPERATOR outside the laboratory.'
+                    : 'RECEPTIONIST is taking the prepared milk sample to PACKAGING OPERATOR outside the laboratory.',
             },
             {
                 kind: 'wait', duration: 1.2, pose: 'Work', carrying: true, faceTarget: INTERIOR.labReceiver,
                 label: 'MILK SAMPLE HANDOVER',
-                detail: 'NPC 1 is handing the intake sample to NPC 3 for laboratory approval.',
+                detail: 'RECEPTIONIST is handing the intake sample to PACKAGING OPERATOR for laboratory approval.',
                 onEnd: () => {
                     sample.visible = false;
                     actor.carrying = false;
@@ -1797,12 +1815,12 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             },
             {
                 kind: 'wait', duration: 1.2, pose: 'Idle', faceTarget: INTERIOR.labDoor,
-                detail: 'NPC 1 waits for NPC 3 to clear the shared laboratory doorway before returning.',
+                detail: 'RECEPTIONIST waits for SUPERVISOR to clear the shared laboratory doorway before returning.',
             },
             {
                 kind: 'move', path: inbound.slice(1), speed: 1.5,
-                label: 'NPC 1 • RETURNING TO RECEPTION',
-                detail: 'NPC 1 is walking back to the second reception chair.',
+                label: 'RECEPTIONIST • RETURNING TO RECEPTION',
+                detail: 'RECEPTIONIST is walking back to the second reception chair.',
             },
             {
                 kind: 'wait', duration: 0.8, pose: 'Sit', faceTarget: this.points.keyboard,
@@ -1823,12 +1841,12 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             {
                 kind: 'wait', duration: 1, pose: 'Work', faceTarget: INTERIOR.packageHandoff,
                 label: 'LAB ASSISTANT • SAMPLE RECEIVED',
-                detail: 'NPC 3 is logging the raw-milk sample before entering the testing laboratory.',
+                detail: 'PACKAGING OPERATOR is logging the raw-milk sample before entering the testing laboratory.',
             },
             {
                 kind: 'wait', duration: 2, pose: 'Operate', faceTarget: INTERIOR.labDoor,
                 label: 'LAB TESTING IN PROGRESS',
-                detail: 'NPC 3 is inside the laboratory testing the intake sample.',
+                detail: 'PACKAGING OPERATOR is inside the laboratory testing the intake sample.',
                 onStart: () => {
                     actor.setActive(false);
                     this.setRawTestingMilestone(1);
@@ -1846,7 +1864,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             {
                 kind: 'wait', duration: 1, pose: 'Work',
                 label: 'LAB RESULT • APPROVED',
-                detail: 'The tanker batch passed. NPC 2 can now start the raw-receiving motor.',
+                detail: 'The tanker batch passed. SUPERVISOR can now start the raw-receiving motor.',
                 onStart: () => {
                     this.resetActor(actor, INTERIOR.labReceiver, INTERIOR.packageHandoff);
                     this.labApproved = true;
@@ -1881,33 +1899,33 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             {
                 kind: 'move', path: toEntrance.slice(1), speed: 1.75,
                 label: 'RAW RECEIVING AUTHORIZED',
-                detail: 'NPC 2 is walking to the entrance-gate receiving panel.',
+                detail: 'SUPERVISOR is walking to the entrance-gate receiving panel.',
             },
             {
                 kind: 'wait', duration: 3.7, pose: 'Operate', faceTarget: toEntrance.at(-1),
                 label: 'MILK MOTOR • STARTING',
-                detail: 'NPC 2 is pressing the IoT controls to start the approved milk-transfer motor.',
+                detail: 'SUPERVISOR is pressing the IoT controls to start the approved milk-transfer motor.',
                 onEnd: () => { this.pumpStarted = true; },
             },
             {
                 kind: 'move', path: toPasteurizer.slice(1), speed: 1.95,
-                label: 'NPC 2 • PASTEURIZER IOT',
-                detail: 'NPC 2 is walking to the pasteurizer IoT panel.',
+                label: 'SUPERVISOR • PASTEURIZER IOT',
+                detail: 'SUPERVISOR is walking to the pasteurizer IoT panel.',
             },
             {
                 kind: 'wait', duration: 3.1, pose: 'Operate', faceTarget: toPasteurizer.at(-1),
                 label: 'PASTEURIZER IOT • ACTIVE',
-                detail: 'NPC 2 is confirming pasteuriser settings on the IoT panel.',
+                detail: 'SUPERVISOR is confirming pasteuriser settings on the IoT panel.',
             },
             {
                 kind: 'move', path: toPackaging.slice(1), speed: 1.55,
-                label: 'NPC 2 • PACKAGING LINE IOT',
-                detail: 'NPC 2 is walking to the packaging line IoT panel.',
+                label: 'SUPERVISOR • PACKAGING LINE IOT',
+                detail: 'SUPERVISOR is walking to the packaging line IoT panel.',
             },
             {
                 kind: 'wait', duration: 4.2, pose: 'Operate', faceTarget: toPackaging.at(-1),
                 label: 'PACKAGING LINE • AUTHORISED',
-                detail: 'NPC 2 authorises the packaging line to start.',
+                detail: 'SUPERVISOR authorises the packaging line to start.',
                 // The packaging line starts here, right at the panel — NPC2's
                 // walk back to the chair continues afterward without
                 // blocking it.
@@ -1920,7 +1938,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             },
             {
                 kind: 'move', path: toChair.slice(1), speed: 1.6,
-                label: 'NPC 2 • RETURNING TO RECEPTION',
+                label: 'SUPERVISOR • RETURNING TO RECEPTION',
                 detail: 'The supervisor is returning to the reception chair while the line runs.',
             },
             {
@@ -1982,18 +2000,18 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
                 // there — no walk to the pickup point first.
                 kind: 'wait', duration: 0.6, pose: 'Work', faceTarget: INTERIOR.packagePickup,
                 label: 'FIRST PACK • PICKED UP',
-                detail: 'NPC 4 picks up the first finished pack at his station.',
+                detail: 'PACKAGING EXECUTIVE picks up the first finished pack at his station.',
                 onEnd: () => this.attach(actor, pouch, new THREE.Vector3(0.25, 0.92, 0.36)),
             },
             {
                 kind: 'move', path: [INTERIOR.packageHandoff], navigate: true, speed: 2.4, carrying: true, carryRadius: 0.05,
                 label: 'FIRST PACK • LAB QA',
-                detail: 'NPC 4 is carrying the first finished pack from his station to NPC 3 for laboratory testing.',
+                detail: 'PACKAGING OPERATOR is carrying the first finished pack from his station to LAB for laboratory testing.',
             },
             {
                 kind: 'wait', duration: 1.1, pose: 'Work', carrying: true, faceTarget: INTERIOR.labReceiver,
-                label: 'FIRST PACK HANDED TO NPC 3',
-                detail: 'NPC 3 receives the one-time finished-package sample and enters the laboratory.',
+                label: 'FIRST PACK HANDED TO PACKAGING OPERATOR',
+                detail: 'PACKAGING OPERATOR receives the one-time finished-package sample and enters the laboratory.',
                 onEnd: () => {
                     pouch.visible = false;
                     actor.carrying = false;
@@ -2017,12 +2035,12 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             {
                 kind: 'wait', duration: 1.2, pose: 'Work', faceTarget: INTERIOR.packageHandoff,
                 label: 'FINISHED-PACK QA • SAMPLE LOGGED',
-                detail: 'NPC 3 is recording the first finished pack before laboratory testing.',
+                detail: 'PACKAGING OPERATOR is recording the first finished pack before laboratory testing.',
             },
             {
                 kind: 'wait', duration: 1.8, pose: 'Operate', faceTarget: INTERIOR.labDoor,
                 label: 'FINISHED-PACK LAB TESTING',
-                detail: 'NPC 3 is inside the lab checking the first sealed production pack.',
+                detail: 'PACKAGING OPERATOR is inside the lab checking the first sealed production pack.',
                 onStart: () => {
                     actor.setActive(false);
                     this.showPackedQualityTesting();
@@ -2283,7 +2301,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
         }
         this.onPackagingComplete?.();
         this.setStatus(
-            'MPP PACKAGING COMPLETE • 10 CRATES FILLED',
+            'Milk PACKAGING COMPLETE • 10 CRATES FILLED',
             'Production has stopped after 80 storage packs. Cold-room rack transfer can continue while you exit for dispatch.',
         );
     }
@@ -2468,8 +2486,13 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
     // Same rectangular status-card system GPP's lab door uses
     // (WorldStatusIndicatorSystem), positioned on the MPP lab door.
     installQualityIndicators() {
+        // packedQa previously sat at z=-4.4 — past INTERIOR.labReceiver
+        // (z=-3.85), i.e. inside the lab room rather than on the door facing
+        // the corridor the player actually stands in, so it rendered
+        // occluded behind the door/wall. It now shares incomingQa's outward-
+        // facing anchor and stacks above it via offsetY instead.
         this.addIndicatorAnchor('incomingQa', new THREE.Vector3(78.5, 1.6, -2.2));
-        this.addIndicatorAnchor('packedQa', new THREE.Vector3(78.5, 1.6, -4.4));
+        this.addIndicatorAnchor('packedQa', new THREE.Vector3(78.5, 1.6, -2.2));
         this.statusIndicators?.set('mpp-incoming-quality', {
             anchor: this.indicatorAnchors.incomingQa,
             visible: false,
@@ -2485,7 +2508,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             kind: 'quality',
             typewriter: true,
             title: 'Packed milk · Final testing',
-            offsetY: 0,
+            offsetY: 1.6,
             maxDistance: 80,
         });
     }

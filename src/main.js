@@ -2623,6 +2623,31 @@ dcFocusCone.userData.ignoreEditorSelection = true;
 scene.add(dcFocusCone);
 let dcFocusConeTime = 0;
 
+// MPP exterior's own "look here next" guide — same mechanism as the interior
+// directors', but tracking the outside sample-collection technician instead;
+// unlike the interior ones, it isn't gated on interiorWorkflow since this
+// technician walks around in the open world, not inside a facility.
+const mppExteriorFocusArrow = new NavigationArrow({ scene, color: 0xffc94a });
+const mppExteriorFocusTarget = new THREE.Vector3();
+const MPP_EXTERIOR_FOCUS_HIDE_RADIUS = 10;
+const MPP_EXTERIOR_FOCUS_CONE_HEIGHT = 2.25;
+const mppExteriorFocusConeMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffc94a,
+    transparent: true,
+    opacity: 0.84,
+    depthWrite: false,
+    toneMapped: false,
+});
+const mppExteriorFocusCone = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.3, 16), mppExteriorFocusConeMaterial);
+mppExteriorFocusCone.name = 'MPP_EXTERIOR_FOCUS_NPC_CONE_RUNTIME';
+mppExteriorFocusCone.rotation.x = Math.PI;
+mppExteriorFocusCone.renderOrder = 30;
+mppExteriorFocusCone.visible = false;
+mppExteriorFocusCone.userData.ignoreCollision = true;
+mppExteriorFocusCone.userData.ignoreEditorSelection = true;
+scene.add(mppExteriorFocusCone);
+let mppExteriorFocusConeTime = 0;
+
 openWorldAutopilot = new OpenWorldAutopilot();
 const journeyObservationTarget = new THREE.Vector3();
 const autopilotEntryTarget = new THREE.Vector3();
@@ -3550,6 +3575,32 @@ function updateActiveGameplayDirectors(delta, playerPosition) {
         dcFocusArrow.update(null, null, false);
         dcFocusCone.visible = false;
     }
+
+    {
+        const focusTarget = mppExteriorWorkflowDirector?.resolveFocusTarget(mppExteriorFocusTarget) ?? null;
+        let focusEnabled = false;
+        if (focusTarget) {
+            const distance = playerMesh.position.distanceTo(focusTarget);
+            const onScreen = isPositionOnScreen(focusTarget, camera);
+            focusEnabled = Boolean(
+                gameShell?.started
+                && !gameShell.loading
+                && !gameShell.capturesInput()
+                && !interiorTransition?.locked
+                && !(distance <= MPP_EXTERIOR_FOCUS_HIDE_RADIUS && onScreen),
+            );
+        }
+        mppExteriorFocusArrow.update(playerMesh.position, focusTarget, focusEnabled);
+
+        const isActorFocus = Boolean(focusTarget) && Boolean(mppExteriorWorkflowDirector?.focusState);
+        mppExteriorFocusCone.visible = isActorFocus;
+        if (isActorFocus) {
+            mppExteriorFocusConeTime += delta;
+            const wave = Math.sin(mppExteriorFocusConeTime * 3.2);
+            mppExteriorFocusCone.position.set(focusTarget.x, focusTarget.y + MPP_EXTERIOR_FOCUS_CONE_HEIGHT + wave * 0.12, focusTarget.z);
+            mppExteriorFocusCone.rotation.y += delta * 1.6;
+        }
+    }
 }
 
 function resolveActivePlayerDynamicCollisions(current, previous) {
@@ -4094,6 +4145,8 @@ function disposeCurrentEnvironment() {
     mppFocusCone.visible = false;
     dcFocusArrow.update(null, null, false);
     dcFocusCone.visible = false;
+    mppExteriorFocusArrow.update(null, null, false);
+    mppExteriorFocusCone.visible = false;
     currentJourneyObservationGate = null;
     lastAutopilotArrivalId = null;
     gameShell?.setAutopilot(null);
@@ -4815,6 +4868,24 @@ const OUTDOOR_CAMERA = Object.freeze({
 
 applyPlayerFacingSettings(gameShell.getSettings());
 
+// Deliberately its own warm amber/orange palette — every other on-screen
+// element (objective card, autopilot pill, toasts, HUD) shares the same
+// teal/cyan-on-dark scheme, which made this prompt easy to miss against them.
+// A pulsing glow (own @keyframes below, since inline styles can't define one)
+// adds motion so it reads as "come tap this" rather than blending into the HUD.
+const facilityDoorPromptStyle = document.createElement('style');
+facilityDoorPromptStyle.id = 'facility-door-prompt-style';
+facilityDoorPromptStyle.textContent = `
+@keyframes facility-door-prompt-pulse {
+    0%, 100% { box-shadow: 0 8px 26px rgba(0,0,0,.4), 0 0 0 2px rgba(255,178,84,.45), 0 0 22px rgba(255,150,40,.55); }
+    50% { box-shadow: 0 8px 26px rgba(0,0,0,.4), 0 0 0 6px rgba(255,178,84,.22), 0 0 34px rgba(255,150,40,.85); }
+}
+@media (prefers-reduced-motion: reduce) {
+    #facility-door-prompt { animation: none !important; }
+}
+`;
+document.head.appendChild(facilityDoorPromptStyle);
+
 const facilityDoorPrompt = document.createElement('button');
 facilityDoorPrompt.id = 'facility-door-prompt';
 facilityDoorPrompt.type = 'button';
@@ -4825,17 +4896,20 @@ facilityDoorPrompt.style.cssText = [
     IS_TOUCH ? 'top:50%' : 'bottom:calc(env(safe-area-inset-bottom, 0px) + 24px)',
     'transform:translate(-50%,-50%)',
     'z-index:124', 'display:none', 'align-items:center', 'justify-content:center',
-    'gap:11px', 'min-height:48px', 'max-width:calc(100vw - 32px)', 'padding:9px 16px', 'border:1px solid rgba(121,225,239,.72)',
-    'border-radius:999px', 'background:rgba(7,24,32,.88)', 'color:#efffff',
-    'box-shadow:0 8px 26px rgba(0,0,0,.34)', 'font:600 14px/1.2 Inter,system-ui,sans-serif',
+    'gap:11px', 'min-height:52px', 'max-width:calc(100vw - 32px)', 'padding:10px 20px 10px 16px',
+    'border:1px solid rgba(255,214,158,.85)',
+    'border-radius:999px', 'background:linear-gradient(135deg,#ffb347,#ff7a1a)', 'color:#2b1400',
+    'box-shadow:0 8px 26px rgba(0,0,0,.4), 0 0 0 2px rgba(255,178,84,.45), 0 0 22px rgba(255,150,40,.55)',
+    'animation:facility-door-prompt-pulse 1.6s ease-in-out infinite',
+    'font:800 15px/1.2 Inter,system-ui,sans-serif',
     'letter-spacing:.01em', 'cursor:pointer', 'pointer-events:auto',
 ].join(';');
 const facilityDoorKey = document.createElement('span');
 facilityDoorKey.textContent = IS_TOUCH ? 'TAP' : 'E';
 facilityDoorKey.style.cssText = [
     `display:${IS_TOUCH ? 'none' : 'grid'}`, 'place-items:center', 'width:28px', 'height:28px',
-    'border:1px solid rgba(214,253,255,.9)', 'border-radius:6px',
-    'background:rgba(42,122,139,.7)', 'font-weight:900', 'font-size:14px',
+    'border:1px solid rgba(43,20,0,.35)', 'border-radius:6px',
+    'background:#2b1400', 'color:#ffd69e', 'font-weight:900', 'font-size:14px',
 ].join(';');
 const facilityDoorLabel = document.createElement('span');
 facilityDoorPrompt.append(facilityDoorKey, facilityDoorLabel);
