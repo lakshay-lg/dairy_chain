@@ -221,7 +221,7 @@ const NPC4_LAB_COURIER_HOME = point(3.1, -3.2);
 const NPC5_PACKAGING_WORKER_HOME = point(1.5, -4.8);
 // Cold-storage crate crew size, matching the GPP cold-storage worker crew
 // convention this was modelled on.
-const COLD_STORAGE_WORKER_COUNT = 3;
+const COLD_STORAGE_WORKER_COUNT = 4;
 
 function dampAngle(current, target, lambda, delta) {
     const difference = Math.atan2(Math.sin(target - current), Math.cos(target - current));
@@ -2005,7 +2005,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
             },
             {
                 kind: 'move', path: [INTERIOR.packageHandoff], navigate: true, speed: 2.4, carrying: true, carryRadius: 0.05,
-                label: 'FIRST PACK • LAB QA',
+                label: 'FIRST PACK • LAB QUALITY ANALYSIS',
                 detail: 'PACKAGING OPERATOR is carrying the first finished pack from his station to LAB for laboratory testing.',
             },
             {
@@ -2034,7 +2034,7 @@ export class MPPInteriorWorkflowDirector extends MPPBaseDirector {
         this.sequences.add(new MPPSequence(this, actor, [
             {
                 kind: 'wait', duration: 1.2, pose: 'Work', faceTarget: INTERIOR.packageHandoff,
-                label: 'FINISHED-PACK QA • SAMPLE LOGGED',
+                label: 'FINISHED-PACK QUALITY ANALYSIS • SAMPLE LOGGED',
                 detail: 'PACKAGING OPERATOR is recording the first finished pack before laboratory testing.',
             },
             {

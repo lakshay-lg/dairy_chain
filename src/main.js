@@ -2648,6 +2648,30 @@ mppExteriorFocusCone.userData.ignoreEditorSelection = true;
 scene.add(mppExteriorFocusCone);
 let mppExteriorFocusConeTime = 0;
 
+// DC exterior's own "look here next" guide — same mechanism, tracking the
+// home-delivery courier once the player has actually reached his road stop
+// (see DCExteriorWorkflowDirector.startDeliveryEncounter()'s setFocus call).
+const dcExteriorFocusArrow = new NavigationArrow({ scene, color: 0xffc94a });
+const dcExteriorFocusTarget = new THREE.Vector3();
+const DC_EXTERIOR_FOCUS_HIDE_RADIUS = 10;
+const DC_EXTERIOR_FOCUS_CONE_HEIGHT = 2.25;
+const dcExteriorFocusConeMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffc94a,
+    transparent: true,
+    opacity: 0.84,
+    depthWrite: false,
+    toneMapped: false,
+});
+const dcExteriorFocusCone = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.3, 16), dcExteriorFocusConeMaterial);
+dcExteriorFocusCone.name = 'DC_EXTERIOR_FOCUS_NPC_CONE_RUNTIME';
+dcExteriorFocusCone.rotation.x = Math.PI;
+dcExteriorFocusCone.renderOrder = 30;
+dcExteriorFocusCone.visible = false;
+dcExteriorFocusCone.userData.ignoreCollision = true;
+dcExteriorFocusCone.userData.ignoreEditorSelection = true;
+scene.add(dcExteriorFocusCone);
+let dcExteriorFocusConeTime = 0;
+
 openWorldAutopilot = new OpenWorldAutopilot();
 const journeyObservationTarget = new THREE.Vector3();
 const autopilotEntryTarget = new THREE.Vector3();
@@ -3136,6 +3160,7 @@ function createDcJourneyExterior({ enableReceiving, incomingTruckName = null } =
         getRoadNetwork: () => sceneEditor?.roadEditor?.network ?? null,
         incomingTruckName,
         enableReceiving: Boolean(enableReceiving),
+        statusIndicators: worldStatusIndicators,
         onUnloadingComplete: () => dairyJourneyDirector.setPhase(JOURNEY.DC_ENTRY_READY),
         onCityDeparture: (cityWorld) => {
             playerMesh.rotation.y = Math.atan2(
@@ -3370,15 +3395,18 @@ function resolveDairyJourneyObservationGate() {
         return null;
     }
     if (phase === JOURNEY.HOME_DELIVERY_OBSERVE) {
-        return journeyGate(phase, 'dc-home-courier', dcExteriorWorkflowDirector?.getObservationTarget('home', journeyObservationTarget), 11, () => {
+        return journeyGate(phase, 'dc-home-courier', dcExteriorWorkflowDirector?.getObservationTarget('home', journeyObservationTarget), 4, () => {
             if (!dcExteriorWorkflowDirector?.startCityDeparture()) return false;
             dairyJourneyDirector.setPhase(JOURNEY.HOME_DELIVERY_TRANSIT);
             return true;
         });
     }
     if (phase === JOURNEY.HOME_HANDOFF_OBSERVE) {
-        return journeyGate(phase, 'home-resident-handoff', dcExteriorWorkflowDirector?.getObservationTarget('handoff', journeyObservationTarget), 9, () => {
-            if (!dcExteriorWorkflowDirector?.startHomeHandoff()) return false;
+        // 'home' tracks the courier's own live position — he's stationary at
+        // the random road stop by this point, which is also the location
+        // the player is asked to stand at.
+        return journeyGate(phase, 'home-resident-handoff', dcExteriorWorkflowDirector?.getObservationTarget('home', journeyObservationTarget), 7, () => {
+            if (!dcExteriorWorkflowDirector?.startDeliveryEncounter()) return false;
             dairyJourneyDirector.setPhase(JOURNEY.HOME_HANDOFF);
             return true;
         });
@@ -3453,13 +3481,18 @@ function updateActiveGameplayDirectors(delta, playerPosition) {
 
         mppDispatchDirector?.update(delta, playerPosition);
 
-        // A DC delivery travels all the way to the city. Keep only that active route
-        // alive away from the facility; idle unloaders remain paused off-site.
-        const deliveryInTransit = Boolean(
-            dcExteriorWorkflowDirector?.deliveryDeparted &&
-            !dcExteriorWorkflowDirector?.deliveryReachedCity,
-        );
-        if (nearDc || deliveryInTransit || dcExteriorWorkflowDirector?.deliveryReachedCity) {
+        // A home delivery travels all the way out to a random city stop, far
+        // from the DC building — same distance-independence reasoning as
+        // MPP's fix above applies here too. Gating this on deliveryDeparted/
+        // deliveryReachedCity missed every state before departure (not yet
+        // installed, waiting for the road network, prepared but idle at the
+        // wait spot), which is exactly the "reload far from DC, no nav arrow
+        // or autopilot ever appears" bug: install() (and therefore
+        // getObservationTarget()) never got a chance to run. The crate/truck
+        // unloading leg is still distance-gated — that one stays local to
+        // the DC building.
+        const dcHomeDeliveryActive = dcExteriorWorkflowDirector?.enableReceiving === false;
+        if (nearDc || dcHomeDeliveryActive) {
             dcExteriorWorkflowDirector?.update(delta, playerPosition);
         }
     }
@@ -3599,6 +3632,32 @@ function updateActiveGameplayDirectors(delta, playerPosition) {
             const wave = Math.sin(mppExteriorFocusConeTime * 3.2);
             mppExteriorFocusCone.position.set(focusTarget.x, focusTarget.y + MPP_EXTERIOR_FOCUS_CONE_HEIGHT + wave * 0.12, focusTarget.z);
             mppExteriorFocusCone.rotation.y += delta * 1.6;
+        }
+    }
+
+    {
+        const focusTarget = dcExteriorWorkflowDirector?.resolveFocusTarget(dcExteriorFocusTarget) ?? null;
+        let focusEnabled = false;
+        if (focusTarget) {
+            const distance = playerMesh.position.distanceTo(focusTarget);
+            const onScreen = isPositionOnScreen(focusTarget, camera);
+            focusEnabled = Boolean(
+                gameShell?.started
+                && !gameShell.loading
+                && !gameShell.capturesInput()
+                && !interiorTransition?.locked
+                && !(distance <= DC_EXTERIOR_FOCUS_HIDE_RADIUS && onScreen),
+            );
+        }
+        dcExteriorFocusArrow.update(playerMesh.position, focusTarget, focusEnabled);
+
+        const isActorFocus = Boolean(focusTarget) && Boolean(dcExteriorWorkflowDirector?.focusState);
+        dcExteriorFocusCone.visible = isActorFocus;
+        if (isActorFocus) {
+            dcExteriorFocusConeTime += delta;
+            const wave = Math.sin(dcExteriorFocusConeTime * 3.2);
+            dcExteriorFocusCone.position.set(focusTarget.x, focusTarget.y + DC_EXTERIOR_FOCUS_CONE_HEIGHT + wave * 0.12, focusTarget.z);
+            dcExteriorFocusCone.rotation.y += delta * 1.6;
         }
     }
 }
@@ -4147,6 +4206,8 @@ function disposeCurrentEnvironment() {
     dcFocusCone.visible = false;
     mppExteriorFocusArrow.update(null, null, false);
     mppExteriorFocusCone.visible = false;
+    dcExteriorFocusArrow.update(null, null, false);
+    dcExteriorFocusCone.visible = false;
     currentJourneyObservationGate = null;
     lastAutopilotArrivalId = null;
     gameShell?.setAutopilot(null);
@@ -5500,6 +5561,14 @@ function spawnCow(parent, position, rotationY = null, rotationX = 0, rotationZ =
 }
 
 const groundRay = new THREE.Raycaster();
+// groundYUnder() below intersects a whole subtree recursively (not a
+// pre-filtered mesh list), so it can land on a THREE.Sprite (ground-sign
+// labels, facility checkpoint markers, …) along the way. Sprite.raycast()
+// throws unless the raycaster's camera is set, even though we only ever
+// care about mesh hits — this satisfies that requirement app-wide instead
+// of leaving it to whichever caller happens to run after those sprites
+// exist in the scene.
+groundRay.camera = camera;
 const GROUND_DOWN = new THREE.Vector3(0, -1, 0);
 const groundProbe = new THREE.Vector3();
 const hiddenRewardGroundPoint = new THREE.Vector3();

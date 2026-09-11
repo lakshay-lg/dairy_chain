@@ -8,7 +8,50 @@ import { ActionAreaMarker } from './action-area-marker.js';
 const PLAYER_RADIUS = 0.42;
 const INTERIOR_FLOOR_Y = 1.22;
 const EXTERIOR_START_DISTANCE = 28;
-const CITY_POSITION = Object.freeze([-105, 0.04, -237]);
+// Every stop along the home-delivery leg — road stops, gates, and the
+// courier's wait spot — shares this single flat height. There is no
+// per-point Y anywhere below: each location is authored as [x, z] only and
+// this is the only height value the whole leg ever references. Ground-
+// sampling (and, before that, a differing authored Y per gate) made the
+// courier visibly rise/climb mid-walk on the approach to gates that sit even
+// slightly above the street, which read as him floating or climbing up out
+// of nowhere. A single shared, never-varying Y removes that entirely.
+const CITY_DELIVERY_GROUND_Y = 0.1;
+// Fixed spot the city delivery boy stands at while waiting to depart, in
+// world space — converted via this.group.worldToLocal() at use time, same
+// as every other _WORLD-suffixed list in this file (this.group sits at the
+// gate's own position/rotation, not at the map origin, so a raw world
+// coordinate can't be used as a local one directly).
+const DELIVERY_BOY_WAIT_WORLD = new THREE.Vector3(-215.3, CITY_DELIVERY_GROUND_Y, -173.8);
+// Five hand-authored road-stop / gate [x, z] pairs for the random
+// home-delivery stop. Index N's gate is the destination that belongs to
+// index N's road stop. Y is intentionally not part of this data — see
+// CITY_DELIVERY_GROUND_Y above.
+const CITY_DELIVERY_ROAD_STOPS_XZ = Object.freeze([
+    Object.freeze([-141.9, -246.9]),
+    Object.freeze([-124.7, -274.9]),
+    Object.freeze([-115.3, -291.2]),
+    Object.freeze([-98.4, -281.8]),
+    Object.freeze([-88.2, -254.9]),
+]);
+const CITY_DELIVERY_GATE_STOPS_XZ = Object.freeze([
+    Object.freeze([-154.3, -253.8]),
+    Object.freeze([-135.5, -283.0]),
+    Object.freeze([-117.9, -308.0]),
+    Object.freeze([-88.5, -298.5]),
+    Object.freeze([-77.6, -248.0]),
+]);
+const CITY_DELIVERY_ROAD_STOPS_WORLD = Object.freeze(
+    CITY_DELIVERY_ROAD_STOPS_XZ.map(([x, z]) => new THREE.Vector3(x, CITY_DELIVERY_GROUND_Y, z)),
+);
+const CITY_DELIVERY_GATE_STOPS_WORLD = Object.freeze(
+    CITY_DELIVERY_GATE_STOPS_XZ.map(([x, z]) => new THREE.Vector3(x, CITY_DELIVERY_GROUND_Y, z)),
+);
+const CITY_DELIVERY_INSTRUCTION_SETS = Object.freeze([
+    Object.freeze({ lines: Object.freeze(['Leave at the door', 'Ring the bell']), ringBell: true, handToCustomer: false }),
+    Object.freeze({ lines: Object.freeze(['Leave at the door', "Don't ring the bell"]), ringBell: false, handToCustomer: false }),
+    Object.freeze({ lines: Object.freeze(['Ring the bell', 'Hand the package to the customer']), ringBell: true, handToCustomer: true }),
+]);
 const DC_UNLOAD_TRIGGER_WORLD = new THREE.Vector3(-236.6, 1.2, -149.5);
 // Hand-authored crate-relay path for the outer unloading workers, in world
 // space. Point 0 is the storage-side start/disappear point; point 4 is the
@@ -996,7 +1039,7 @@ export class DCInteriorWorkflowDirector extends DCBaseDirector {
         operator1.reset(INTERIOR.operator1, 0);
         operator1.action = 'Sit';
         operator2.reset(INTERIOR.operator2, 0);
-        operator2.action = 'Sit';
+        operator2.action = 'Idle';
         crate.visible = false;
         phone.visible = false;
         this.attachBackpack(delivery, bag);
@@ -1176,6 +1219,7 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         incomingTruckName = null,
         autoStart = false,
         enableReceiving = true,
+        statusIndicators = null,
         ...options
     }) {
         super({ ...options, groupName: 'DC_EXTERIOR_WORKFLOW_RUNTIME' });
@@ -1190,6 +1234,18 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         this.incomingTruckName = incomingTruckName;
         this.autoStart = autoStart;
         this.enableReceiving = enableReceiving;
+        this.statusIndicators = statusIndicators;
+        this.deliveryChoice = null;
+        this.deliveryInstructionAnchor = null;
+        // Cached by prepareCityDelivery() and reused by startDeliveryEncounter()
+        // to retrace the outbound road route home without recomputing it.
+        this.deliveryStartLocal = null;
+        this.deliveryEndLocal = null;
+        // Which actor the "look here next" arrow/cone should track — see
+        // setFocus()/resolveFocusTarget() (same mechanism as the interior
+        // directors' focus system). Only ever set once the player has
+        // actually reached the courier's road stop.
+        this.focusState = null;
         this.adoptedIncomingTruck = false;
         this.installed = false;
         this.started = false;
@@ -1330,6 +1386,8 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         const bike = createDeliveryBike();
         delivery.setVehicle(bike);
         this.props.deliveryBike = bike;
+        const phone = this.addProp('cityDeliveryPhone', PROP_NAMES.phone);
+        phone.visible = false;
         const resident = this.createActor('resident', {
             profile: 'resident',
             position: exteriorPoint(0, 0),
@@ -1342,10 +1400,32 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         return true;
     }
 
-    cityLocalPosition() {
-        _world.fromArray(CITY_POSITION);
-        this.root.localToWorld(_world);
-        return this.group.worldToLocal(_world.clone());
+    // World -> this.root's local space (the road network operates in this
+    // frame, matching how `_start` is derived from the gate below).
+    worldToRootLocal(worldVector) {
+        return this.root.worldToLocal(worldVector.clone());
+    }
+
+    // World -> this.group's local space (every actor/prop position in this
+    // class is expressed here — this.group sits at the gate's own transform,
+    // not the map origin, so this is never the same as worldToRootLocal()).
+    worldToGroupLocal(worldVector) {
+        return this.group.worldToLocal(worldVector.clone());
+    }
+
+    // Picks (once per director instance, i.e. once per DC visit) a random
+    // road-stop/gate pair and a random instruction set. Both already carry
+    // the flat CITY_DELIVERY_GROUND_Y baked in — see its comment above.
+    resolveCityDeliveryChoice() {
+        if (this.deliveryChoice) return this.deliveryChoice;
+        const index = Math.floor(Math.random() * CITY_DELIVERY_ROAD_STOPS_WORLD.length);
+        const roadWorld = CITY_DELIVERY_ROAD_STOPS_WORLD[index].clone();
+        const gateWorld = CITY_DELIVERY_GATE_STOPS_WORLD[index].clone();
+        const instructions = CITY_DELIVERY_INSTRUCTION_SETS[
+            Math.floor(Math.random() * CITY_DELIVERY_INSTRUCTION_SETS.length)
+        ];
+        this.deliveryChoice = { index, roadWorld, gateWorld, instructions };
+        return this.deliveryChoice;
     }
 
     prepareCityDelivery() {
@@ -1353,9 +1433,15 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         if (!this.installed || !this.homeDeliveryReady) return false;
         const network = this.getRoadNetwork?.();
         if (!network) return false;
-        this.gate.getWorldPosition(_start);
-        this.root.worldToLocal(_start);
-        _end.fromArray(CITY_POSITION);
+        const choice = this.resolveCityDeliveryChoice();
+        // The road route starts at the courier's own ground-sampled waiting
+        // spot, NOT the DC gate. The gate can sit well away from that spot,
+        // so routing from the gate made him detour back through the old gate
+        // location first before heading toward the city — instead of riding
+        // straight off from right where the player watches him wait.
+        const waitWorld = DELIVERY_BOY_WAIT_WORLD.clone();
+        _start.copy(this.worldToRootLocal(waitWorld));
+        _end.copy(this.worldToRootLocal(choice.roadWorld));
         const roadPath = buildRoadVehicleRoute(network, _start, _end);
         if (!roadPath?.points?.length) return false;
 
@@ -1366,11 +1452,17 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
             this.root.localToWorld(_world);
             return this.group.worldToLocal(_world.clone());
         });
-        const endpoint = this.cityLocalPosition();
+        const startpoint = this.worldToGroupLocal(waitWorld);
+        if (!this.deliveryRoute[0]?.equals(startpoint)) this.deliveryRoute.unshift(startpoint);
+        const endpoint = this.worldToGroupLocal(choice.roadWorld);
         if (!this.deliveryRoute.at(-1)?.equals(endpoint)) this.deliveryRoute.push(endpoint);
+        // Cached so startDeliveryEncounter() can retrace this exact route in
+        // reverse for the courier's return trip, without recomputing it.
+        this.deliveryStartLocal = startpoint.clone();
+        this.deliveryEndLocal = endpoint.clone();
         const actor = this.actors.get('cityDeliveryBoy');
         actor.reset(this.deliveryRoute[0], 0);
-        actor.faceInstant(this.cityLocalPosition());
+        actor.faceInstant(this.deliveryRoute[1] ?? endpoint);
         actor.riding = true;
         actor.carrying = true;
         this.homeDeliveryPrepared = true;
@@ -1389,86 +1481,239 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
         if (!this.prepareCityDelivery()) return false;
         const actor = this.actors.get('cityDeliveryBoy');
         this.deliveryReachedCity = false;
-        this.onCityDeparture?.(this.root.localToWorld(new THREE.Vector3(...CITY_POSITION)));
+        const choice = this.resolveCityDeliveryChoice();
+        this.onCityDeparture?.(choice.roadWorld.clone());
         const sequence = new DCSequence(this, actor, [
             { kind: 'wait', duration: 0.8, carrying: true },
             { kind: 'move', path: this.deliveryRoute, speed: 5, carrying: true },
         ], () => {
-            const bike = this.props.deliveryBike;
-            if (bike?.parent === actor.root) {
-                this.group.attach(bike);
-                actor.vehicle = bike;
-                actor.vehicleWheels = [];
-            }
-            actor.riding = false;
-            actor.action = 'CarryIdle';
+            // The courier stays seated on the bike here — he only dismounts
+            // once the delivery encounter itself starts (startDeliveryEncounter()),
+            // triggered by the player actually reaching this stop.
             this.deliveryReachedCity = true;
             this.deliveryAttempts += 1;
-            const resident = this.actors.get('resident');
-            const residentPosition = this.cityLocalPosition().add(exteriorPoint(2.35, 1.8));
-            resident.reset(residentPosition, -Math.PI / 2);
             if (!this.homeArrivalNotified) {
                 this.homeArrivalNotified = true;
                 this.onHomeArrival?.();
             }
-            this.setStatus('HOME DELIVERY ARRIVED', 'Observe the courier and resident to complete the handoff.');
+            this.setStatus('COURIER WAITING', 'The delivery courier has stopped nearby. Approach to see the delivery instructions.');
         });
         this.deliveryDeparted = true;
         this.sequences.add(sequence);
         return true;
     }
 
-    startHomeHandoff() {
+    // Shows the two-line delivery instruction as a typewriter card anchored
+    // just above the courier's head — same rectangular-card component GPP's
+    // and MPP's lab doors use (WorldStatusIndicatorSystem), just parented to
+    // a moving actor instead of a fixed point.
+    installDeliveryInstructionCard(actor, lines) {
+        if (!this.statusIndicators) return;
+        if (!this.deliveryInstructionAnchor) {
+            this.deliveryInstructionAnchor = new THREE.Object3D();
+            this.deliveryInstructionAnchor.name = 'DC_RUNTIME_INDICATOR_DELIVERY_INSTRUCTIONS';
+            this.deliveryInstructionAnchor.userData.ignoreCollision = true;
+            this.deliveryInstructionAnchor.userData.ignoreEditorSelection = true;
+        }
+        this.deliveryInstructionAnchor.position.set(0, 1.9, 0);
+        actor.root.add(this.deliveryInstructionAnchor);
+        this.statusIndicators.set('dc-delivery-instructions', {
+            anchor: this.deliveryInstructionAnchor,
+            visible: true,
+            kind: 'quality',
+            typewriter: true,
+            title: 'Delivery instructions',
+            lines,
+            offsetY: 0,
+            maxDistance: 60,
+        });
+    }
+
+    // Dismount -> check phone -> reveal the instruction card -> walk to the
+    // gate -> follow the chosen instruction set: either leave the parcel at
+    // the gate (with or without ringing the bell), or ring the bell and hand
+    // the parcel to the customer once they come out -> walk back to the
+    // parked bike -> ride the same road route home. The "journey complete"
+    // signal (onHomeHandoffComplete) only fires once he's actually back at
+    // the DC, not the instant the customer has the package.
+    startDeliveryEncounter() {
         if (!this.deliveryReachedCity || this.homeHandoffStarted || this.disposed) return false;
         const actor = this.actors.get('cityDeliveryBoy');
-        const resident = this.actors.get('resident');
-        const bag = this.props.cityDeliveryBag;
-        if (!actor?.active || !resident?.active) return false;
+        if (!actor?.active) return false;
         this.homeHandoffStarted = true;
-        const residentPosition = resident.root.position.clone();
-        const approach = residentPosition.clone().add(exteriorPoint(-1.15, -0.25));
-        const sequence = new DCSequence(this, actor, [
+        this.setFocus('cityDeliveryBoy');
+        const choice = this.resolveCityDeliveryChoice();
+        const bag = this.props.cityDeliveryBag;
+        const phone = this.props.cityDeliveryPhone;
+        const gateLocal = this.worldToGroupLocal(choice.gateWorld);
+        // Where the bike gets parked on dismount (below) — the courier must
+        // walk back to this exact spot before riding home.
+        const roadStopLocal = this.deliveryEndLocal?.clone() ?? this.worldToGroupLocal(choice.roadWorld);
+        const returnRoute = this.deliveryRoute?.length
+            ? [...this.deliveryRoute].reverse()
+            : [roadStopLocal, this.deliveryStartLocal ?? roadStopLocal];
+        const stages = [
             {
-                kind: 'move', path: [approach], speed: 1.5, carrying: true,
-                label: 'HOME DELIVERY • HANDOFF',
-                detail: 'The courier is bringing the insulated dairy order to the resident.',
-            },
-            {
-                kind: 'wait', duration: 1.25, pose: 'Talk', carrying: true, faceTarget: residentPosition,
-                onStart: () => { resident.action = 'Talk'; },
-            },
-            {
-                kind: 'wait', duration: 1.0, pose: 'Work', carrying: true, faceTarget: residentPosition,
-                onEnd: () => {
-                    bag.visible = false;
-                    actor.carrying = false;
-                    resident.action = 'CarryIdle';
+                kind: 'wait', duration: 0.5, carrying: true,
+                label: 'COURIER • DISMOUNTING',
+                detail: 'The delivery courier is stepping off the bike.',
+                onStart: () => {
+                    const bike = this.props.deliveryBike;
+                    if (bike?.parent === actor.root) {
+                        this.group.attach(bike);
+                        actor.vehicle = bike;
+                        actor.vehicleWheels = [];
+                    }
+                    actor.riding = false;
+                    actor.action = 'Idle';
                 },
             },
-        ], () => {
-            this.homeHandoffComplete = true;
-            this.setStatus('FARM-TO-HOME COMPLETE', 'The resident has received the fresh dairy order.');
-            const endpoint = this.root.localToWorld(new THREE.Vector3(...CITY_POSITION));
-            const actorPosition = actor.root.getWorldPosition(new THREE.Vector3());
-            const settle = (accepted) => {
-                if (this.disposed) return;
-                this.deliveryRewardAccepted = accepted !== false;
-                this.onHomeHandoffComplete?.();
-            };
-            try {
-                const result = this.onCityArrival?.(endpoint, actorPosition);
-                if (result && typeof result.then === 'function') {
-                    Promise.resolve(result).then(settle).catch((error) => {
-                        console.warn('[dc-workflow] city-arrival callback failed', error);
-                        settle(false);
-                    });
-                } else {
-                    settle(result ?? true);
-                }
-            } catch (error) {
-                console.warn('[dc-workflow] city-arrival callback failed', error);
-                settle(false);
+            {
+                kind: 'wait', duration: 1.8, pose: 'Inspect', carrying: true,
+                label: 'COURIER • CHECKING DELIVERY INSTRUCTIONS',
+                detail: 'The courier is checking the delivery instructions on their phone.',
+                onStart: () => {
+                    this.attachToActor(actor, phone, new THREE.Vector3(0.28, 1.24, 0.32), new THREE.Euler(-0.2, 0, 0));
+                    this.installDeliveryInstructionCard(actor, choice.instructions.lines);
+                },
+                onEnd: () => {
+                    // Just hide it — detachToGroup() always forces
+                    // visible=true, which would undo this immediately.
+                    phone.visible = false;
+                },
+            },
+            {
+                kind: 'move', path: [gateLocal], speed: 1.55, carrying: true,
+                label: 'COURIER • APPROACHING THE GATE',
+                detail: "The courier is walking to the customer's gate with the packed order.",
+            },
+        ];
+        const resident = this.actors.get('resident');
+        if (choice.instructions.handToCustomer) {
+            stages.push(
+                {
+                    kind: 'wait', duration: 1.0, pose: 'Work', carrying: true, faceTarget: gateLocal,
+                    label: 'COURIER • RINGING THE BELL',
+                    detail: 'The courier rings the doorbell and waits.',
+                },
+                {
+                    kind: 'wait', duration: 1.2, pose: 'Idle', carrying: true, faceTarget: gateLocal,
+                    label: 'CUSTOMER • COMING TO THE DOOR',
+                    detail: 'The customer is coming to the gate to receive the order.',
+                    onStart: () => {
+                        const residentPosition = gateLocal.clone().add(exteriorPoint(0.8, 0.6));
+                        resident.reset(residentPosition, 0);
+                        resident.faceInstant(gateLocal);
+                    },
+                },
+                {
+                    kind: 'wait', duration: 1.25, pose: 'Talk', carrying: true, faceTarget: gateLocal,
+                    onStart: () => {
+                        resident.action = 'Talk';
+                        actor.faceInstant(resident.root.position);
+                    },
+                },
+                {
+                    kind: 'wait', duration: 1.0, pose: 'Work', carrying: true, faceTarget: gateLocal,
+                    label: 'HOME DELIVERY • HANDOFF',
+                    detail: 'The courier hands the insulated dairy order to the customer.',
+                    onEnd: () => {
+                        bag.visible = false;
+                        actor.carrying = false;
+                        resident.action = 'CarryIdle';
+                    },
+                },
+            );
+        } else {
+            stages.push({
+                kind: 'wait', duration: 0.9, pose: 'Work', carrying: true, faceTarget: gateLocal,
+                label: 'COURIER • LEAVING THE PACKAGE',
+                detail: 'The courier places the packed order at the gate.',
+                onEnd: () => {
+                    this.detachToGroup(bag, gateLocal.clone());
+                    actor.carrying = false;
+                },
+            });
+            if (choice.instructions.ringBell) {
+                stages.push({
+                    kind: 'wait', duration: 0.9, pose: 'Inspect', faceTarget: gateLocal,
+                    label: 'COURIER • RINGING THE BELL',
+                    detail: 'The courier rings the doorbell before leaving.',
+                });
             }
+        }
+        // Reward eligibility is checked right here, at the moment of
+        // handoff, against the player's position at that instant — it must
+        // not wait for the return ride, or a player who wanders off while
+        // watching the courier head home would lose a reward they already
+        // earned.
+        stages.push({
+            kind: 'wait', duration: 0.1,
+            label: 'ORDER DELIVERED',
+            detail: choice.instructions.handToCustomer
+                ? 'The customer has received the fresh dairy order.'
+                : "The packed order has been left at the customer's gate.",
+            onStart: () => {
+                this.statusIndicators?.remove('dc-delivery-instructions');
+                // The customer only exists for the hand-to-customer branch —
+                // once they've taken the order, they go back inside instead
+                // of standing at the gate forever.
+                if (choice.instructions.handToCustomer) resident.setActive(false);
+                const endpoint = this.group.localToWorld(gateLocal.clone());
+                const actorPosition = actor.root.getWorldPosition(new THREE.Vector3());
+                const settle = (accepted) => {
+                    if (this.disposed) return;
+                    this.deliveryRewardAccepted = accepted !== false;
+                };
+                try {
+                    const result = this.onCityArrival?.(endpoint, actorPosition);
+                    if (result && typeof result.then === 'function') {
+                        Promise.resolve(result).then(settle).catch((error) => {
+                            console.warn('[dc-workflow] city-arrival callback failed', error);
+                            settle(false);
+                        });
+                    } else {
+                        settle(result ?? true);
+                    }
+                } catch (error) {
+                    console.warn('[dc-workflow] city-arrival callback failed', error);
+                    settle(false);
+                }
+            },
+        });
+        // Walk back to the parked bike, remount, and retrace the same road
+        // route home before the delivery leg is considered finished.
+        stages.push(
+            {
+                kind: 'move', path: [roadStopLocal], speed: 1.55,
+                label: 'COURIER • RETURNING TO THE BIKE',
+                detail: 'The courier is walking back to the parked bike.',
+            },
+            {
+                kind: 'wait', duration: 0.4,
+                label: 'COURIER • HEADING BACK TO THE DC',
+                detail: 'The courier is riding back to the distribution centre.',
+                onStart: () => {
+                    const bike = this.props.deliveryBike;
+                    if (bike?.parent === this.group) {
+                        actor.root.add(bike);
+                        actor.vehicle = bike;
+                        actor.vehicleWheels = bike.userData.wheelGroups ?? [];
+                    }
+                    actor.riding = true;
+                },
+            },
+            { kind: 'move', path: returnRoute, speed: 5 },
+        );
+        const sequence = new DCSequence(this, actor, stages, () => {
+            actor.riding = false;
+            // Vanish, same as every other one-shot DC actor once its loop is
+            // done — this also hides the bike, still parented under him.
+            actor.setActive(false);
+            this.homeHandoffComplete = true;
+            this.setFocus(null);
+            this.setStatus('FARM-TO-HOME COMPLETE', 'The courier is back at the distribution centre.');
+            this.onHomeHandoffComplete?.();
         });
         this.sequences.add(sequence);
         return true;
@@ -1491,6 +1736,17 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
             || !this.props.truck?.visible
         ) return null;
         return this.unloadMarker.getWorldPosition(target);
+    }
+
+    setFocus(state) {
+        this.focusState = state;
+    }
+
+    resolveFocusTarget(target = new THREE.Vector3()) {
+        if (!this.focusState) return null;
+        const actor = this.actors.get(this.focusState);
+        if (!actor?.root) return null;
+        return actor.root.getWorldPosition(target);
     }
 
     // One worker's crate-relay leg: walk the authored path (with this
@@ -1644,7 +1900,10 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
             residentCount: this.actors.has('resident') ? 1 : 0,
             deliveryRewardAccepted: this.deliveryRewardAccepted,
             deliveryAttempts: this.deliveryAttempts,
-            cityPosition: [...CITY_POSITION],
+            focusState: this.focusState,
+            deliveryChoiceIndex: this.deliveryChoice?.index ?? null,
+            deliveryInstructionLines: this.deliveryChoice?.instructions.lines ?? null,
+            deliveryHandToCustomer: this.deliveryChoice?.instructions.handToCustomer ?? null,
             status: { ...this.status },
             actors: this.actorDebug(),
             dynamicObstacleCount: this.getDynamicObstacles().length,
@@ -1654,6 +1913,7 @@ export class DCExteriorWorkflowDirector extends DCBaseDirector {
 
     dispose() {
         if (this.disposed) return;
+        this.statusIndicators?.remove('dc-delivery-instructions');
         const vehicleSource = this.vehicleSource;
         this.vehicleSource = null;
         this.unloadMarker.dispose();
