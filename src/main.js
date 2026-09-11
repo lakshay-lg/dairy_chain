@@ -4281,6 +4281,10 @@ function sceneLoadingName(filename) {
 function showSceneLoadFailure(error) {
     console.error('[scene] failed to load environment', error);
     gameShell?.hideLoading();
+    // A failed load must not leave the player staring at the boot splash
+    // forever with no visible error — reveal whatever's underneath so the
+    // toast/title screen below is actually seen.
+    gameShell?.dismissBootSplash();
     if (gameShell?.started) gameShell.showTitle({ canContinue: true });
     gameShell?.setStartEnabled(false);
     gameShell?.showToast({
@@ -4292,6 +4296,62 @@ function showSceneLoadFailure(error) {
         onAction: () => window.location.reload(),
     });
     syncGameplayInputAvailability();
+}
+
+// A couple of rendered frames plus a short grace window for any stray async
+// work (texture uploads, the terrain's EXR normal map, adaptive stylization)
+// that isn't tracked by a promise we can await directly. This is the only
+// "world ready" signal available for a scene with no facility-LOD system of
+// its own (the GCC/Ghee map bakes everything into one core GLTF, so once
+// that resolves there is nothing more precise left to wait on).
+const MAP_SETTLE_GRACE_MS = 350;
+
+function waitTwoAnimationFrames() {
+    return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+}
+
+function wait(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Forces every main-map facility within reach of the player's current spot
+// to load whichever LOD tier FacilitySite's own distance rule says it should
+// already be showing — the same core/LOD2 tier for anything inside
+// loadRadius, plus LOD0 for anything close enough to need it (e.g. MCC at
+// spawn) — and waits for that tier instead of letting the player see it pop
+// in over the next few seconds of normal proximity-driven streaming. Only
+// applies to the dairy map; the GCC/Ghee map has no facilitySystem at all.
+async function ensureNearbyFacilitiesReady(playerPosition) {
+    if (!facilitySystem) return;
+    const facilityWorldPosition = new THREE.Vector3();
+    const readyPromises = [];
+    for (const site of facilitySystem.sites) {
+        site.group.getWorldPosition(facilityWorldPosition);
+        const distance = facilityWorldPosition.distanceTo(playerPosition);
+        if (distance > site.config.loadRadius) continue;
+        site.begin();
+        readyPromises.push(site.ensureLevel(2));
+        if (site.minimumLOD === 0 && distance <= site.config.lod0LoadDistance) {
+            readyPromises.push(site.ensureLevel(0));
+        }
+    }
+    await Promise.all(readyPromises);
+}
+
+// Gates the visual reveal of a freshly loaded scene — the loading card on
+// every load, and on the very first load the boot splash pair from
+// index.html — behind the surroundings actually being ready, instead of the
+// instant the core GLTF itself resolves. `requestedLoad` is re-checked after
+// every await so a superseded load (the player switched maps again before
+// this one finished settling) never reveals a scene that's no longer current.
+async function revealSceneWhenSurroundingsReady(requestedLoad) {
+    await ensureNearbyFacilitiesReady(playerMesh.position);
+    if (requestedLoad !== sceneLoadToken) return;
+    await waitTwoAnimationFrames();
+    await wait(MAP_SETTLE_GRACE_MS);
+    if (requestedLoad !== sceneLoadToken) return;
+    gameShell?.hideLoading();
+    gameShell?.dismissBootSplash();
 }
 
 function loadScene(filename) {
@@ -4840,8 +4900,12 @@ function loadScene(filename) {
             syncJourneyObjective();
             gameShell?.setStartEnabled(true);
             gameShell?.spawnDirectly();
-            gameShell?.hideLoading();
             syncGameplayInputAvailability();
+            // Game state/input is already live above — only the visual
+            // reveal (the loading card, and on first boot the ImaX/"farm to
+            // home" splash pair) waits here, so the player is never shown a
+            // world that's still visibly streaming in around them.
+            void revealSceneWhenSurroundingsReady(requestedLoad);
         }, (progressEvent) => {
             if (requestedLoad !== sceneLoadToken) return;
             const total = Number(progressEvent.total);

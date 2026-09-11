@@ -1048,10 +1048,12 @@ export class GameShell {
 
         document.body.append(this.element);
         document.body.dataset.gameShellMounted = 'true';
-        // A tiny static splash can cover HTML/CDN/module startup. Remove it only
-        // after the interactive shell is mounted so the player never sees a
-        // blank canvas or two overlapping title screens.
-        if (bootSplashId) document.getElementById(bootSplashId)?.remove();
+        // The static boot splash (index.html) is left in place here — it now
+        // stays up, covering this shell and the canvas beneath it, until the
+        // caller explicitly calls dismissBootSplash() once the world behind
+        // it is actually ready to look at. See dismissBootSplash() below.
+        this.bootSplashId = bootSplashId;
+        this.bootSplashDismissed = !bootSplashId;
         this.refs = this.#collectRefs();
         // Keep the process card below the objective even when its text wraps or expands.
         this.updateWorkflowTop = () => {
@@ -1647,6 +1649,24 @@ export class GameShell {
         this.element.dataset.loading = 'false';
         this.#syncVisibility();
         callSafely(this.callbacks.onScreenChange, this.getUiState());
+    }
+
+    // Slides the static boot splash (the "farm to home" page from index.html
+    // — the ImaX intro ahead of it dismisses itself on its own timer,
+    // independent of this) up and off-screen using the same
+    // .boot-page--leaving transition it's styled with there, then removes
+    // it. Call only once the world underneath is actually ready to reveal;
+    // safe to call repeatedly or when it was never present.
+    dismissBootSplash() {
+        if (this.bootSplashDismissed) return;
+        this.bootSplashDismissed = true;
+        const element = document.getElementById(this.bootSplashId);
+        if (!element) return;
+        element.classList.add('boot-page--leaving');
+        element.addEventListener('transitionend', () => element.remove(), { once: true });
+        // Belt-and-braces in case the transition never fires (element hidden
+        // by an ancestor, reduced-motion collapsing it instantly, etc.).
+        window.setTimeout(() => element.remove(), 900);
     }
 
     showConfirmation({
