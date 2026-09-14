@@ -53,10 +53,7 @@ export const MOBILE_STYLES = `
     bottom: calc(env(safe-area-inset-bottom, 0px) + 274px);
 }
 #mobile-debug {
-    position: absolute; width: 52px; height: 52px; font-size: 22px;
-    /* Keep the gear below lil-gui's collapsed "Controls" header. */
-    top: calc(env(safe-area-inset-top, 0px) + 70px);
-    right: calc(env(safe-area-inset-right, 0px) + 16px);
+    display: none !important
 }
 #mobile-fps {
     position: fixed !important;

@@ -2,6 +2,21 @@ import * as THREE from 'three';
 import { registerNavigationPoints, registerNavigationSequence, navigationHeading } from './npc-navigation.js';
 import { resolveCircleMovementXZ } from '../../core/dynamic-obstacles.js';
 import { RiggedCharacter } from '../../characters/rigged-character.js';
+import { NarrationPlayer } from './narration-player.js';
+
+export const MCC_NARRATION_CAPTIONS = Object.freeze([
+    'Welcome to the Milk Collection Centre, where milk from individual farmers is received, tested, and prepared for onward transportation.',
+    'The weight of the received milk is recorded first.',
+    'Once the weighing is successfully completed, milk samples are collected for quality testing.',
+    'Each milk sample undergoes a sensory evaluation, followed by detailed analysis using a Milk Analyzer.',
+    "The sensory evaluation includes checking the milk's smell, taste, and colour.",
+    'The Milk Analyzer extracts key milk quality parameters, helping detect adulteration such as added water and thickening agents.',
+    'Any milk that fails the quality checks is rejected at the collection centre itself.',
+    'Once the milk is approved, it is transferred into the dump tank.',
+    'Before further processing, the milk is filtered to remove any foreign particles.',
+    'The filtered milk is then chilled using a Plate Heat Exchanger before being transferred to the Dispatch Silo.',
+    'Once the milk collection cycle is complete, the collected milk is transported to the Processing Plant.',
+]);
 
 const FLOOR_Y = 0.64;
 const COUNTER_FALLBACK_Y = 1.87;
@@ -737,6 +752,9 @@ export class MCCProcessDirector {
         onFarmerBatchComplete = null,
         onDispatchComplete = null,
         onCycleComplete = null,
+        voiceBaseUrl = '/public/assets/audio/mcc-storyline',
+        getVolume = () => 1,
+        audioFactory = () => new Audio(),
     }) {
         this.root = root;
         this.loader = loader;
@@ -745,6 +763,25 @@ export class MCCProcessDirector {
         this.workstationAssetUrl = workstationAssetUrl;
         this.random = random;
         this.hud = hud;
+        this.voiceBaseUrl = voiceBaseUrl;
+        this.getVolume = getVolume;
+        this.audioFactory = audioFactory;
+        this.narration = null;
+        this.pauseReasons = new Set();
+        // One-time latches for narration pacing — unlike testingMilestones
+        // (reset every farmer by startCycle()), these only ever flip once so
+        // the voice-over's single pass through the whole process can't be
+        // confused by a later farmer resetting the same state.
+        this.narrationFlags = {
+            weighingStarted: false,
+            weighed: false,
+            sampled: false,
+            sensoryDone: false,
+            analyzerDone: false,
+            approved: false,
+            dumped: false,
+            filtering: false,
+        };
         this.timeScale = timeScale;
         this.paceMultiplier = Math.max(0.1, Number(paceMultiplier) || 1.28);
         this.autoStart = Boolean(autoStart);
@@ -827,6 +864,16 @@ export class MCCProcessDirector {
                 this.buildRuntime();
                 this.ready = true;
                 this.setStatus('MCC COLLECTION READY', 'Observe the collection lane to welcome the first farmer.');
+                this.narration = new NarrationPlayer({
+                    captions: MCC_NARRATION_CAPTIONS,
+                    baseUrl: this.voiceBaseUrl,
+                    hud: this.hud,
+                    getVolume: this.getVolume,
+                    audioFactory: this.audioFactory,
+                    canAdvance: (cueIndex) => this.canAdvanceNarration(cueIndex),
+                });
+                this.narration.setPaused(this.pauseReasons.size > 0);
+                this.narration.start();
                 if (this.autoStart) this.startCycle();
                 return true;
             })
@@ -836,6 +883,43 @@ export class MCCProcessDirector {
                 return false;
             });
         return this.loading;
+    }
+
+    // Cue indexes follow MCCvoices.md. Hold only at the physical handoffs
+    // that would otherwise let the voice announce a process step before its
+    // visual — weighing, sampling, sensory checks, the analyzer, approval,
+    // the pour into the dump tank, and the filter/PHE transfer into the
+    // dispatch silo — has actually happened. Descriptive lines in between
+    // stay uninterrupted, same as GPP's narration.
+    canAdvanceNarration(cueIndex) {
+        if (cueIndex === 0) return this.narrationFlags.weighingStarted;
+        if (cueIndex === 1) return this.narrationFlags.weighed;
+        if (cueIndex === 2) return this.narrationFlags.sampled;
+        // No gate between the sensory-detail line and the analyzer line —
+        // both testers run in parallel during "TESTING IN PROGRESS", and
+        // holding here for the sensory milestone produced an audible dead
+        // gap right as the analyzer testing line was coming up.
+        if (cueIndex === 5) return this.narrationFlags.analyzerDone;
+        if (cueIndex === 6) return this.narrationFlags.approved;
+        if (cueIndex === 7) return this.narrationFlags.dumped;
+        if (cueIndex === 8) return this.narrationFlags.filtering;
+        if (cueIndex === 9) return this.batchTransferComplete;
+        return true;
+    }
+
+    // Mirrors GPP's own pause-reason set: the caller's update(delta) already
+    // passes delta=0 while any reason is active, which freezes every visual
+    // sequence, but the narration's HTMLAudioElement plays in real wall-clock
+    // time and doesn't care about delta — without this it kept talking right
+    // through a paused screen. Multiple independent reasons (UI overlay, the
+    // window losing visibility, etc.) can be active at once, so this counts
+    // rather than just setting a flag.
+    setPauseReason(reason, active) {
+        const key = String(reason ?? '').trim();
+        if (!key) throw new TypeError('An MCC pause reason is required.');
+        if (active) this.pauseReasons.add(key);
+        else this.pauseReasons.delete(key);
+        this.narration?.setPaused(this.pauseReasons.size > 0);
     }
 
     resolveCounterTopY() {
@@ -1436,6 +1520,9 @@ export class MCCProcessDirector {
         setLight(passed, state === 'passed' ? 0x47e59b : 0x52605b, state === 'passed' ? 0x16b86d : 0x000000, state === 'passed' ? 3.2 : 0);
         // The 'Quality Assured' badge is permanent signage now (set once at
         // creation), not a live readout of this state — no per-state update.
+        if (state === 'passed') {
+            this.narrationFlags.analyzerDone = true;
+        }
     }
 
     setInspectionLight(active) {
@@ -1513,6 +1600,7 @@ export class MCCProcessDirector {
 
     setChilledPipeActive(active) {
         this.chilledPipeActive = Boolean(active);
+        if (this.chilledPipeActive) this.narrationFlags.filtering = true;
     }
 
     updateTransferEquipment(delta) {
@@ -1646,6 +1734,7 @@ export class MCCProcessDirector {
             {
                 kind: 'move', path: PATHS.farmerToScale, speed: 1.15,
                 label: 'COLLECTIVE WEIGHING', detail: 'All of this farmer’s containers are moving onto the weighing platform.',
+                onStart: () => { this.narrationFlags.weighingStarted = true; },
                 onUpdate: () => this.updateTrolleyFromFarmer(),
                 onEnd: () => {
                     this.trolleyAttached = false;
@@ -1657,7 +1746,10 @@ export class MCCProcessDirector {
             {
                 kind: 'wait', duration: 3.2, pose: 'weigh',
                 label: 'MILK WEIGHED', detail: 'All containers are recorded together for this farmer.',
-                onEnd: () => this.startTechnician1(),
+                onEnd: () => {
+                    this.narrationFlags.weighed = true;
+                    this.startTechnician1();
+                },
             },
             {
                 kind: 'move', path: PATHS.farmerWait, speed: 1.0,
@@ -1835,6 +1927,7 @@ export class MCCProcessDirector {
             analyzerCup, inspectionCup, compositeJug, sampleDipper, thermometer,
         } = this.props;
         this.beginTestingCheckpoint('sample', 0);
+        this.narrationFlags.sampled = true;
 
         const stages = [
             {
@@ -2007,6 +2100,7 @@ export class MCCProcessDirector {
         const sequence = new MCCSequence(this, actor, stages, () => {
             this.tech1Complete = true;
             this.setTestingMilestone('reception');
+            this.narrationFlags.sensoryDone = true;
             actor.carrying = false;
             this.checkTestsComplete();
         });
@@ -2125,6 +2219,7 @@ export class MCCProcessDirector {
             this.beginTestingCheckpoint('approval', 1);
             this.testsComplete = true;
             this.approvalInProgress = false;
+            this.narrationFlags.approved = true;
             supervisor.action = 'supervise';
             supervisor.actionProgress = 0.5;
             this.setStatus('ALL TESTS PASSED', 'The supervisor has cleared this farmer’s milk for the dump tank.');
@@ -2261,6 +2356,7 @@ export class MCCProcessDirector {
                     data.startMilkLevel = director.dumpMilkLevel;
                     data.targetMilkLevel = (index + 1) / this.containerCount * this.farmerDumpLoad;
                     director.trolleyAttached = false;
+                    director.narrationFlags.dumped = true;
                 },
                 onUpdate: (director, actor, progress, data) => director.updatePour(actor, progress, data),
                 onEnd: (director, actor, data) => {
@@ -2426,6 +2522,8 @@ export class MCCProcessDirector {
             this.cycleCooldown = Math.max(0, this.cycleCooldown - dt);
             if (this.cycleCooldown <= 0) this.startCycle();
         }
+
+        this.narration?.update();
     }
 
     getDebugState() {
@@ -2458,6 +2556,8 @@ export class MCCProcessDirector {
                 approved: this.testsComplete,
             },
             status: { ...this.status },
+            narration: this.narration?.getState() ?? null,
+            narrationFlags: { ...this.narrationFlags },
             counterTopY: Number(this.counterTopY.toFixed(3)),
             workstationInstalled: Boolean(
                 this.props.samplingDock
@@ -2511,6 +2611,8 @@ export class MCCProcessDirector {
         if (this.disposed) return;
         this.disposed = true;
         this.sequences.clear();
+        this.narration?.dispose();
+        this.narration = null;
         this.statusIndicators?.remove('mcc-farmer-testing');
         this.statusIndicators?.remove('mcc-analyzer-quality');
         for (const actor of this.actors.values()) actor.character?.dispose();

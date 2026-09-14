@@ -7,6 +7,7 @@ export const ASSETS = Object.freeze({
     }),
     audio: Object.freeze({
         gppStoryline: `${ASSET_ROOT}/audio/gpp-storyline`,
+        mccStoryline: `${ASSET_ROOT}/audio/mcc-storyline`,
     }),
     video: Object.freeze({
         gppTesting: `${ASSET_ROOT}/video/ghee-testing-kit.mp4`,
@@ -143,6 +144,17 @@ export const ASSETS = Object.freeze({
                                     name: 'COLLIDER_DC_PARTITION_GATE_HEADER',
                                     position: Object.freeze([1, 5.815, -2.59]),
                                     size: Object.freeze([0.28, 2.77, 2.92]),
+                                }),
+                                // The side wall and header replace the removed
+                                // partition, but nothing ever covered the
+                                // floor at the opening itself — walking
+                                // through the gate dropped the player through
+                                // the map. Bridge the threshold between the
+                                // reception hall and cold-room floors.
+                                Object.freeze({
+                                    name: 'COLLIDER_DC_GATE_THRESHOLD_FLOOR',
+                                    position: Object.freeze([1, 1.05, -2.75]),
+                                    size: Object.freeze([2.4, 0.3, 3.2]),
                                 }),
                             ]),
                         }),

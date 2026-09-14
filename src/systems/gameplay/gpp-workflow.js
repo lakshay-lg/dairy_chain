@@ -8,6 +8,7 @@ import {
     createSampleVial,
     samplePolyline,
 } from './mpp-workflow.js';
+import { NarrationPlayer } from './narration-player.js';
 
 const FLOOR_Y = 0.08;
 const CREAM_CRATE_COUNT = 6;
@@ -308,185 +309,12 @@ export class GPPWorkflowHUD {
     }
 }
 
-export class GPPNarrationPlayer {
-    constructor({
-        baseUrl,
-        hud,
-        getVolume = () => 1,
-        audioFactory = () => new Audio(),
-        canAdvance = () => true,
-    }) {
-        this.baseUrl = String(baseUrl ?? '').replace(/^\.\//, '/').replace(/\/$/, '');
-        this.hud = hud;
-        this.getVolume = getVolume;
-        this.canAdvance = canAdvance;
-        this.audio = audioFactory();
-        this.index = 0;
-        this.started = false;
-        this.complete = false;
-        this.blocked = false;
-        this.muted = false;
-        this.waitingForVisual = false;
-        this.disposed = false;
-        this.paused = false;
-        this.pendingAdvance = false;
-        this.playRequest = 0;
-        this.playbackRate = 1;
-        this.onEnded = () => this.advance();
-        this.onError = () => this.advance();
-        this.audio.preload = 'auto';
-        this.audio.addEventListener?.('ended', this.onEnded);
-        this.audio.addEventListener?.('error', this.onError);
-        this.hud?.setAudioToggle?.(() => this.toggle());
-        this.syncHud('ready');
-    }
-
-    cueUrl(index) {
-        return `${this.baseUrl}/${String(index + 1).padStart(3, '0')}.mp3`;
-    }
-
-    syncHud(forcedState = null) {
-        const state = forcedState ?? (
-            this.complete ? 'complete'
-                : this.paused ? 'paused'
-                    : this.muted ? 'muted'
-                        : this.blocked ? 'blocked'
-                            : this.waitingForVisual ? 'waiting'
-                                : this.started ? 'playing'
-                                    : 'ready'
-        );
-        this.hud?.setNarration?.({
-            index: this.index,
-            total: GPP_NARRATION_CAPTIONS.length,
-            caption: GPP_NARRATION_CAPTIONS[this.index] ?? GPP_NARRATION_CAPTIONS.at(-1),
-            state,
-        });
-    }
-
-    start() {
-        if (this.started || this.disposed) return false;
-        this.started = true;
-        this.playCue(0);
-        return true;
-    }
-
-    playCue(index) {
-        if (this.disposed || index >= GPP_NARRATION_CAPTIONS.length) {
-            this.complete = true;
-            this.audio.pause?.();
-            this.syncHud('complete');
-            return;
-        }
-        this.index = index;
-        this.blocked = false;
-        this.waitingForVisual = false;
-        this.audio.src = this.cueUrl(index);
-        this.audio.currentTime = 0;
-        this.audio.volume = clamp01(Number(this.getVolume?.()) || 0);
-        this.audio.muted = this.muted;
-        this.audio.playbackRate = this.playbackRate;
-        this.audio.load?.();
-        this.syncHud();
-        if (!this.paused) this.playAudio();
-    }
-
-    playAudio() {
-        const request = ++this.playRequest;
-        const result = this.audio.play?.();
-        result?.catch?.(() => {
-            if (this.disposed || this.paused || request !== this.playRequest) return;
-            this.blocked = true;
-            this.syncHud('blocked');
-        });
-    }
-
-    setPaused(value) {
-        const paused = Boolean(value);
-        if (this.disposed || this.paused === paused) return;
-        this.paused = paused;
-        if (paused) {
-            this.playRequest += 1;
-            this.audio.pause?.();
-        } else if (this.pendingAdvance) {
-            this.pendingAdvance = false;
-            this.advance();
-        } else if (this.started && !this.complete && !this.waitingForVisual && !this.blocked) {
-            this.playAudio();
-        }
-        this.syncHud();
-    }
-
-    advance() {
-        if (this.disposed || this.complete) return;
-        if (this.paused) { this.pendingAdvance = true; return false; }
-        if (!this.canAdvance?.(this.index)) {
-            this.waitingForVisual = true;
-            this.audio.pause?.();
-            this.syncHud('waiting');
-            return false;
-        }
-        this.playCue(this.index + 1);
-        return true;
-    }
-
-    toggle() {
-        if (this.disposed || this.complete || this.paused) return false;
-        if (this.waitingForVisual) return false;
-        if (this.blocked || this.audio.paused) {
-            this.blocked = false;
-            this.muted = false;
-            this.audio.muted = false;
-            this.playAudio();
-            this.syncHud();
-            return true;
-        }
-        this.muted = !this.muted;
-        this.audio.muted = this.muted;
-        this.syncHud();
-        return true;
-    }
-
-    setPlaybackRate(value) {
-        this.playbackRate = THREE.MathUtils.clamp(Number(value) || 1, 0.5, 4);
-        this.audio.playbackRate = this.playbackRate;
-    }
-
-    update() {
-        if (this.disposed) return;
-        this.audio.volume = clamp01(Number(this.getVolume?.()) || 0);
-        if (this.paused) return;
-        if (this.waitingForVisual && this.canAdvance?.(this.index)) {
-            this.playCue(this.index + 1);
-        }
-        this.hud?.update?.();
-    }
-
-    isWaitingForVisual() {
-        return this.waitingForVisual;
-    }
-
-    getState() {
-        return {
-            started: this.started,
-            complete: this.complete,
-            blocked: this.blocked,
-            muted: this.muted,
-            paused: this.paused,
-            waitingForVisual: this.waitingForVisual,
-            cue: this.index + 1,
-            total: GPP_NARRATION_CAPTIONS.length,
-            src: this.audio.src || this.cueUrl(this.index),
-        };
-    }
-
-    dispose() {
-        if (this.disposed) return;
-        this.disposed = true;
-        this.audio.pause?.();
-        this.audio.removeEventListener?.('ended', this.onEnded);
-        this.audio.removeEventListener?.('error', this.onError);
-        this.audio.removeAttribute?.('src');
-        this.audio.load?.();
+// Thin GPP-flavoured wrapper: same mechanics as every other facility
+// storyline, just defaulted to the GPP caption list so existing call sites
+// (and tests) that omit `captions` keep working unchanged.
+export class GPPNarrationPlayer extends NarrationPlayer {
+    constructor(options = {}) {
+        super({ captions: GPP_NARRATION_CAPTIONS, ...options });
     }
 }
 
@@ -717,6 +545,11 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         this.rawTestingMilestone = 0;
         this.creamFillElapsed = 0;
         this.creamFillingActive = false;
+        // Which actor (or fixed point) the "look here next" arrow should
+        // track. null means no active guidance (before the tour starts, and
+        // again once the whole batch is in cold storage).
+        this.focusState = null;
+        this.npc2SeparatorDone = false;
         this.creamFillingComplete = false;
         this.creamStoredCount = 0;
         this.creamRetrievalRequested = false;
@@ -846,6 +679,45 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         if (cueIndex === 33) return T.FINAL_SAMPLE;
         if (cueIndex === 35) return T.FINAL_QA_REQUESTED;
         return this.timelineElapsed;
+    }
+
+    // "Look here next" guidance — drives the focus arrow main.js draws
+    // toward whichever actor (or fixed point, for the two "sample is inside
+    // being tested, nobody to look at" stretches) is the current story
+    // beat. This is a straight linear walk through the storyline's actors;
+    // see resolveFocusTarget() for how each state maps to a live position.
+    setFocus(state) {
+        this.focusState = state;
+    }
+
+    // NPC 2 finishing its separator leg and the cream crates actually
+    // existing are two independently-timed events (one is a fixed sequence
+    // of moves, the other is timeline-driven) — only advance once both have
+    // happened, whichever fires last.
+    maybeFocusChurnWorker() {
+        if (this.focusState !== 'npc2') return;
+        if (!this.npc2SeparatorDone || !this.creamFillingActive) return;
+        this.setFocus('npc4');
+    }
+
+    resolveFocusTarget(target) {
+        if (!this.focusState) return null;
+        if (this.focusState === 'lab-entrance') {
+            target.copy(P.labOutside);
+            this.group.localToWorld(target);
+            return target;
+        }
+        const actorId = {
+            npc3: 'npc3LabTechnician',
+            npc2: 'npc2ProcessOperator',
+            npc4: 'npc4ColdWorker',
+            npc7: 'npc7PackagingWorker',
+            npc8: 'npc8FinalQaCourier',
+        }[this.focusState];
+        const actor = actorId ? this.actors.get(actorId) : null;
+        if (!actor?.root) return null;
+        actor.root.getWorldPosition(target);
+        return target;
     }
 
     buildRuntime() {
@@ -996,6 +868,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         if (!this.ready || this.started || this.disposed) return false;
         this.started = true;
         this.setStatus('GPP STORYLINE STARTED', 'Follow the narrated batch from incoming milk to quality-assured packed ghee.');
+        this.setFocus('npc3');
         this.narration?.start();
         this.runTimelineEvents();
         return true;
@@ -1094,7 +967,10 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             },
             {
                 kind: 'wait', duration: 31, pose: 'Operate',
-                onStart: () => this.actors.get('npc3LabTechnician').setActive(false),
+                onStart: () => {
+                    this.actors.get('npc3LabTechnician').setActive(false);
+                    this.setFocus('lab-entrance');
+                },
             },
         ], () => {
             this.actors.get('npc3LabTechnician').setActive(false);
@@ -1104,6 +980,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
     approveIncomingMilk() {
         this.rawQaPassed = true;
         this.rawTestingMilestone = 4;
+        this.setFocus('npc2');
         this.statusIndicators?.set('gpp-incoming-quality', {
             visible: true,
             kind: 'quality',
@@ -1121,12 +998,20 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         operator.action = 'Idle';
         this.addSequence('npc2ProcessOperator', [
             { kind: 'move', path: [P.receptionApproach, point(328.6, 25.6), P.entryGatePanel], speed: 3.25 },
+            // Narration lingers here on the IoT-receiving lines (captions 8-9)
+            // right after approval — hold the gate-panel pose long enough for
+            // that instead of rushing straight to the pasteuriser, which used
+            // to leave NPC 2 standing at the pasteuriser panel ~11s before the
+            // narration even reached that topic.
             {
-                kind: 'wait', duration: 1.05, pose: 'Operate', faceTarget: P.entryGatePanel,
+                kind: 'wait', duration: 8, pose: 'Operate', faceTarget: P.entryGatePanel,
                 label: 'ENTRY GATE IOT • RECEIVING AUTHORISED',
                 detail: 'NPC 2 opens the monitored process route after laboratory approval.',
             },
-            { kind: 'move', path: [point(323.7, -21.1), P.pasteuriserControl], speed: 3.4 },
+            // Slowed from 3.4 so arrival lines up with caption 13 ("The milk
+            // is pasteurised…") starting at T.PASTEURISATION instead of
+            // arriving ~11s before the narration gets there.
+            { kind: 'move', path: [point(323.7, -21.1), P.pasteuriserControl], speed: 2.9 },
             {
                 kind: 'wait', duration: 1.05, pose: 'Operate', faceTarget: P.pasteuriserControl,
                 label: 'PASTEURISER IOT • ACTIVE',
@@ -1138,7 +1023,11 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
                 label: 'PHE IOT • TEMPERATURE CONTROLLED',
                 detail: 'The plate heat exchanger brings the milk to its controlled process temperature.',
             },
-            { kind: 'move', path: [point(272.8, -39.8), point(260.8, -36.9), point(251.2, -38.6), P.separatorControl], speed: 3.55 },
+            // Slightly faster than before (3.55 -> 3.7) so the separator is
+            // reached just before caption 13's window ends at
+            // T.LOW_FAT_STORAGE, instead of overshooting into caption 14
+            // before the panel is even authorised.
+            { kind: 'move', path: [point(272.8, -39.8), point(260.8, -36.9), point(251.2, -38.6), P.separatorControl], speed: 3.7 },
             {
                 kind: 'wait', duration: 1.1, pose: 'Idle', faceTarget: P.separatorControl,
                 label: 'CREAM SEPARATOR IOT • ACTIVE',
@@ -1146,7 +1035,11 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             },
             { kind: 'move', path: [P.separatorWait], speed: 2.2 },
             { kind: 'wait', duration: 0.6, pose: 'Inspect', faceTarget: P.creamGateOuter },
-        ], () => { operator.action = 'Inspect'; });
+        ], () => {
+            operator.action = 'Inspect';
+            this.npc2SeparatorDone = true;
+            this.maybeFocusChurnWorker();
+        });
     }
 
     startRawStorageFlow() {
@@ -1246,6 +1139,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
         });
         for (let index = 0; index < 3; index += 1) this.startCreamWorkerStorage(index);
         this.setStatus('CREAM CRATES • COLD CHAIN', 'Six crates fill progressively while three workers transfer them into controlled cold storage.');
+        this.maybeFocusChurnWorker();
     }
 
     showColdOrganisingStage() {
@@ -1422,6 +1316,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
                         crate.visible = false;
                         actor.carrying = false;
                         this.creamCratesPoured += 1;
+                        if (this.creamCratesPoured >= CREAM_CRATE_COUNT) this.setFocus('npc2');
                     },
                 },
             );
@@ -1491,6 +1386,16 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
                     this.maybeStartFirstBottle();
                 },
             },
+            // Narration cue 33 (the settling/UV/packaging/first-bottle line)
+            // holds until firstBottleStarted — the same flag this waits on —
+            // so without this gate NPC 2 had nothing stopping it from
+            // walking straight on to cold storage while that narration was
+            // still playing (or still held, waiting on the first-bottle
+            // window to open). This keeps the two in step.
+            {
+                kind: 'condition', pose: 'Inspect', faceTarget: P.packagingPanel,
+                test: () => this.firstBottleStarted,
+            },
             { kind: 'move', path: [point(256.6, 14.1), point(275.5, 7.4), P.coldStoragePanel], speed: 3.65 },
             {
                 kind: 'wait', duration: 1.1, pose: 'Operate', faceTarget: P.coldStoragePanel,
@@ -1546,6 +1451,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
     startFinalQaCourier() {
         const actorId = 'npc8FinalQaCourier';
         const actor = this.actors.get(actorId);
+        this.setFocus('npc8');
         this.resetActor(actor, P.packagingPickup.clone().add(new THREE.Vector3(1.2, 0, 1.1)), P.packagingPickup);
         // NPC 3 was hidden after the incoming-milk test and has stayed
         // invisible ever since — bring it back to labOutside so someone is
@@ -1570,6 +1476,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
                     actor.carrying = false;
                     this.finalSampleDelivered = true;
                     this.actors.get('npc3LabTechnician').setActive(false);
+                    this.setFocus('lab-entrance');
                     this.showFinalQaTesting();
                     if (this.finalQaRequested) this.approveFinalQa();
                 },
@@ -1621,6 +1528,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
     approveFinalQa() {
         if (this.finalQaPassed) return;
         this.finalQaPassed = true;
+        this.setFocus('npc7');
         this.resetActor(this.actors.get('npc3LabTechnician'), P.labOutside, P.receptionApproach);
         this.statusIndicators?.set('gpp-final-quality', {
             visible: true,
@@ -1735,6 +1643,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
     startFinalCrateTransfers() {
         if (this.finalTransferStarted) return false;
         this.finalTransferStarted = true;
+        this.setFocus('npc4');
         const workerIds = [
             'npc4ColdWorker',
             'npc5ColdWorker',
@@ -1785,6 +1694,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
     finishWorkflow() {
         if (this.workflowComplete) return;
         this.workflowComplete = true;
+        this.setFocus(null);
         this.flow.mesh.count = 0;
         this.flow.mesh.visible = false;
         this.setStatus('GPP BATCH COMPLETE • 9 CRATES STORED', 'All ninety packed bottles passed final QA and entered controlled cold storage for dispatch.');
@@ -1921,6 +1831,7 @@ export class GPPInteriorWorkflowDirector extends MPPBaseDirector {
             timelineEvent: this.currentTimelineEvent,
             timelineEventIndex: this.timelineEventIndex,
             narration: this.narration?.getState() ?? null,
+            focusState: this.focusState,
             rawQaPassed: this.rawQaPassed,
             creamFillingComplete: this.creamFillingComplete,
             creamStoredCount: this.creamStoredCount,
