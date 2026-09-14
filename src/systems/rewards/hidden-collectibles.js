@@ -30,20 +30,27 @@ export const DEFAULT_GHEE_EXTERIOR_REWARD_ZONES = Object.freeze([
 ]);
 
 const PROMPT_STYLE_ID = 'hidden-reward-prompt-styles';
+// Anchored in the same top-centre slot as the objective card and the toast
+// region (see game-shell.js), with matching width/height, so it reads as one
+// more popup in that stack instead of a separate bottom-of-screen element.
+// z-index sits above .game-shell itself (9000) — when a reward is actually
+// nearby (the only time this is visible, via [data-visible='true']), it must
+// win over the objective card rather than being covered by it.
 const PROMPT_STYLES = `
 .hidden-reward-prompt {
     position: fixed;
+    top: calc(env(safe-area-inset-top, 0px) + 14px);
     left: 50%;
-    bottom: max(28px, env(safe-area-inset-bottom, 0px));
-    z-index: 7440;
+    z-index: 9500;
     display: none;
     align-items: center;
     gap: 11px;
-    min-height: 48px;
-    max-width: min(430px, calc(100vw - 28px));
-    padding: 7px 9px 7px 15px;
+    min-height: 58px;
+    width: min(430px, calc(100vw - 330px));
+    min-width: 260px;
+    padding: 9px 12px 9px 15px;
     border: 1px solid rgba(255, 218, 116, .55);
-    border-radius: 999px;
+    border-radius: 15px;
     color: #f4fffb;
     background: rgba(7, 33, 35, .94);
     box-shadow: 0 10px 35px rgba(0, 8, 10, .42);
@@ -59,7 +66,7 @@ const PROMPT_STYLES = `
     min-height: 34px;
     display: grid;
     place-items: center;
-    margin-left: 2px;
+    margin-left: auto;
     border: 1px solid rgba(255, 228, 157, .38);
     border-radius: 999px;
     color: #4a3100;
@@ -70,10 +77,21 @@ const PROMPT_STYLES = `
 }
 .hidden-reward-prompt__key:focus-visible { outline: 3px solid #76ead5; outline-offset: 3px; }
 .hidden-reward-prompt__key:disabled { cursor: wait; opacity: .58; }
+@media (max-width: 760px), (pointer: coarse) {
+    .hidden-reward-prompt { top: calc(env(safe-area-inset-top, 0px) + 72px); width: calc(100vw - 32px); min-width: 0; }
+}
 @media (max-width: 520px) {
-    .hidden-reward-prompt { bottom: max(18px, env(safe-area-inset-bottom, 0px)); }
     .hidden-reward-prompt__key::after { content: 'Tap'; font-size: 11px; }
     .hidden-reward-prompt__key span { display: none; }
+}
+@media (max-width: 390px) {
+    .hidden-reward-prompt { width: calc(100vw - 28px); }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+    .hidden-reward-prompt { top: calc(env(safe-area-inset-top, 0px) + 10px); width: min(360px, calc(100vw - 260px)); }
+}
+@media (max-height: 520px) and (orientation: landscape) and (max-width: 740px) {
+    .hidden-reward-prompt { top: 72px; width: calc(100vw - 32px); }
 }
 `;
 
@@ -305,7 +323,7 @@ export class HiddenCollectibleManager {
         onPlacementError = null,
         allowedMapId = 'original-main-map.glb',
         placementVersion = ORIGINAL_EXTERIOR_REWARD_ZONE_VERSION,
-        interactionRadius = 2,
+        interactionRadius = 3,
         minSpacing = 24,
         hoverHeight = 0.72,
         maxAttemptsPerSlot = 96,
@@ -362,19 +380,24 @@ export class HiddenCollectibleManager {
     createResources() {
         this.coinGeometry = new THREE.CylinderGeometry(0.34, 0.34, 0.1, 20);
         this.coinEdgeGeometry = new THREE.TorusGeometry(0.27, 0.035, 7, 20);
+        // toneMapped: false keeps the coin's brightness punchy and legible
+        // against the scene's exposure/tone curve instead of getting dulled
+        // down to blend with whatever the surrounding map contrast is doing.
         this.coinMaterial = new THREE.MeshStandardMaterial({
-            color: 0xffca45,
-            emissive: 0x6d3a00,
-            emissiveIntensity: 0.35,
-            metalness: 0.58,
-            roughness: 0.28,
+            color: 0xffd75c,
+            emissive: 0xb85f00,
+            emissiveIntensity: 1.1,
+            metalness: 0.5,
+            roughness: 0.22,
+            toneMapped: false,
         });
         this.coinEdgeMaterial = new THREE.MeshStandardMaterial({
-            color: 0xffee9a,
-            emissive: 0x815600,
-            emissiveIntensity: 0.28,
-            metalness: 0.68,
-            roughness: 0.22,
+            color: 0xfff4c2,
+            emissive: 0xc47800,
+            emissiveIntensity: 0.95,
+            metalness: 0.6,
+            roughness: 0.16,
+            toneMapped: false,
         });
         this.debugRingGeometry = new THREE.RingGeometry(0.68, 0.9, 28);
         this.debugBeamGeometry = new THREE.CylinderGeometry(0.035, 0.035, 4.6, 7);
@@ -574,7 +597,7 @@ export class HiddenCollectibleManager {
         edge.userData.ignoreCollision = true;
         edge.rotation.y = Math.PI / 2;
         edge.position.x = 0.056;
-        const glint = new THREE.PointLight(0xffd76b, 0.5, 3.2, 2);
+        const glint = new THREE.PointLight(0xffd76b, 1.1, 4.2, 2);
         glint.position.set(0, 0.18, 0);
         group.add(coin, edge, glint);
         return group;

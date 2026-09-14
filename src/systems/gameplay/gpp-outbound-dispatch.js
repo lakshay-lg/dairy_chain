@@ -1,17 +1,33 @@
 import * as THREE from 'three';
 import { resolveCircleMovementXZ } from '../../core/dynamic-obstacles.js';
 import { MCCProcessHUD } from './mcc-process.js';
-import {
-    buildRoadVehicleRoute,
-    sampleCurvedVehicleConnector,
-} from './road-vehicle-route.js';
 
 const PLAYER_RADIUS = 0.42;
 const VEHICLE_SOURCE_NAME = 'MPP_DELIVERY_TRUCK_01';
 const VEHICLE_RUNTIME_NAME = 'GPP_OUTBOUND_DELIVERY_TRUCK_RUNTIME';
-const PARKING_BAY = new THREE.Vector3(-101.8, 0.025, -74.3);
-const ROAD_START = new THREE.Vector3(-106.1, 0.025, -75.9);
-const ROAD_END = new THREE.Vector3(152.8, 0.025, -98.5);
+
+// Authored, hand-placed route out of the plant. The vehicle parks at the
+// first point and drives the rest in order. Straight point-to-point
+// segments (the vehicle already interpolates + smooths its heading between
+// them in update()/faceNextRoutePoint()), in driving order.
+const OUTBOUND_ROUTE_POINTS = Object.freeze([
+    new THREE.Vector3(-100.9, 0.1, -74.4),
+    new THREE.Vector3(-105.7, 0.1, -75.9),
+    new THREE.Vector3(-112.4, 0.1, -78.7),
+    new THREE.Vector3(-120.5, 0.1, -83.4),
+    new THREE.Vector3(-126.6, 0.1, -87.2),
+    new THREE.Vector3(-134.1, 0.1, -92.3),
+    new THREE.Vector3(-142.0, 0.1, -96.4),
+    new THREE.Vector3(-148.5, 0.1, -98.3),
+    new THREE.Vector3(-155.5, 0.1, -98.5),
+    new THREE.Vector3(-160.2, 0.1, -98.5),
+]);
+// After the last authored point, the vehicle continues straight (same
+// heading as the final two points above) for this many more metres before
+// it's considered off-map and starts fading out. This is a guess at the real
+// terrain edge on this heading — tune it once the actual boundary is known
+// (see the map-boundary-collider note below).
+const MAP_EXIT_DISTANCE = 120;
 const _world = new THREE.Vector3();
 const _forward = new THREE.Vector3();
 
@@ -179,38 +195,23 @@ export class GPPOutboundDispatchDirector {
 
     prepareRoute() {
         if (!this.vehicle?.parent) return false;
-        const roadRoute = buildRoadVehicleRoute(
-            this.getRoadNetwork?.(),
-            ROAD_START,
-            ROAD_END,
-        );
-        if (!roadRoute?.points?.length) return false;
-        const y = roadRoute.points[0].y;
-        const point = (x, z) => new THREE.Vector3(x, y, z);
-        const departure = sampleCurvedVehicleConnector([
-            point(PARKING_BAY.x, PARKING_BAY.z),
-            point(-101.5, -45.2),
-            point(-93.2, -52.5),
-            point(-98.5, -66.2),
-            roadRoute.points[0],
-        ]);
-        const exit = sampleCurvedVehicleConnector([
-            roadRoute.points.at(-1),
-            point(69, -84),
-            point(86, -80),
-        ]);
+        const last = OUTBOUND_ROUTE_POINTS.at(-1);
+        const previous = OUTBOUND_ROUTE_POINTS.at(-2);
+        const heading = new THREE.Vector3().subVectors(last, previous).setY(0);
+        if (heading.lengthSq() < 1e-6) heading.set(-1, 0, 0);
+        else heading.normalize();
+        const mapExitPoint = last.clone().addScaledVector(heading, MAP_EXIT_DISTANCE);
         const worldRoute = [
-            ...departure,
-            ...roadRoute.points.slice(1),
-            ...exit.slice(1),
+            ...OUTBOUND_ROUTE_POINTS.map((point) => point.clone()),
+            mapExitPoint,
         ];
-        // Keep the truck visible for the whole public road, then fade only as
-        // it reaches the far exit connector at the opposite end of the map.
-        this.fadeStartIndex = Math.max(1, worldRoute.length - 7);
+        // Keep the truck visible for the whole authored route, then fade only
+        // as it covers the final straight stretch off the map.
+        this.fadeStartIndex = Math.max(1, worldRoute.length - 3);
         this.vehicle.parent.updateMatrixWorld(true);
-        this.route = worldRoute.map((worldPoint) => this.vehicle.parent.worldToLocal(worldPoint.clone()));
-        this.routeNodeIds = [...roadRoute.ids];
-        this.routeMetadata = roadRoute;
+        this.route = worldRoute.map((worldPoint) => this.vehicle.parent.worldToLocal(worldPoint));
+        this.routeNodeIds = [];
+        this.routeMetadata = null;
         this.routeIndex = Math.min(1, this.route.length - 1);
         this.vehicle.position.copy(this.route[0]);
         this.faceNextRoutePoint(1, 100);
@@ -361,8 +362,9 @@ export class GPPOutboundDispatchDirector {
         return this.vehicle?.parent && this.vehicle.visible && !this.completed ? this.vehicle : null;
     }
 
-    getObservationTarget() {
-        return this.getVehicle();
+    getObservationTarget(target = new THREE.Vector3()) {
+        if (!this.vehicle?.parent) return null;
+        return this.vehicle.getWorldPosition(target);
     }
 
     resolvePlayerCollision(current, previous) {

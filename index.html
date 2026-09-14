@@ -56,6 +56,101 @@
         .game-boot-splash__fill { width: 34%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #2aa98f, #76e7cb); animation: boot-loading 1.35s ease-in-out infinite; }
         @keyframes boot-loading { from { transform: translateX(-105%); } to { transform: translateX(305%); } }
         @media (prefers-reduced-motion: reduce) { .game-boot-splash__fill { animation: none; width: 100%; opacity: .65; } }
+
+        /* Both boot-time pages share this one slide-up-and-away transition —
+           the ImeX page slides off to reveal the farm-to-home page already
+           sitting underneath it, and later the farm-to-home page slides off
+           the same way once main.js confirms the world is actually ready. */
+        .boot-page--leaving {
+            transform: translateY(-100%);
+            transition: transform .68s cubic-bezier(.62, 0, .34, 1);
+            pointer-events: none;
+        }
+
+        #imax-splash {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100dvh;
+            z-index: 10001;
+            box-sizing: border-box;
+            color: #0c3a52;
+            text-align: center;
+            background:
+                radial-gradient(circle at 16% 20%, rgba(102, 195, 255, .40), transparent 42%),
+                radial-gradient(circle at 84% 14%, rgba(255, 196, 102, .16), transparent 38%),
+                radial-gradient(circle at 78% 90%, rgba(58, 178, 130, .36), transparent 48%),
+                linear-gradient(155deg, #eafce7 0%, #d9f4e1 32%, #cdeaf1 68%, #bcdff1 100%);
+            background-size: 165% 165%, 165% 165%, 165% 165%, 100% 100%;
+            animation: imax-drift 18s ease-in-out infinite;
+            overflow: hidden;
+        }
+        @keyframes imax-drift {
+            0%, 100% { background-position: 0% 0%, 100% 0%, 100% 100%, 0 0; }
+            50% { background-position: 26% 18%, 74% 28%, 68% 72%, 0 0; }
+        }
+        @media (prefers-reduced-motion: reduce) { #imax-splash { animation: none; } }
+
+        /* The ImeX heading itself is the one thing pinned to true screen
+           centre: .imax-splash__anchor wraps only the <h1> in normal flow
+           (its width comes from an explicit value, not from shrinking to
+           its siblings), so centering the anchor at 50%/50% centres the
+           heading's own box exactly. __above and __below are lifted out of
+           flow entirely and hang off the anchor's top/bottom edges with a
+           fixed gap, so everything else is placed *relative to ImeX*
+           rather than the other way round. */
+        .imax-splash__anchor {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: min(360px, calc(100% - 48px));
+        }
+        .imax-splash__above, .imax-splash__below {
+            position: absolute;
+            left: 0;
+            right: 0;
+        }
+        .imax-splash__above { bottom: calc(100% + 30px); }
+        .imax-splash__below { top: calc(100% + 30px); }
+        .imax-splash__mark {
+            width: 128px;
+            height: auto;
+            margin: 0 auto 20px;
+            display: block;
+        }
+        .imax-splash__presents { margin: 0; font-size: 8.5px; font-weight: 800; letter-spacing: .17em; text-transform: uppercase; color: #3d7a95; }
+        .imax-splash__title {
+            margin: 0;
+            font-size: clamp(56px, 19vw, 118px);
+            font-weight: 900;
+            line-height: .92;
+            letter-spacing: -.03em;
+            background: linear-gradient(120deg, #1b6fb0 0%, #1f9a7c 55%, #3aa64a 100%);
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+        }
+        .imax-splash__experience {
+            margin: 0 0 10px;
+            font-size: clamp(13px, 4.4vw, 24px);
+            font-weight: 800;
+            letter-spacing: .04em;
+            white-space: nowrap;
+            color: #0c3a52;
+        }
+        .imax-splash__of { margin: 0; font-size: clamp(12px, 3.4vw, 15px); font-weight: 600; color: #3d7a95; }
+        .imax-splash__credit {
+            position: absolute;
+            left: 24px;
+            right: 24px;
+            bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
+            margin: 0;
+            font-size: 10.5px;
+            font-weight: 600;
+            letter-spacing: .02em;
+            color: #3d7a95;
+        }
     </style>
     <script type="importmap">
         {
@@ -82,10 +177,43 @@
 </head>
 
 <body>
+    <div id="imax-splash" role="status" aria-live="polite" aria-label="Digital Innovation Team presents ImeX, an immersive experience of Product Journey">
+        <div class="imax-splash__anchor">
+            <div class="imax-splash__above">
+                <img class="imax-splash__mark" src="./public/assets/branding/cd-logo.png" alt="" aria-hidden="true">
+                <p class="imax-splash__presents">Digital Innovation Team Presents</p>
+            </div>
+            <h1 class="imax-splash__title">ImeX</h1>
+            <div class="imax-splash__below">
+                <p class="imax-splash__of">Product Journey with</p>
+                <p class="imax-splash__experience">IMMERSIVE EXPERIENCE</p>
+                
+            </div>
+        </div>
+        <p class="imax-splash__credit">Designed and Developed by IoT & Digital Innovation Team</p>
+    </div>
+    <script>
+        // Runs immediately as the document parses, independent of the
+        // src/main.js module (which the spec defers until the module graph
+        // resolves) — the ImeX intro must not wait on that to hold its own
+        // timed slide-away. The farm-to-home page beneath it is already
+        // painted (it sits lower in this same document) so sliding ImeX up
+        // simply reveals it; no separate fade-in is needed.
+        (function () {
+            var HOLD_MS = 3200;
+            var TRANSITION_MS = 680;
+            window.setTimeout(function () {
+                var el = document.getElementById('imax-splash');
+                if (!el) return;
+                el.classList.add('boot-page--leaving');
+                window.setTimeout(function () { el.remove(); }, TRANSITION_MS + 60);
+            }, HOLD_MS);
+        })();
+    </script>
     <div id="game-boot-splash" role="status" aria-live="polite" aria-label="Loading Product Journey">
         <div class="game-boot-splash__content">
             <div class="game-boot-splash__mark" aria-hidden="true"><svg viewBox="0 0 32 42"><path d="M16 1C13 8 3.5 17.2 3.5 27.2A12.5 12.5 0 0 0 16 39.7a12.5 12.5 0 0 0 12.5-12.5C28.5 17.2 19 8 16 1Zm-6 27.3c.7 3.8 3 6 6.7 6.7-5.2 1-9.4-3.2-8.4-8.4.3.6.9 1.2 1.7 1.7Z"/></svg></div>
-            <p class="game-boot-splash__kicker">Farm to home</p>
+            <p class="game-boot-splash__kicker">Delivered Fresh from Farm to Home</p>
             <h1 class="game-boot-splash__title">Product Journey</h1>
             <p class="game-boot-splash__status">Building the Country Delight World...</p>
             <div class="game-boot-splash__track" aria-hidden="true"><div class="game-boot-splash__fill"></div></div>

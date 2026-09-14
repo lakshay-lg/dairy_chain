@@ -283,6 +283,7 @@ function applyOpenPassages(core, visual, passages = []) {
     for (const passage of passages) {
         const disabledColliderNames = [];
         const hiddenVisualNames = [];
+        const translucentVisualNames = [];
         const replacementColliderNames = [];
         for (const name of passage.colliderNames ?? []) {
             const collider = core.getObjectByName(name);
@@ -292,11 +293,35 @@ function applyOpenPassages(core, visual, passages = []) {
             removedColliders.push(collider);
             disabledColliderNames.push(name);
         }
-        for (const name of passage.visualNames ?? []) {
-            const object = visual.getObjectByName(name);
-            if (!object) continue;
-            object.visible = false;
-            hiddenVisualNames.push(name);
+        // A collider-less passage normally means the door mesh is simply
+        // hidden (it's "open"). A passage can instead opt into staying
+        // visible but translucent — e.g. a walk-through cold-storage gate
+        // that should still read as a gate rather than an empty gap — via
+        // `visualOpacity`. Materials are cloned per-object first since these
+        // are commonly shared with unrelated meshes elsewhere in the file.
+        if (Number.isFinite(passage.visualOpacity)) {
+            for (const name of passage.visualNames ?? []) {
+                const object = visual.getObjectByName(name);
+                if (!object?.isMesh) continue;
+                const wasArray = Array.isArray(object.material);
+                const materials = (wasArray ? object.material : [object.material]).map((material) => {
+                    if (!material) return material;
+                    const clone = material.clone();
+                    clone.transparent = true;
+                    clone.opacity = passage.visualOpacity;
+                    clone.depthWrite = false;
+                    return clone;
+                });
+                object.material = wasArray ? materials : materials[0];
+                translucentVisualNames.push(name);
+            }
+        } else {
+            for (const name of passage.visualNames ?? []) {
+                const object = visual.getObjectByName(name);
+                if (!object) continue;
+                object.visible = false;
+                hiddenVisualNames.push(name);
+            }
         }
         for (const replacement of passage.replacementColliders ?? []) {
             const collider = createColliderFromDefinition(replacement);
@@ -309,6 +334,7 @@ function applyOpenPassages(core, visual, passages = []) {
             id: passage.id,
             disabledColliderNames,
             hiddenVisualNames,
+            translucentVisualNames,
             replacementColliderNames,
         });
     }

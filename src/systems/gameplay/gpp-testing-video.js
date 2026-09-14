@@ -81,7 +81,11 @@ function createMarkerLabel(documentRef) {
     context.font = '700 300px Arial, sans-serif';
     context.textAlign = 'center';
     context.textBaseline = 'middle';
-    context.fillStyle = '#9cf5b5';
+    // Warm gold instead of the previous mint green, which blended into the
+    // surrounding grass/foliage — gold reads clearly against greenery,
+    // concrete, and interior surfaces alike, and matches this game's other
+    // "look here" accents (objective-expand badge, facility-door prompt).
+    context.fillStyle = '#ffd166';
     context.strokeStyle = 'rgba(4, 18, 22, .92)';
     context.lineWidth = 12;
     context.strokeText('Watch', 512, 128);

@@ -12,7 +12,7 @@ export const DEFAULT_GPP_VIDEO_LAYOUT = Object.freeze({
     }),
     observation: Object.freeze({
         position: Object.freeze([334.0, 0.0, -6.9]),
-        radius: 1.5,
+        radius: 2.5,
     }),
 });
 

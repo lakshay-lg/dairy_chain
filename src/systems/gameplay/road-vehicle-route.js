@@ -192,7 +192,7 @@ function sampleRuns(graph, ids, spacing, bridgeHeight) {
     return { points, bridgeSampleCount };
 }
 
-function closestPointIndex(points, position, from = 0, to = points.length - 1) {
+export function closestPointIndex(points, position, from = 0, to = points.length - 1) {
     let nearest = from;
     let nearestDistance = Infinity;
     for (let index = from; index <= to; index += 1) {
