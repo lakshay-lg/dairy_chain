@@ -3,6 +3,21 @@ const RAD_TO_DEG = 180 / Math.PI;
 
 export const GAME_SHELL_STORAGE_KEY = 'dairyGameShellV1';
 
+export const COUNTRY_DELIGHT_STORE_URLS = Object.freeze({
+    android: 'https://play.google.com/store/apps/details?id=app.mycountrydelight.in.countrydelight&hl=en_IN',
+    ios: 'https://apps.apple.com/in/app/country-delight-milk-grocery/id1090309756',
+});
+
+export function resolveCountryDelightStoreUrl({
+    userAgent = globalThis.navigator?.userAgent ?? '',
+    platform = globalThis.navigator?.platform ?? '',
+    maxTouchPoints = globalThis.navigator?.maxTouchPoints ?? 0,
+} = {}) {
+    const isIos = /iPad|iPhone|iPod/i.test(userAgent)
+        || (platform === 'MacIntel' && maxTouchPoints > 1);
+    return isIos ? COUNTRY_DELIGHT_STORE_URLS.ios : COUNTRY_DELIGHT_STORE_URLS.android;
+}
+
 export const DEFAULT_GAME_SETTINGS = Object.freeze({
     graphicsQuality: 'auto',
     masterVolume: 80,
@@ -71,7 +86,7 @@ const GAME_SHELL_STYLES = `
 .game-shell *, .game-shell *::before, .game-shell *::after { box-sizing: border-box; }
 .game-shell button, .game-shell input, .game-shell select { font: inherit; }
 .game-shell button, .game-shell select, .game-shell input[type='range'] { touch-action: manipulation; }
-.game-shell button:focus-visible, .game-shell select:focus-visible, .game-shell input:focus-visible {
+.game-shell button:focus-visible, .game-shell a:focus-visible, .game-shell select:focus-visible, .game-shell input:focus-visible {
     outline: 3px solid var(--shell-teal-bright);
     outline-offset: 3px;
 }
@@ -652,6 +667,44 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
 .game-shell__stat small { display: block; margin-top: 4px; color: #8db2aa; font-size: 9px; letter-spacing: .07em; text-transform: uppercase; }
 .game-shell__completion-reward { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 43px; margin-bottom: 17px; border: 1px solid rgba(255, 215, 104, .27); border-radius: 12px; color: #ffecb0; background: rgba(83, 63, 19, .37); font-size: 12px; font-weight: 800; }
 .game-shell__completion-actions { display: grid; grid-template-columns: 1.35fr 1fr; gap: 9px; }
+.game-shell__completion-app {
+    position: relative;
+    isolation: isolate;
+    grid-column: 1 / -1;
+    min-height: 54px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 11px;
+    overflow: hidden;
+    padding: 0 22px;
+    border: 1px solid rgba(255, 224, 166, .72);
+    border-radius: 13px;
+    color: #fffdf8;
+    background: linear-gradient(108deg, #ed3f2b 0%, #ff7028 48%, #f6aa35 100%);
+    box-shadow: 0 10px 28px rgba(237, 63, 43, .3), 0 1px 0 rgba(255, 244, 210, .34) inset;
+    font-size: 14px;
+    font-weight: 900;
+    line-height: 1.15;
+    text-align: center;
+    text-decoration: none;
+    cursor: pointer;
+    transition: transform 160ms ease, box-shadow 160ms ease, filter 160ms ease;
+}
+.game-shell__completion-app::before {
+    content: '';
+    position: absolute;
+    inset: -45% auto -45% -28%;
+    z-index: -1;
+    width: 22%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .58), transparent);
+    transform: translateX(-180%) skewX(-18deg);
+    animation: game-shell-app-sheen 3.8s ease-in-out .65s 3;
+}
+.game-shell__completion-app:hover { filter: saturate(1.08) brightness(1.04); box-shadow: 0 13px 34px rgba(237, 63, 43, .4), 0 1px 0 rgba(255, 244, 210, .4) inset; transform: translateY(-1px); }
+.game-shell__completion-app:active { transform: translateY(1px); }
+.game-shell__completion-app-icon { position: relative; z-index: 1; width: 29px; height: 27px; flex: 0 0 auto; object-fit: contain; animation: game-shell-app-icon 3.8s ease-in-out .65s 3; }
+.game-shell__completion-app-label { position: relative; z-index: 1; }
 .game-shell__warning-panel { width:min(470px,100%); border-color:rgba(255,190,78,.48); background:linear-gradient(155deg,rgba(48,31,13,.98),rgba(9,31,34,.98)); box-shadow:0 28px 90px rgba(0,0,0,.62),0 0 0 1px rgba(255,203,105,.08) inset; }
 .game-shell__warning-mark { width:64px;height:64px;display:grid;place-items:center;margin:0 auto 16px;border:1px solid rgba(255,205,100,.52);border-radius:21px;color:#3e2900;background:linear-gradient(145deg,#ffe6a0,#f5b93f);box-shadow:0 12px 34px rgba(244,185,63,.18);font-size:30px;font-weight:950; }
 .game-shell__warning-copy { padding:26px 25px 19px;text-align:center; }
@@ -664,6 +717,15 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
 @keyframes game-shell-loading { 0% { transform: translateX(-110%); } 55% { transform: translateX(185%); } 100% { transform: translateX(295%); } }
 @keyframes game-shell-pulse { 50% { opacity: .55; transform: scale(.82); } }
 @keyframes game-shell-toast-in { from { opacity: 0; transform: translateY(12px) scale(.98); } }
+@keyframes game-shell-app-sheen {
+    0%, 52% { opacity: 0; transform: translateX(-180%) skewX(-18deg); }
+    61% { opacity: .82; }
+    76%, 100% { opacity: 0; transform: translateX(590%) skewX(-18deg); }
+}
+@keyframes game-shell-app-icon {
+    0%, 52%, 82%, 100% { transform: translateX(0); }
+    65% { transform: translateX(4px); }
+}
 
 @media (max-width: 760px), (pointer: coarse) {
     .game-shell__title-layout { grid-template-columns: 1fr; gap: 27px; }
@@ -770,8 +832,10 @@ body[data-game-shell-mounted='true'] #dc-workflow-hud {
 
 @media (prefers-reduced-motion: reduce) {
     .game-shell *, .game-shell *::before, .game-shell *::after { scroll-behavior: auto !important; animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+    .game-shell__completion-app::before, .game-shell__completion-app-icon { animation: none !important; }
 }
 .game-shell[data-reduced-motion='true'] *, .game-shell[data-reduced-motion='true'] *::before, .game-shell[data-reduced-motion='true'] *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+.game-shell[data-reduced-motion='true'] .game-shell__completion-app::before, .game-shell[data-reduced-motion='true'] .game-shell__completion-app-icon { animation: none !important; }
 `;
 
 function injectGameShellStyles() {
@@ -1019,6 +1083,10 @@ export class GameShell {
                         <div class="game-shell__completion-actions">
                             <button class="game-shell__button" data-shell-completion-primary type="button">Keep exploring</button>
                             <button class="game-shell__button" data-primary="true" data-shell-completion-secondary type="button">Return to title</button>
+                            <a class="game-shell__completion-app" data-shell-country-delight-app href="${resolveCountryDelightStoreUrl()}" target="_blank" rel="noopener noreferrer" aria-label="Download Country Delight App for your device">
+                                <img class="game-shell__completion-app-icon" src="/public/assets/ui/country-delight-download.png" alt="">
+                                <span class="game-shell__completion-app-label">Download Country Delight App</span>
+                            </a>
                         </div>
                     </div>
                 </div>

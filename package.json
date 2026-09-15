@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "node scripts/dev-server.mjs",
     "check": "node scripts/check-project.mjs",
+    "test:game-shell-download": "node scripts/game-shell-app-download-test.mjs",
     "assets:compress": "node scripts/compress-assets.mjs",
     "test:smoke": "node scripts/smoke-test.mjs",
     "test:road": "node scripts/road-bridge-test.mjs",
