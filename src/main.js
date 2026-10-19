@@ -922,13 +922,13 @@ const BILLBOARD_CONTENT_DEFAULTS = {
     },
     gpp: {
         playlistUrls: [
-            'https://txlsvxuazmbkkffkrtms.supabase.co/storage/v1/object/public/Map%20videos/Carbide%20testing.mp4',
-            'https://txlsvxuazmbkkffkrtms.supabase.co/storage/v1/object/public/Map%20videos/Carbide%20testing.mp4'
+            'https://youtu.be/YlP__UO0cHs?si=ddjssvDUrjxPQp2E',
+            'https://youtu.be/YlP__UO0cHs?si=ddjssvDUrjxPQp2E'
         ],
     },
     gheeEntrance: { mediaUrl: 'https://txlsvxuazmbkkffkrtms.supabase.co/storage/v1/object/public/Map%20videos/Country-Delight-Reviews-SnapYT.App.mp4' },
     gheeWarehouseEntrance: { mediaUrl: 'https://txlsvxuazmbkkffkrtms.supabase.co/storage/v1/object/public/Map%20videos/images/Ozone%20Cleaning%20Banner.png' },
-    gheeOverlook: { mediaUrl: 'https://youtube.com/shorts/ZLiMc0yM844?si=J8wEP8PZlyYilxaX' },
+    gheeOverlook: { mediaUrl: 'https://txlsvxuazmbkkffkrtms.supabase.co/storage/v1/object/public/Map%20videos/Carbide%20testing.mp4' },
 };
 
 const billboardDebugSettings = Object.fromEntries(
