@@ -50,13 +50,11 @@ import {
     AdvertisingBillboardSystem,
     ALL_BILLBOARD_DEFINITIONS,
     BILLBOARD_DEFINITIONS,
-    BILLBOARD_MEDIA_OPTIONS,
-    BILLBOARD_SAMPLE_OPTIONS,
-    BILLBOARD_TEST_VIDEOS,
-    BILLBOARD_VIDEO_OPTIONS,
     GHEE_BILLBOARD_DEFINITIONS,
 } from './systems/environment/advertising-billboards.js';
 import { prepareMountainRiverScene } from './systems/environment/mountain-river-scene.js';
+import { AmbientAudioController } from './systems/audio/ambient-audio.js';
+import { showEarphoneHint } from './ui/earphone-hint.js';
 import { ColliderDebugOverlay } from './systems/environment/collider-debug-overlay.js';
 import { MainMapFacilitySystem, selectFacilityMinimumLOD } from './systems/environment/facility-lod.js';
 import { FacilityInteriorTransition } from './systems/environment/facility-interior.js';
@@ -788,6 +786,7 @@ controls.target.copy(playerMesh.position);
 // Debug Mode & GUI
 let isDebugMode = false;
 let gui = null;
+let billboardFolder = null;
 let stats = null;
 let sceneEditor = null;
 let npcNavigationEditor = null;
@@ -870,6 +869,7 @@ const colliderDebugSettings = {
     enabled: false,
     outlined: 0,
 };
+const ambientAudio = new AmbientAudioController();
 const sunflowerSettings = { spacing: 1.4, jitter: 0.248, windStrength: 0.06, windSpeed: 1.4, offsetY: 0.0, posX: 220, posZ: -134.5 };
 const pumpkinSettings = { spacing: 1.4, jitter: 0.4, offsetY: 0.81, posX: 219, posZ: -115 };
 const windmillSettings = { scale: 0.125, offsetY: 0.0, posX: 214.5, posZ: -139.5 };
@@ -903,29 +903,191 @@ function refreshRewardDebugSettings() {
         ?? 0;
     rewardDebugSettings.hidden = `${hiddenClaimed} / 2`;
 }
+// Default content handed out across the billboards: some get a single link,
+// a couple get a looping playlist of several. Purely starting data — the
+// debug panel's Video/Image URL and Playlist fields can override any of it
+// per billboard at any time.
+const BILLBOARD_CONTENT_DEFAULTS = {
+    coldStorage: { mediaUrl: 'https://www.youtube.com/embed/YlP__UO0cHs' },
+    mcc: { mediaUrl: 'https://youtu.be/Ub8V3hKmtpI?si=p4S3gMH9oPTZZ7WM' },
+    mpp: { mediaUrl: 'https://youtu.be/7LRoVOQ0M_8?si=MG3Aca3XDXPcAGod' },
+    city: { mediaUrl: 'https://youtu.be/O_vLp2BYsrs?si=ZwAQjFR71e9Y-4k7' },
+    centralJunction: { mediaUrl: 'https://youtube.com/shorts/KFBNeGpr2f8?si=Pnft020Cn1J013Y5' },
+    industrialRoad: { mediaUrl: 'https://youtube.com/shorts/ZLiMc0yM844?si=J8wEP8PZlyYilxaX' },
+    farmGateway: {
+        playlistUrls: [
+            'https://www.youtube.com/embed/YlP__UO0cHs',
+            'https://youtu.be/7LRoVOQ0M_8?si=MG3Aca3XDXPcAGod',
+        ],
+    },
+    gpp: {
+        playlistUrls: [
+            'https://txlsvxuazmbkkffkrtms.supabase.co/storage/v1/object/public/Map%20videos/Carbide%20testing.mp4',
+            'https://txlsvxuazmbkkffkrtms.supabase.co/storage/v1/object/public/Map%20videos/Carbide%20testing.mp4'
+        ],
+    },
+    gheeEntrance: { mediaUrl: 'https://txlsvxuazmbkkffkrtms.supabase.co/storage/v1/object/public/Map%20videos/Country-Delight-Reviews-SnapYT.App.mp4' },
+    gheeWarehouseEntrance: { mediaUrl: 'https://txlsvxuazmbkkffkrtms.supabase.co/storage/v1/object/public/Map%20videos/images/Ozone%20Cleaning%20Banner.png' },
+    gheeOverlook: { mediaUrl: 'https://youtube.com/shorts/ZLiMc0yM844?si=J8wEP8PZlyYilxaX' },
+};
+
 const billboardDebugSettings = Object.fromEntries(
     ALL_BILLBOARD_DEFINITIONS.map((definition) => {
-        const videoPreset = definition.defaultVideo ?? 'landscape';
-        const video = BILLBOARD_TEST_VIDEOS[videoPreset] ??
-            BILLBOARD_TEST_VIDEOS.landscape;
+        const defaults = BILLBOARD_CONTENT_DEFAULTS[definition.id];
         return [definition.id, {
             enabled: true,
-            mediaMode: 'youtube',
-            sample: definition.defaultSample,
-            videoPreset,
-            videoUrl: video.url,
-            videoWidth: video.width,
-            videoHeight: video.height,
+            // A single URL — image or video/YouTube, auto-detected — with no
+            // separate media-type/resolution controls; the billboard's
+            // physical size always derives from whatever this actually loads.
+            mediaUrl: defaults?.mediaUrl ?? '',
             media: 'Waiting for a supported exterior map',
             playback: '—',
             panelSize: '—',
+            playlistUrls: defaults?.playlistUrls?.join(', ') ?? '',
+            playlistHoldSeconds: 3,
+            playlistStatus: '—',
         }];
     }),
 );
+// Position/rotation the debug panel can tune live. Anchor-parented billboards
+// (Cold Storage/MCC/MPP) store values local to their anchor node, exactly as
+// authored in BILLBOARD_DEFINITIONS; world-space billboards store real world
+// coordinates. Either way this mirrors whatever billboardSystem.getTransform
+// reports once a map is loaded — see refreshBillboardTransformSettings().
+const billboardTransformSettings = Object.fromEntries(
+    ALL_BILLBOARD_DEFINITIONS.map((definition) => [definition.id, {
+        posX: definition.position[0],
+        posY: definition.position[1],
+        posZ: definition.position[2],
+        rotationYDeg: THREE.MathUtils.radToDeg(definition.rotationY ?? 0),
+    }]),
+);
+let nextCustomBillboardIndex = 1;
+
+function refreshBillboardTransformSettings() {
+    if (!billboardSystem) return;
+    for (const [id, settings] of Object.entries(billboardTransformSettings)) {
+        const transform = billboardSystem.getTransform(id);
+        if (!transform) continue;
+        settings.posX = transform.position[0];
+        settings.posY = transform.position[1];
+        settings.posZ = transform.position[2];
+        settings.rotationYDeg = THREE.MathUtils.radToDeg(transform.rotationY);
+    }
+}
+
+function setDebugBillboardTransform(id) {
+    const settings = billboardTransformSettings[id];
+    if (!settings || !billboardSystem?.getState(id)) return;
+    billboardSystem.setTransform(id, {
+        position: [settings.posX, settings.posY, settings.posZ],
+        rotationY: THREE.MathUtils.degToRad(settings.rotationYDeg),
+    });
+}
+
+function logBillboardTransforms() {
+    if (!billboardSystem) {
+        console.info('[billboards] load a main or ghee map first');
+        return;
+    }
+    console.table(
+        Object.keys(billboardTransformSettings)
+            .filter((id) => billboardSystem.getState(id))
+            .map((id) => {
+                const transform = billboardSystem.getTransform(id);
+                return {
+                    id,
+                    x: transform.position[0].toFixed(2),
+                    y: transform.position[1].toFixed(2),
+                    z: transform.position[2].toFixed(2),
+                    rotationYDeg: THREE.MathUtils.radToDeg(transform.rotationY).toFixed(1),
+                };
+            }),
+    );
+}
+
+// Places a brand new billboard at the player's current position on whichever
+// map is currently loaded. Kept live-only (like the sunflower/pumpkin/windmill
+// position sliders above) — use "Log Billboard Transforms" to read back the
+// final numbers and hand-add them to BILLBOARD_DEFINITIONS/
+// GHEE_BILLBOARD_DEFINITIONS in advertising-billboards.js to keep them.
+function addDebugBillboardAtPlayer() {
+    if (!billboardSystem || !currentBgScene) {
+        alert('Load a main or ghee map first.');
+        return;
+    }
+    const isGhee = exteriorSceneFile === SCENES.GCC_MAIN_MAP;
+    const id = `custom${isGhee ? 'Ghee' : 'Main'}${nextCustomBillboardIndex++}`;
+    const definition = {
+        id,
+        label: `Custom Billboard (${id})`,
+        positionSpace: 'world',
+        position: [playerMesh.position.x, playerMesh.position.y + 0.3, playerMesh.position.z],
+        rotationY: playerMesh.rotation.y ?? 0,
+        accent: '#ffffff',
+    };
+    billboardDebugSettings[id] = {
+        enabled: true,
+        mediaUrl: '',
+        media: 'Waiting for a supported exterior map',
+        playback: '—',
+        panelSize: '—',
+        playlistUrls: '',
+        playlistHoldSeconds: 3,
+        playlistStatus: '—',
+    };
+    billboardTransformSettings[id] = {
+        posX: definition.position[0],
+        posY: definition.position[1],
+        posZ: definition.position[2],
+        rotationYDeg: THREE.MathUtils.radToDeg(definition.rotationY),
+    };
+    billboardSystem.addBillboard(definition, billboardDebugSettings[id]);
+    buildBillboardDebugFolder(definition);
+    refreshBillboardTransformSettings();
+}
 const billboardAudioDebugSettings = {
     farDistance: 18,
     volumeLevel: 72,
 };
+const ambientMusicDebugSettings = {
+    enabled: false,
+    track: ASSETS.audio.mapMusic[2]?.id ?? '',
+    volume: Math.round(ambientAudio.musicVolume * 100),
+};
+const zoneAmbienceDebugSettings = {
+    waterfallEnabled: false,
+    waterfallVolume: 60,
+    waterfallFullDistance: 6,
+    waterfallMaxDistance: 26,
+    farmEnabled: false,
+    farmVolume: 55,
+    farmFullDistance: 12,
+    farmMaxDistance: 45,
+};
+
+function applyAmbientMusicDebugSettings() {
+    ambientAudio.setMusicEnabled(ambientMusicDebugSettings.enabled);
+    ambientAudio.setTrack(ambientMusicDebugSettings.track);
+    ambientAudio.setMusicVolume(ambientMusicDebugSettings.volume / 100);
+}
+
+function applyZoneAmbienceDebugSettings() {
+    ambientAudio.setZoneEnabled('waterfall', zoneAmbienceDebugSettings.waterfallEnabled);
+    ambientAudio.setZoneVolume('waterfall', zoneAmbienceDebugSettings.waterfallVolume / 100);
+    ambientAudio.setZoneDistances('waterfall', {
+        fullDistance: zoneAmbienceDebugSettings.waterfallFullDistance,
+        maxDistance: zoneAmbienceDebugSettings.waterfallMaxDistance,
+    });
+    ambientAudio.setZoneEnabled('farm', zoneAmbienceDebugSettings.farmEnabled);
+    ambientAudio.setZoneVolume('farm', zoneAmbienceDebugSettings.farmVolume / 100);
+    ambientAudio.setZoneDistances('farm', {
+        fullDistance: zoneAmbienceDebugSettings.farmFullDistance,
+        maxDistance: zoneAmbienceDebugSettings.farmMaxDistance,
+    });
+}
+applyAmbientMusicDebugSettings();
+applyZoneAmbienceDebugSettings();
 const gppVideoLayoutSettings = {
     screenX: 357.1,
     screenY: 0.8,
@@ -1040,17 +1202,8 @@ function syncBillboardDebugState(id, state) {
     const settings = billboardDebugSettings[id];
     if (!settings || !state) return;
     settings.enabled = state.visible;
-    if (state.kind === 'sample') {
-        settings.sample = state.source;
-        settings.mediaMode = 'sample';
-    } else if (state.kind === 'youtube' || state.kind === 'video') {
-        settings.mediaMode = 'youtube';
-        settings.videoUrl = state.source;
-        settings.videoWidth = state.sourceWidth;
-        settings.videoHeight = state.sourceHeight;
-        const matchingPreset = Object.entries(BILLBOARD_TEST_VIDEOS)
-            .find(([, preset]) => preset.url === state.source);
-        if (matchingPreset) settings.videoPreset = matchingPreset[0];
+    if (state.source && (state.kind === 'youtube' || state.kind === 'video' || state.kind === 'image')) {
+        settings.mediaUrl = state.source;
     }
     const resized = state.uploadWidth !== state.sourceWidth ||
         state.uploadHeight !== state.sourceHeight;
@@ -1064,6 +1217,9 @@ function syncBillboardDebugState(id, state) {
         (state.videoPlaying ? 'playing' : 'paused');
     settings.panelSize =
         `${state.panelWidth.toFixed(2)} × ${state.panelHeight.toFixed(2)} m`;
+    settings.playlistStatus = state.playlistLength > 1
+        ? `Clip ${state.playlistIndex + 1} / ${state.playlistLength}${state.playbackStatus === 'holding' ? ' (holding)' : ''}`
+        : '—';
 }
 
 function markBillboardDebugUnavailable() {
@@ -1071,6 +1227,7 @@ function markBillboardDebugUnavailable() {
         settings.media = 'Waiting for a supported exterior map';
         settings.playback = '—';
         settings.panelSize = '—';
+        settings.playlistStatus = '—';
     }
 }
 
@@ -1079,61 +1236,132 @@ function setDebugBillboardVisible(id, enabled) {
     if (billboardSystem?.getState(id)) billboardSystem.setVisible(id, enabled);
 }
 
-function setDebugBillboardSample(id, sample) {
-    billboardDebugSettings[id].mediaMode = 'sample';
-    billboardDebugSettings[id].sample = sample;
-    if (billboardSystem?.getState(id)) billboardSystem.setSample(id, sample);
-}
-
-function cycleDebugBillboardSample(id) {
-    billboardDebugSettings[id].mediaMode = 'sample';
-    if (!billboardSystem?.getState(id)) {
-        const values = Object.values(BILLBOARD_SAMPLE_OPTIONS);
-        const current = values.indexOf(billboardDebugSettings[id].sample);
-        billboardDebugSettings[id].sample =
-            values[(current + 1 + values.length) % values.length];
-        return;
-    }
-    billboardSystem.cycleSample(id);
-}
-
-function setDebugBillboardVideoPreset(id, presetId) {
+// Single entry point for the "Video/Image URL" field: the billboard
+// auto-detects image vs. video/YouTube from the URL and auto-sizes its
+// physical panel to whatever that media actually reports — no separate
+// media-type or resolution controls.
+async function setDebugBillboardMedia(id) {
     const settings = billboardDebugSettings[id];
-    const preset = BILLBOARD_TEST_VIDEOS[presetId];
-    if (!settings || !preset) return;
-    settings.videoPreset = presetId;
-    settings.videoUrl = preset.url;
-    settings.videoWidth = preset.width;
-    settings.videoHeight = preset.height;
-    settings.mediaMode = 'youtube';
-    void setDebugBillboardMedia(id, 'youtube');
-}
-
-async function setDebugBillboardMedia(id, mediaMode) {
-    const settings = billboardDebugSettings[id];
-    if (!settings) return;
-    settings.mediaMode = mediaMode;
-    if (!billboardSystem?.getState(id)) return;
-
+    if (!settings || !billboardSystem?.getState(id)) return;
     try {
-        if (mediaMode === 'youtube') {
-            settings.media = 'YouTube standby — look at billboard to load';
+        if (settings.mediaUrl) {
+            settings.media = 'Loading — look at billboard to play';
             settings.playback = 'standby';
-            await billboardSystem.setVideo(id, settings.videoUrl, {
-                muted: true,
-                loop: true,
-                autoplay: true,
-                width: settings.videoWidth,
-                height: settings.videoHeight,
-            });
-        } else {
-            billboardSystem.setSample(id, settings.sample);
         }
+        await billboardSystem.setMedia(id, settings.mediaUrl);
     } catch (error) {
-        settings.media = `Video error: ${error.message}`;
+        settings.media = `Media error: ${error.message}`;
         settings.playback = 'error';
         console.warn(`[billboards] failed to set media for ${id}`, error);
     }
+}
+
+// Parses the comma-separated "Playlist URLs" field and hands it to the
+// billboard: it plays each entry in order, freezes on the last frame for
+// Hold Seconds once one ends, then advances to the next, looping forever.
+// Entries can be YouTube links or direct video file URLs, mixed freely.
+async function setDebugBillboardPlaylist(id) {
+    const settings = billboardDebugSettings[id];
+    if (!settings) return;
+    const urls = settings.playlistUrls
+        .split(',')
+        .map((url) => url.trim())
+        .filter(Boolean);
+    if (!billboardSystem?.getState(id)) return;
+    try {
+        await billboardSystem.setPlaylist(id, urls, {}, settings.playlistHoldSeconds);
+    } catch (error) {
+        settings.media = `Playlist error: ${error.message}`;
+        settings.playback = 'error';
+        console.warn(`[billboards] failed to set playlist for ${id}`, error);
+    }
+}
+
+function setDebugBillboardPlaylistHold(id) {
+    const settings = billboardDebugSettings[id];
+    if (!settings || !billboardSystem?.getState(id)) return;
+    billboardSystem.setPlaylistHoldSeconds(id, settings.playlistHoldSeconds);
+}
+
+function clearDebugBillboardPlaylist(id) {
+    const settings = billboardDebugSettings[id];
+    if (settings) settings.playlistUrls = '';
+    if (billboardSystem?.getState(id)) billboardSystem.clearPlaylist(id);
+}
+
+// Builds one lil-gui sub-folder for a billboard (media controls + a
+// Position & Rotation editor). Called once per entry in
+// ALL_BILLBOARD_DEFINITIONS when the debug panel first opens, and again from
+// addDebugBillboardAtPlayer() for any billboard created afterwards — both
+// paths need billboardFolder (the panel's "Dynamic Advertising Billboards"
+// folder) to already exist.
+function buildBillboardDebugFolder(definition) {
+    if (!billboardFolder) return null;
+    const settings = billboardDebugSettings[definition.id];
+    const folder = billboardFolder.addFolder(definition.label);
+    folder.add(settings, 'enabled')
+        .name('Enabled')
+        .onChange((enabled) => {
+            setDebugBillboardVisible(definition.id, enabled);
+        })
+        .listen();
+    folder.add(settings, 'mediaUrl')
+        .name('Video / Image URL')
+        .onFinishChange(() => {
+            void setDebugBillboardMedia(definition.id);
+        });
+    folder.add({
+        reloadMedia: () => void setDebugBillboardMedia(definition.id),
+    }, 'reloadMedia').name('Load / Reload Media');
+    const mediaController = folder.add(settings, 'media')
+        .name('Active Media')
+        .listen();
+    const sizeController = folder.add(settings, 'panelSize')
+        .name('Physical Panel')
+        .listen();
+    const playbackController = folder.add(settings, 'playback')
+        .name('Video Playback')
+        .listen();
+    if (mediaController.disable) mediaController.disable();
+    if (sizeController.disable) sizeController.disable();
+    if (playbackController.disable) playbackController.disable();
+
+    const playlistFolder = folder.addFolder('Playlist (multiple videos)');
+    playlistFolder.add(settings, 'playlistUrls')
+        .name('Video URLs (comma-separated)')
+        .onFinishChange(() => {
+            void setDebugBillboardPlaylist(definition.id);
+        });
+    playlistFolder.add(settings, 'playlistHoldSeconds', 0.5, 10, 0.5)
+        .name('Hold Last Frame (s)')
+        .onChange(() => setDebugBillboardPlaylistHold(definition.id));
+    const playlistStatusController = playlistFolder.add(settings, 'playlistStatus')
+        .name('Now Playing')
+        .listen();
+    if (playlistStatusController.disable) playlistStatusController.disable();
+    playlistFolder.add({
+        clearPlaylist: () => clearDebugBillboardPlaylist(definition.id),
+    }, 'clearPlaylist').name('Clear Playlist');
+
+    const transformSettings = billboardTransformSettings[definition.id];
+    const transformFolder = folder.addFolder('Position & Rotation');
+    transformFolder.add(transformSettings, 'posX', -400, 400, 0.05)
+        .name('Position X')
+        .listen()
+        .onChange(() => setDebugBillboardTransform(definition.id));
+    transformFolder.add(transformSettings, 'posY', -20, 40, 0.02)
+        .name('Position Y')
+        .listen()
+        .onChange(() => setDebugBillboardTransform(definition.id));
+    transformFolder.add(transformSettings, 'posZ', -400, 400, 0.05)
+        .name('Position Z')
+        .listen()
+        .onChange(() => setDebugBillboardTransform(definition.id));
+    transformFolder.add(transformSettings, 'rotationYDeg', -180, 180, 1)
+        .name('Rotation Y (deg)')
+        .listen()
+        .onChange(() => setDebugBillboardTransform(definition.id));
+    return folder;
 }
 
 function toggleDebugMode() {
@@ -1269,7 +1497,46 @@ function toggleDebugMode() {
             };
             envFolder.add(exportData, 'exportCurrentScene').name('Download Edited GLB');
 
-            const billboardFolder = gui.addFolder('Dynamic Advertising Billboards');
+            const ambientMusicFolder = gui.addFolder('Ambient Music');
+            ambientMusicFolder.add(ambientMusicDebugSettings, 'enabled')
+                .name('Enabled')
+                .onChange(applyAmbientMusicDebugSettings);
+            ambientMusicFolder.add(ambientMusicDebugSettings, 'track', ambientAudio.getTrackOptions())
+                .name('Track')
+                .onChange(applyAmbientMusicDebugSettings);
+            ambientMusicFolder.add(ambientMusicDebugSettings, 'volume', 0, 100, 1)
+                .name('Volume (%)')
+                .onChange(applyAmbientMusicDebugSettings);
+
+            const zoneAmbienceFolder = gui.addFolder('Zone Ambience');
+            const waterfallFolder = zoneAmbienceFolder.addFolder('Waterfall (Main Map)');
+            waterfallFolder.add(zoneAmbienceDebugSettings, 'waterfallEnabled')
+                .name('Enabled')
+                .onChange(applyZoneAmbienceDebugSettings);
+            waterfallFolder.add(zoneAmbienceDebugSettings, 'waterfallVolume', 0, 100, 1)
+                .name('Volume (%)')
+                .onChange(applyZoneAmbienceDebugSettings);
+            waterfallFolder.add(zoneAmbienceDebugSettings, 'waterfallFullDistance', 0, 40, 0.5)
+                .name('Full Volume Distance (m)')
+                .onChange(applyZoneAmbienceDebugSettings);
+            waterfallFolder.add(zoneAmbienceDebugSettings, 'waterfallMaxDistance', 1, 100, 0.5)
+                .name('Far Distance (m)')
+                .onChange(applyZoneAmbienceDebugSettings);
+            const farmZoneFolder = zoneAmbienceFolder.addFolder('Farm (Main Map)');
+            farmZoneFolder.add(zoneAmbienceDebugSettings, 'farmEnabled')
+                .name('Enabled')
+                .onChange(applyZoneAmbienceDebugSettings);
+            farmZoneFolder.add(zoneAmbienceDebugSettings, 'farmVolume', 0, 100, 1)
+                .name('Volume (%)')
+                .onChange(applyZoneAmbienceDebugSettings);
+            farmZoneFolder.add(zoneAmbienceDebugSettings, 'farmFullDistance', 0, 60, 0.5)
+                .name('Full Volume Distance (m)')
+                .onChange(applyZoneAmbienceDebugSettings);
+            farmZoneFolder.add(zoneAmbienceDebugSettings, 'farmMaxDistance', 1, 150, 0.5)
+                .name('Far Distance (m)')
+                .onChange(applyZoneAmbienceDebugSettings);
+
+            billboardFolder = gui.addFolder('Dynamic Advertising Billboards');
             const billboardAudioFolder = billboardFolder.addFolder('Proximity Audio');
             billboardAudioFolder.add(
                 billboardAudioDebugSettings,
@@ -1291,61 +1558,12 @@ function toggleDebugMode() {
                 .name('Volume Level (%)')
                 .onChange(applyBillboardAudioDebugSettings)
                 .listen();
+            billboardFolder.add({ addBillboard: () => addDebugBillboardAtPlayer() }, 'addBillboard')
+                .name('Add Billboard At Player');
+            billboardFolder.add({ logTransforms: () => logBillboardTransforms() }, 'logTransforms')
+                .name('Log Billboard Transforms');
             for (const definition of ALL_BILLBOARD_DEFINITIONS) {
-                const settings = billboardDebugSettings[definition.id];
-                const folder = billboardFolder.addFolder(definition.label);
-                folder.add(settings, 'enabled')
-                    .name('Enabled')
-                    .onChange((enabled) => {
-                        setDebugBillboardVisible(definition.id, enabled);
-                    })
-                    .listen();
-                folder.add(settings, 'mediaMode', BILLBOARD_MEDIA_OPTIONS)
-                    .name('Media Type')
-                    .onChange((mediaMode) => {
-                        void setDebugBillboardMedia(definition.id, mediaMode);
-                    })
-                    .listen();
-                folder.add(settings, 'sample', BILLBOARD_SAMPLE_OPTIONS)
-                    .name('Sample Resolution')
-                    .onChange((sample) => {
-                        setDebugBillboardSample(definition.id, sample);
-                    })
-                    .listen();
-                folder.add(settings, 'videoPreset', BILLBOARD_VIDEO_OPTIONS)
-                    .name('Test Video')
-                    .onChange((presetId) => {
-                        setDebugBillboardVideoPreset(definition.id, presetId);
-                    })
-                    .listen();
-                folder.add(settings, 'videoUrl')
-                    .name('Video URL')
-                    .onFinishChange(() => {
-                        if (settings.mediaMode === 'youtube') {
-                            void setDebugBillboardMedia(definition.id, 'youtube');
-                        }
-                    });
-                folder.add({
-                    reloadVideo: () => {
-                        settings.mediaMode = 'youtube';
-                        void setDebugBillboardMedia(definition.id, 'youtube');
-                    },
-                }, 'reloadVideo').name('Load / Reload Video');
-                folder.add({
-                    cycleResolution: () => cycleDebugBillboardSample(definition.id),
-                }, 'cycleResolution').name('Cycle Resolution');
-                const mediaController = folder.add(settings, 'media')
-                    .name('Active Media')
-                    .listen();
-                const sizeController = folder.add(settings, 'panelSize')
-                    .name('Physical Panel')
-                    .listen();
-                const playbackController = folder.add(settings, 'playback')
-                    .name('Video Playback')
-                    .listen();
-                if (mediaController.disable) mediaController.disable();
-                if (sizeController.disable) sizeController.disable();
-                if (playbackController.disable) playbackController.disable();
+                buildBillboardDebugFolder(definition);
             }
 
             const gppVideoFolder = gui.addFolder('GPP Testing Video Layout');
@@ -3876,13 +4094,6 @@ window.setBillboardVisible = (id, visible) => {
     settings.enabled = Boolean(visible);
     return billboardSystem.setVisible(id, visible);
 };
-window.setBillboardSample = (id, sample) => {
-    if (!billboardSystem) throw new Error('Load a farm main map first.');
-    const settings = billboardDebugSettings[id];
-    if (!settings) throw new Error(`Unknown billboard: ${id}`);
-    settings.sample = sample;
-    return billboardSystem.setSample(id, sample);
-};
 window.setBillboardImage = (id, url) => {
     if (!billboardSystem) {
         return Promise.reject(new Error('Load a farm main map first.'));
@@ -3894,6 +4105,14 @@ window.setBillboardVideo = (id, url, options = {}) => {
         return Promise.reject(new Error('Load a farm main map first.'));
     }
     return billboardSystem.setVideo(id, url, options);
+};
+window.setBillboardMedia = (id, url) => {
+    if (!billboardSystem) {
+        return Promise.reject(new Error('Load a farm main map first.'));
+    }
+    const settings = billboardDebugSettings[id];
+    if (settings) settings.mediaUrl = url ?? '';
+    return billboardSystem.setMedia(id, url);
 };
 const grassUniforms = { uTime: { value: 0 } };
 const waterUniforms = {
@@ -4344,7 +4563,7 @@ async function ensureNearbyFacilitiesReady(playerPosition) {
 // instant the core GLTF itself resolves. `requestedLoad` is re-checked after
 // every await so a superseded load (the player switched maps again before
 // this one finished settling) never reveals a scene that's no longer current.
-async function revealSceneWhenSurroundingsReady(requestedLoad) {
+async function revealSceneWhenSurroundingsReady(requestedLoad, filename, returningOutside) {
     await ensureNearbyFacilitiesReady(playerMesh.position);
     if (requestedLoad !== sceneLoadToken) return;
     await waitTwoAnimationFrames();
@@ -4352,6 +4571,40 @@ async function revealSceneWhenSurroundingsReady(requestedLoad) {
     if (requestedLoad !== sceneLoadToken) return;
     gameShell?.hideLoading();
     gameShell?.dismissBootSplash();
+    // The loading card (and, on first boot, the splash pair) paint over the
+    // toast region — see .game-shell__toast-region's DOM position relative to
+    // .game-shell__loading in game-shell.js. A toast fired any earlier is
+    // rendered but invisible, hidden behind that overlay. Only queue the
+    // earphone hint once both are confirmed gone.
+    maybeShowEarphoneHint(filename, returningOutside);
+}
+
+const EARPHONE_HINT_MAP_LABELS = {
+    [SCENES.ORIGINAL_MAIN_MAP]: 'mainMap',
+    [SCENES.OPTIMIZED_MAIN_MAP]: 'mainMap',
+    [SCENES.GCC_MAIN_MAP]: 'gheeMap',
+};
+
+// Shown every time a map (main map, ghee map) loads — including the initial
+// site load and every later map switch — but never on a return from an
+// interior. Called from revealSceneWhenSurroundingsReady() only after the
+// loading card/boot splash are confirmed gone, so it fires the instant the
+// world becomes visible. Uses its own dedicated popup
+// (src/ui/earphone-hint.js), not gameShell's shared toast slot — it needs to
+// render above the objective card and any reward popup, which a single
+// shared toast can't guarantee.
+function maybeShowEarphoneHint(filename, returningOutside) {
+    if (returningOutside) {
+        console.info('[earphone-hint] skipped — returning from an interior, not a fresh map load');
+        return;
+    }
+    const mapLabel = EARPHONE_HINT_MAP_LABELS[filename];
+    if (!mapLabel) {
+        console.info('[earphone-hint] skipped — scene is not a main/ghee map', filename);
+        return;
+    }
+    console.info(`[earphone-hint] map loaded (${mapLabel}) — requesting popup`);
+    showEarphoneHint();
 }
 
 function loadScene(filename) {
@@ -4426,6 +4679,21 @@ function loadScene(filename) {
             if (mountainRiverRoot) {
                 mountainRiverRuntime = prepareMountainRiverScene(mountainRiverRoot);
                 mountainRiverInteraction = new WaterInteraction(mountainRiverRoot, mountainRiverRuntime.volumes);
+            }
+
+            // Zone ambience only applies to the main map — clear both anchors
+            // on every scene load, then re-arm whichever apply to this one.
+            ambientAudio.setZoneAnchor('waterfall', null);
+            ambientAudio.setZoneAnchor('farm', null);
+            const waterfallMesh = mountainRiverRoot?.getObjectByName('RT_Fall_Main_A');
+            if (waterfallMesh) {
+                ambientAudio.setZoneAnchor('waterfall', waterfallMesh.getWorldPosition(new THREE.Vector3()));
+            }
+            if (isFarmMainScene(filename)) {
+                // Matches the existing 'farm-signpost' reward-avoidance landmark
+                // below (DEFAULT_GHEE_EXTERIOR_REWARD_ZONES's main-map sibling) —
+                // the same authored farm-area reference point used elsewhere.
+                ambientAudio.setZoneAnchor('farm', new THREE.Vector3(309, 1, -163));
             }
 
             scene.add(currentBgScene);
@@ -4807,6 +5075,15 @@ function loadScene(filename) {
                     onGeometryChange: () => rebuildActiveWorldCollider(),
                     onChange: syncBillboardDebugState,
                 });
+                refreshBillboardTransformSettings();
+                // A single mediaUrl restores automatically via initialState
+                // above; a configured playlist needs an explicit kick-off,
+                // same as the debug panel's own Playlist field does.
+                for (const [id, defaults] of Object.entries(BILLBOARD_CONTENT_DEFAULTS)) {
+                    if (defaults.playlistUrls?.length > 1 && billboardSystem.getState(id)) {
+                        void setDebugBillboardPlaylist(id);
+                    }
+                }
             }
 
             // Rebuild the world collider for the newly loaded GLTF scene. Water visuals and triggers are excluded.
@@ -4904,8 +5181,10 @@ function loadScene(filename) {
             // Game state/input is already live above — only the visual
             // reveal (the loading card, and on first boot the ImaX/"farm to
             // home" splash pair) waits here, so the player is never shown a
-            // world that's still visibly streaming in around them.
-            void revealSceneWhenSurroundingsReady(requestedLoad);
+            // world that's still visibly streaming in around them. The
+            // earphone hint is queued from inside this once that reveal is
+            // confirmed, not before — see revealSceneWhenSurroundingsReady().
+            void revealSceneWhenSurroundingsReady(requestedLoad, filename, returningOutside);
         }, (progressEvent) => {
             if (requestedLoad !== sceneLoadToken) return;
             const total = Number(progressEvent.total);
@@ -6273,6 +6552,11 @@ function animate() {
         playerWaterSubmerge = waterState.visualOffset;
         authoredWaterActive = waterState.inWater;
     }
+    ambientAudio.setBillboardDuckLevel(billboardSystem?.getMaxAudioLevel() ?? 0);
+    ambientAudio.update(delta, {
+        playerPosition: playerMesh.position,
+        inMap: interiorTransition?.state === 'exterior',
+    });
     sceneEditor?.update({
         time: elapsedTime,
         delta,
@@ -6281,6 +6565,11 @@ function animate() {
         moving: isMoving,
         authoredWaterActive,
     });
+    // Keeps the debug panel's per-billboard Position & Rotation sliders
+    // showing the real live transform, including after a billboard was just
+    // dragged in Edit Items mode — otherwise nudging a slider afterwards
+    // would snap it back to whatever stale value the slider last held.
+    if (isDebugMode) refreshBillboardTransformSettings();
     if (npcNavigationEditor?.enabled) npcNavigationEditor.update(renderCamera);
     originalPlayerVisual.position.y = -playerWaterSubmerge;
     updatePlayerContactShadow(playerWaterSubmerge);

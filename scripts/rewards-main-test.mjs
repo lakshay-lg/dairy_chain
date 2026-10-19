@@ -61,7 +61,7 @@ try {
     await page.click('.reward-ui__hud');
     await page.waitForFunction(() =>
         document.querySelector('.reward-ui')?.dataset.drawerOpen === 'true' &&
-        document.querySelector('[data-reward-drawer-claim]')?.hidden === false,
+        document.querySelector('[data-reward-spin-button]')?.hidden === false,
     { timeout: 10_000 });
     const gheeRewardLabels = await page.$$eval(
         '.reward-ui__progress-copy strong',
@@ -69,7 +69,11 @@ try {
     );
     assert(gheeRewardLabels.some((label) => label.includes('GPP')), 'Ghee map must show GPP rewards');
     assert(!gheeRewardLabels.some((label) => label.includes('MPP')), 'Ghee map must hide Milk-map MPP rewards');
-    await page.evaluate(() => document.querySelector('[data-reward-drawer-claim]')?.click());
+    await page.evaluate(() => document.querySelector('[data-reward-spin-button]')?.click());
+    await page.waitForFunction(() =>
+        document.querySelector('[data-reward-spin-result]')?.hidden === false,
+    { timeout: 10_000 });
+    await page.evaluate(() => document.querySelector('[data-reward-action="acknowledge-spin"]')?.click());
     await page.waitForFunction(() =>
         window.getRewardState?.()?.today?.daily?.status === 'already-claimed' &&
         document.querySelector('[data-reward-hud-indicator]')?.textContent === '\u2713',

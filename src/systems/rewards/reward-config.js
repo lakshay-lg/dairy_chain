@@ -16,8 +16,17 @@ export const REWARD_TYPES = Object.freeze({
     DELIVERY: 'delivery',
 });
 
-export const DAILY_BASE_REWARDS = Object.freeze([10, 15, 20, 25, 30, 40, 50]);
-export const MAX_WEEKLY_MULTIPLIER = 5;
+// Base face values shown on the daily spin wheel (week 1). Later weeks scale
+// these up to MAX_WEEKLY_MULTIPLIER before the wheel is drawn, so the wheel
+// segment labels always match the amount actually claimed that week.
+export const WHEEL_BASE_VALUES = Object.freeze([10, 20, 30, 50, 70, 100]);
+export const MAX_WEEKLY_MULTIPLIER = 3;
+
+// Identifies the rare direct-product wheel segment. Winning it grants no
+// coins — the win itself is the reward, recorded in the ledger for history.
+export const WHEEL_PRODUCT_ID = 'buffalo-milk';
+export const WHEEL_PRODUCT_LABEL = 'Buffalo Milk';
+export const WHEEL_PRODUCT_PROBABILITY = 0.01;
 
 export const REWARD_AMOUNTS = Object.freeze({
     [REWARD_TYPES.HIDDEN]: 20,

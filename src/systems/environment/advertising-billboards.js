@@ -6,36 +6,6 @@ import {
 
 import { raycastWorldCollider } from '../../core/collision.js';
 
-export const BILLBOARD_TEST_VIDEOS = Object.freeze({
-    landscape: Object.freeze({
-        label: 'Landscape — Country Delight',
-        url: 'https://www.youtube.com/embed/YlP__UO0cHs',
-        width: 1280,
-        height: 720,
-    }),
-    portrait: Object.freeze({
-        label: 'Portrait — YouTube Short',
-        url: 'https://www.youtube.com/shorts/KFBNeGpr2f8',
-        width: 720,
-        height: 1280,
-    }),
-});
-
-export const BILLBOARD_TEST_YOUTUBE_URL =
-    BILLBOARD_TEST_VIDEOS.landscape.url;
-
-export const BILLBOARD_VIDEO_OPTIONS = Object.freeze(
-    Object.fromEntries(
-        Object.entries(BILLBOARD_TEST_VIDEOS)
-            .map(([id, preset]) => [preset.label, id]),
-    ),
-);
-
-export const BILLBOARD_MEDIA_OPTIONS = Object.freeze({
-    'Sample image': 'sample',
-    'YouTube test video': 'youtube',
-});
-
 const DEFAULT_VIDEO_POLICY = Object.freeze({
     maxActive: 1,
     maxDistance: 90,
@@ -227,38 +197,6 @@ function fitVideoEmbedSize(sourceWidth, sourceHeight, policy) {
     };
 }
 
-export const BILLBOARD_SAMPLE_PRESETS = Object.freeze({
-    landscape: Object.freeze({
-        label: 'Landscape 1920×1080',
-        width: 1920,
-        height: 1080,
-    }),
-    square: Object.freeze({
-        label: 'Square 1200×1200',
-        width: 1200,
-        height: 1200,
-    }),
-    portrait: Object.freeze({
-        label: 'Portrait 1080×1920',
-        width: 1080,
-        height: 1920,
-    }),
-    ultrawide: Object.freeze({
-        label: 'Ultra-wide 2560×720',
-        width: 2560,
-        height: 720,
-    }),
-});
-
-export const BILLBOARD_SAMPLE_OPTIONS = Object.freeze(
-    Object.fromEntries(
-        Object.entries(BILLBOARD_SAMPLE_PRESETS)
-            .map(([id, preset]) => [preset.label, id]),
-    ),
-);
-
-const SAMPLE_ORDER = Object.freeze(Object.keys(BILLBOARD_SAMPLE_PRESETS));
-
 /**
  * The three factory placements are local to their authored yard markers.
  * A PlaneGeometry faces local +Z, which is also the exterior gate-facing
@@ -271,8 +209,6 @@ export const BILLBOARD_DEFINITIONS = Object.freeze([
         anchorName: 'COLD_STATIC_SITE_01_COLD_MAT_ConcreteYard',
         position: Object.freeze([0, 0.12, 23.5]),
         rotationY: 0,
-        defaultSample: 'landscape',
-        defaultVideo: 'landscape',
         accent: '#40c4ff',
     }),
     Object.freeze({
@@ -281,8 +217,6 @@ export const BILLBOARD_DEFINITIONS = Object.freeze([
         anchorName: 'MCC_STATIC_SITE_05_MCC_MAT_WashableYard',
         position: Object.freeze([-6.5, 0.11, 16.5]),
         rotationY: 0,
-        defaultSample: 'square',
-        defaultVideo: 'portrait',
         accent: '#ffca28',
     }),
     Object.freeze({
@@ -291,34 +225,56 @@ export const BILLBOARD_DEFINITIONS = Object.freeze([
         anchorName: 'MPP_STATIC_SITE_05_MPP_MAT_YardConcrete',
         position: Object.freeze([3, 0.11, 31.5]),
         rotationY: 0,
-        defaultSample: 'portrait',
-        defaultVideo: 'landscape',
         accent: '#8bd450',
     }),
     Object.freeze({
         id: 'city',
         label: 'City',
-        position: Object.freeze([-105, 0.55, -237]),
-        rotationY: 0,
-        defaultSample: 'ultrawide',
-        defaultVideo: 'portrait',
+        position: Object.freeze([-121, 0, -261.6]),
+        rotationY: THREE.MathUtils.degToRad(-55),
         accent: '#ff6f91',
+    }),
+    // Additional main-map placements. World-space (no authored anchor node
+    // needed), with an explicit rotationY — freely repositioned/re-aimed
+    // afterwards from the debug panel's Billboards › Position & Rotation
+    // editor or the 3D Edit Items gizmo, both of which write straight to
+    // position/rotationY with nothing computed on top to override them.
+    Object.freeze({
+        id: 'centralJunction',
+        label: 'Central Junction',
+        positionSpace: 'world',
+        position: Object.freeze([-42.3, 0, -10.3]),
+        rotationY: THREE.MathUtils.degToRad(141),
+        accent: '#b388ff',
+    }),
+    Object.freeze({
+        id: 'industrialRoad',
+        label: 'Industrial Road',
+        positionSpace: 'world',
+        position: Object.freeze([-182.05, 0, -206.3]),
+        rotationY: THREE.MathUtils.degToRad(-22),
+        accent: '#ffa726',
+    }),
+    Object.freeze({
+        id: 'farmGateway',
+        label: 'Farm Gateway',
+        positionSpace: 'world',
+        position: Object.freeze([135.2, 0, -242.65]),
+        rotationY: THREE.MathUtils.degToRad(-48),
+        accent: '#66bb6a',
     }),
 ]);
 
 // The ghee map embeds its GPP and MCC directly rather than streaming the
-// modular facility exteriors. These are authored world placements supplied
-// for the GCC layout, with explicit look targets so re-exported building pivot
-// changes cannot rotate or translate the boards unexpectedly.
+// modular facility exteriors. These are authored world placements with an
+// explicit rotationY — no computed look-target, so moving one (via the debug
+// panel or the 3D editor) never gets its rotation silently overridden.
 const GHEE_MCC_BILLBOARD_DEFINITION = Object.freeze({
     id: 'mcc',
     label: 'Milk Collection Centre',
     positionSpace: 'world',
-    position: Object.freeze([-13.5, 0, -106.3]),
-    faceTarget: Object.freeze([46.1, 1.1, -91.1]),
-    rotationY: 0,
-    defaultSample: 'landscape',
-    defaultVideo: 'landscape',
+    position: Object.freeze([-9.5, 0, -107.3]),
+    rotationY: THREE.MathUtils.degToRad(53),
     accent: '#55e7ce',
 });
 
@@ -326,22 +282,52 @@ const GHEE_GPP_BILLBOARD_DEFINITION = Object.freeze({
     id: 'gpp',
     label: 'Ghee Processing Plant',
     positionSpace: 'world',
-    position: Object.freeze([-42.5, 0, -66.4]),
-    faceTargetAnchorName: 'MCC_ENTRY_GATE',
-    rotationY: 0,
-    defaultSample: 'landscape',
-    defaultVideo: 'landscape',
+    position: Object.freeze([-49.5, 0, -63.4]),
+    rotationY: THREE.MathUtils.degToRad(141),
     accent: '#8bd450',
+});
+
+const GHEE_ENTRANCE_BILLBOARD_DEFINITION = Object.freeze({
+    id: 'gheeEntrance',
+    label: 'Ghee Entrance',
+    positionSpace: 'world',
+    position: Object.freeze([-90, 0, -84]),
+    rotationY: THREE.MathUtils.degToRad(27),
+    accent: '#ffca28',
+});
+
+const GHEE_WAREHOUSE_ENTRANCE_BILLBOARD_DEFINITION = Object.freeze({
+    id: 'gheeWarehouseEntrance',
+    label: 'Ghee WAREHOUSE Entrance',
+    positionSpace: 'world',
+    position: Object.freeze([-110.15, 0, -67.15]),
+    rotationY: THREE.MathUtils.degToRad(168),
+    accent: '#ffca28',
+});
+
+const GHEE_OVERLOOK_BILLBOARD_DEFINITION = Object.freeze({
+    id: 'gheeOverlook',
+    label: 'Ghee Overlook',
+    positionSpace: 'world',
+    position: Object.freeze([-129.3, 0, -80]),
+    rotationY: THREE.MathUtils.degToRad(89),
+    accent: '#40c4ff',
 });
 
 export const GHEE_BILLBOARD_DEFINITIONS = Object.freeze([
     GHEE_MCC_BILLBOARD_DEFINITION,
     GHEE_GPP_BILLBOARD_DEFINITION,
+    GHEE_ENTRANCE_BILLBOARD_DEFINITION,
+    GHEE_WAREHOUSE_ENTRANCE_BILLBOARD_DEFINITION,
+    GHEE_OVERLOOK_BILLBOARD_DEFINITION,
 ]);
 
+// Feeds the debug-panel Billboards folder, which needs one entry per
+// billboard across both maps (not just the main map + the ghee gpp board) so
+// every billboard — old and new — gets media, audio and transform controls.
 export const ALL_BILLBOARD_DEFINITIONS = Object.freeze([
     ...BILLBOARD_DEFINITIONS,
-    GHEE_GPP_BILLBOARD_DEFINITION,
+    ...GHEE_BILLBOARD_DEFINITIONS,
 ]);
 
 function markRuntimeObject(object) {
@@ -468,77 +454,6 @@ function configureColorTexture(texture, anisotropy = 1, mipmaps = true) {
     return texture;
 }
 
-function createSampleTexture({
-    preset,
-    label,
-    accent,
-    maxTextureSize,
-    anisotropy,
-}) {
-    const uploadScale = Math.min(
-        1,
-        maxTextureSize / preset.width,
-        maxTextureSize / preset.height,
-    );
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(preset.width * uploadScale));
-    canvas.height = Math.max(1, Math.round(preset.height * uploadScale));
-    const context = canvas.getContext('2d');
-    const width = canvas.width;
-    const height = canvas.height;
-    const shortest = Math.min(width, height);
-
-    const gradient = context.createLinearGradient(0, 0, width, height);
-    gradient.addColorStop(0, '#102a43');
-    gradient.addColorStop(0.55, accent);
-    gradient.addColorStop(1, '#f6f7eb');
-    context.fillStyle = gradient;
-    context.fillRect(0, 0, width, height);
-
-    context.globalAlpha = 0.18;
-    context.fillStyle = '#ffffff';
-    const stripe = Math.max(8, Math.round(shortest * 0.08));
-    for (let x = -height; x < width + height; x += stripe * 2) {
-        context.save();
-        context.translate(x, 0);
-        context.rotate(-Math.PI / 6);
-        context.fillRect(0, -height, stripe, height * 3);
-        context.restore();
-    }
-    context.globalAlpha = 1;
-
-    const padding = shortest * 0.09;
-    context.fillStyle = 'rgba(8, 22, 35, 0.82)';
-    context.fillRect(padding, padding, width - padding * 2, height - padding * 2);
-
-    context.textAlign = 'center';
-    context.textBaseline = 'middle';
-    context.fillStyle = '#ffffff';
-    context.font = `800 ${Math.max(24, shortest * 0.13)}px system-ui, sans-serif`;
-    context.fillText(label.toUpperCase(), width / 2, height * 0.4);
-
-    context.fillStyle = accent;
-    context.font = `700 ${Math.max(18, shortest * 0.065)}px system-ui, sans-serif`;
-    context.fillText('FRESH FROM FARM TO FAMILY', width / 2, height * 0.56);
-
-    context.fillStyle = 'rgba(255,255,255,0.82)';
-    context.font = `500 ${Math.max(14, shortest * 0.045)}px ui-monospace, monospace`;
-    context.fillText(
-        `SOURCE ${preset.width} × ${preset.height}`,
-        width / 2,
-        height * 0.72,
-    );
-
-    return {
-        texture: configureColorTexture(
-            new THREE.CanvasTexture(canvas),
-            anisotropy,
-            true,
-        ),
-        uploadWidth: width,
-        uploadHeight: height,
-    };
-}
 
 function createVideoStandbyTexture({
     label,
@@ -672,6 +587,15 @@ class DynamicAdvertisingBillboard {
         this.youtubeInactiveSince = null;
         this.audioUnlocked = false;
         this.audioTargetVolume = 0;
+        // Multi-video playlist support: play each URL in order, freeze on its
+        // last frame for playlistHoldMs once it ends, then advance to the
+        // next one, wrapping back to the start after the last. A playlist of
+        // 0-1 URLs behaves exactly like the original single-video/loop path.
+        this.playlist = [];
+        this.playlistIndex = 0;
+        this.playlistHoldMs = 3000;
+        this.playlistItemEnded = false;
+        this.playlistHoldTimer = null;
         this.worldPosition = new THREE.Vector3();
         this.worldNormal = new THREE.Vector3();
         this.toPanel = new THREE.Vector3();
@@ -696,8 +620,8 @@ class DynamicAdvertisingBillboard {
             id: definition.id,
             label: definition.label,
             visible: true,
-            kind: 'sample',
-            source: definition.defaultSample,
+            kind: 'blank',
+            source: null,
             sourceWidth: 1,
             sourceHeight: 1,
             uploadWidth: 1,
@@ -706,17 +630,29 @@ class DynamicAdvertisingBillboard {
             panelWidth: 1,
             panelHeight: 1,
             videoPlaying: false,
-            playbackStatus: 'image',
+            playbackStatus: 'blank',
             viewActivated: false,
             audioAudible: false,
             audioVolume: 0,
+            playlistLength: 0,
+            playlistIndex: 0,
         };
 
         this.group = new THREE.Group();
         this.group.name = `AD_BILLBOARD_${definition.id.toUpperCase()}`;
         this.group.position.fromArray(definition.position);
         this.group.rotation.y = definition.rotationY;
-        markRuntimeObject(this.group);
+        // Deliberately NOT markRuntimeObject()'d, unlike this.youtubeObject
+        // below: the scene editor's Edit Items mode needs to raycast-select
+        // and drag this whole group as a normal object — see
+        // billboardForObject()/handleItemPointerUp() in
+        // editor/scene-editor.js, and recordAttachedTransform() there, which
+        // persists edited billboard transforms the same way it does for any
+        // other plain scene object. Collision still comes only from the
+        // specific structural meshes flagged further down, unaffected by this.
+        this.group.userData.isAdvertisingBillboard = true;
+        this.group.userData.billboardId = definition.id;
+        this.group.userData.billboardLabel = definition.label;
 
         this.panelGroup = new THREE.Group();
         this.panelGroup.name = `${this.group.name}_PANEL`;
@@ -767,7 +703,10 @@ class DynamicAdvertisingBillboard {
         });
 
         this.group.traverse((object) => {
-            markRuntimeObject(object);
+            // Collision-only default (this group is not editor-owned/hidden
+            // — see above); the structural meshes below opt back in to real
+            // collision, same as before this was split out of markRuntimeObject().
+            object.userData.ignoreCollision = true;
             if (!object.isMesh || object === this.screen) return;
             object.castShadow = true;
             object.receiveShadow = true;
@@ -1010,6 +949,7 @@ class DynamicAdvertisingBillboard {
         this.resumeVideoWhenVisible = false;
         this.desiredVideoPlayback = false;
         this.youtubeInactiveSince = null;
+        this.playlistItemEnded = false;
         this.mediaMaterial.map = null;
         this.mediaMaterial.needsUpdate = true;
     }
@@ -1025,12 +965,17 @@ class DynamicAdvertisingBillboard {
         uploadHeight = height,
         videoPlaying = false,
         resumeVideoWhenVisible = false,
+        // A billboard with no media configured tints its screen a neutral
+        // color instead of showing a texture; real media always resets this
+        // to white so the texture's own colors aren't multiplied/tinted.
+        color = 0xffffff,
     }) {
         this.releaseMedia();
         this.mediaTexture = texture;
         this.mediaElement = element;
         this.resumeVideoWhenVisible = resumeVideoWhenVisible;
         this.mediaMaterial.map = texture;
+        this.mediaMaterial.color.set(color);
         this.mediaMaterial.needsUpdate = true;
         this.resizeToMedia(width, height);
         Object.assign(this.state, {
@@ -1041,7 +986,7 @@ class DynamicAdvertisingBillboard {
             uploadWidth,
             uploadHeight,
             videoPlaying,
-            playbackStatus: ['video', 'youtube'].includes(kind) ? 'standby' : 'image',
+            playbackStatus: ['video', 'youtube'].includes(kind) ? 'standby' : (kind === 'blank' ? 'blank' : 'image'),
             viewActivated: false,
             audioAudible: false,
             audioVolume: 0,
@@ -1148,7 +1093,6 @@ class DynamicAdvertisingBillboard {
         const resolved = Math.max(256, Number(maxTextureSize) || 2048);
         if (resolved === this.maxTextureSize) return this.getState();
         this.maxTextureSize = resolved;
-        if (this.state.kind === 'sample') return this.setSample(this.state.source);
         return this.getState();
     }
 
@@ -1305,6 +1249,7 @@ class DynamicAdvertisingBillboard {
                 if (this.youtubePlayerReady && this.youtubePlayer) {
                     if (changed) this.youtubePlayer.mute?.();
                     if (
+                        !this.playlistItemEnded &&
                         !this.state.videoPlaying &&
                         !['starting', 'buffering'].includes(this.state.playbackStatus)
                     ) {
@@ -1338,6 +1283,11 @@ class DynamicAdvertisingBillboard {
             if (!shouldPlay) {
                 video.pause();
                 this.setPlaybackState(false, 'paused');
+            } else if (this.playlistItemEnded) {
+                // Frozen on the last frame between playlist clips; the
+                // pending hold timer (handlePlaylistItemEnded) owns resuming
+                // playback, not the proximity system.
+                this.setPlaybackState(false, 'holding');
             } else if (video.paused) {
                 if (this.videoPlayPending) {
                     this.setPlaybackState(false, 'loading');
@@ -1434,18 +1384,27 @@ class DynamicAdvertisingBillboard {
                     settled = true;
                     reject(error);
                 };
+                // A multi-clip playlist owns advancing itself (see
+                // onStateChange's ENDED branch below) and must not use
+                // YouTube's own loop=1/playlist trick, which would silently
+                // replay this same clip forever instead of handing off.
+                const usePlaylistMode = this.playlist.length > 1;
                 const playerVars = {
                     autoplay: 0,
                     controls: 0,
                     disablekb: 1,
                     fs: 0,
                     iv_load_policy: 3,
-                    loop: 1,
-                    playlist: this.youtubeVideoId,
                     playsinline: 1,
                     rel: 0,
                     cc_load_policy: 0,
                 };
+                if (usePlaylistMode) {
+                    playerVars.loop = 0;
+                } else {
+                    playerVars.loop = 1;
+                    playerVars.playlist = this.youtubeVideoId;
+                }
                 if (/^https?:/.test(window.location.origin)) {
                     playerVars.origin = window.location.origin;
                 }
@@ -1501,8 +1460,23 @@ class DynamicAdvertisingBillboard {
                                 generation !== this.mediaGeneration ||
                                 loadToken !== this.youtubeLoadToken
                             ) return;
-                            if (event.data === YT.PlayerState.ENDED && this.desiredVideoPlayback) {
-                                event.target.playVideo?.();
+                            if (event.data === YT.PlayerState.ENDED) {
+                                if (this.playlist.length > 1) {
+                                    // Seeking just short of the end and
+                                    // pausing (rather than leaving the player
+                                    // in the ENDED state) avoids YouTube's own
+                                    // end-screen suggestions overlay covering
+                                    // the frozen last frame during the hold.
+                                    const duration = event.target.getDuration?.() ?? 0;
+                                    if (duration > 0.3) {
+                                        event.target.seekTo?.(duration - 0.15, true);
+                                    }
+                                    event.target.pauseVideo?.();
+                                    this.handlePlaylistItemEnded();
+                                    this.setPlaybackState(false, 'holding');
+                                } else if (this.desiredVideoPlayback) {
+                                    event.target.playVideo?.();
+                                }
                             }
                             if (event.data === YT.PlayerState.PLAYING) {
                                 this.setPlaybackState(true, 'playing');
@@ -1540,39 +1514,41 @@ class DynamicAdvertisingBillboard {
         return this.youtubePlayerPromise;
     }
 
-    setSample(presetId) {
-        const resolvedId = BILLBOARD_SAMPLE_PRESETS[presetId]
-            ? presetId
-            : 'landscape';
-        const preset = BILLBOARD_SAMPLE_PRESETS[resolvedId];
+    // The no-media state: a plain neutral panel sized to a standard 16:9
+    // aspect until a real video/image URL is configured.
+    showBlank() {
+        this.clearPlaylist();
         this.mediaGeneration += 1;
-        const sample = createSampleTexture({
-            preset,
-            label: this.definition.label,
-            accent: this.definition.accent,
-            maxTextureSize: this.maxTextureSize,
-            anisotropy: this.anisotropy,
-        });
         this.applyMedia({
-            texture: sample.texture,
-            kind: 'sample',
-            source: resolvedId,
-            width: preset.width,
-            height: preset.height,
-            uploadWidth: sample.uploadWidth,
-            uploadHeight: sample.uploadHeight,
+            texture: null,
+            kind: 'blank',
+            source: null,
+            width: 16,
+            height: 9,
+            color: 0x223140,
         });
         return this.getState();
     }
 
-    cycleSample() {
-        const current = SAMPLE_ORDER.indexOf(this.state.source);
-        const next = SAMPLE_ORDER[(current + 1 + SAMPLE_ORDER.length) % SAMPLE_ORDER.length];
-        return this.setSample(next);
+    // Single entry point for the debug panel's one "Video/Image URL" field
+    // and for restoring a saved billboard's media on load: auto-detects
+    // image vs. video/YouTube from the URL itself, so there is no separate
+    // media-type switch to set.
+    async setMedia(url, options = {}) {
+        const trimmed = String(url ?? '').trim();
+        if (!trimmed) {
+            this.showBlank();
+            return this.getState();
+        }
+        if (!extractYouTubeVideoId(trimmed) && /\.(png|jpe?g|gif|webp|avif|bmp|svg)(\?.*)?(#.*)?$/i.test(trimmed)) {
+            return this.setImage(trimmed);
+        }
+        return this.setVideo(trimmed, options);
     }
 
     async setImage(url) {
         if (!url) throw new Error('An image URL is required.');
+        this.clearPlaylist();
         const generation = ++this.mediaGeneration;
         const image = new Image();
         image.crossOrigin = 'anonymous';
@@ -1648,8 +1624,10 @@ class DynamicAdvertisingBillboard {
         autoplay = true,
         width = null,
         height = null,
-    } = {}) {
+    } = {}, { fromPlaylist = false } = {}) {
         if (!url) throw new Error('A video URL is required.');
+        if (!fromPlaylist) this.clearPlaylist();
+        const playlistActive = this.playlist.length > 1;
         if (extractYouTubeVideoId(url)) {
             return this.setYouTube(url, { autoplay, width, height });
         }
@@ -1659,8 +1637,16 @@ class DynamicAdvertisingBillboard {
         video.preload = 'metadata';
         video.playsInline = true;
         video.muted = muted;
-        video.loop = loop;
+        // A playlist of 2+ clips needs a real 'ended' event to advance, so it
+        // never loops the individual clip — looping back to clip 1 is handled
+        // by handlePlaylistItemEnded() instead.
+        video.loop = playlistActive ? false : loop;
         video.src = url;
+        video.addEventListener('ended', () => {
+            if (this.mediaElement === video && this.playlist.length > 1) {
+                this.handlePlaylistItemEnded();
+            }
+        });
         await new Promise((resolve, reject) => {
             video.onloadedmetadata = resolve;
             video.onerror = () => reject(
@@ -1691,9 +1677,91 @@ class DynamicAdvertisingBillboard {
             videoPlaying: false,
             resumeVideoWhenVisible: autoplay,
         });
+        this.updatePlaylistStateFields();
         // Playback is deliberately deferred until the billboard passes the
         // view/distance gate in AdvertisingBillboardSystem.update().
         return this.getState();
+    }
+
+    // Plays each URL in order; when one ends, its last frame stays on screen
+    // for holdSeconds before the next one loads, wrapping back to the first
+    // after the last. Passing 0-1 URLs is equivalent to a plain setMedia
+    // call with no playlist behavior.
+    async setPlaylist(urls, options = {}, holdSeconds = null) {
+        const cleaned = (Array.isArray(urls) ? urls : [])
+            .map((entry) => String(entry ?? '').trim())
+            .filter(Boolean);
+        this.clearPlaylistHold();
+        this.playlist = cleaned;
+        this.playlistIndex = 0;
+        this.playlistItemEnded = false;
+        if (Number.isFinite(holdSeconds)) {
+            this.playlistHoldMs = Math.max(0, holdSeconds) * 1000;
+        }
+        this.updatePlaylistStateFields();
+        if (!cleaned.length) return this.getState();
+        return this.playPlaylistIndex(0, options);
+    }
+
+    setPlaylistHoldSeconds(seconds) {
+        this.playlistHoldMs = Math.max(0, Number(seconds) || 0) * 1000;
+    }
+
+    async playPlaylistIndex(index, options = {}) {
+        const url = this.playlist[index];
+        if (!url) return this.getState();
+        this.playlistIndex = index;
+        this.playlistItemEnded = false;
+        this.updatePlaylistStateFields();
+        // A single-URL "playlist" has nothing to advance to — loop it in
+        // place exactly like a plain setVideo() call, instead of freezing
+        // forever after the first (and only) 'ended' event.
+        const loop = this.playlist.length <= 1;
+        return this.setVideo(url, { muted: true, loop, autoplay: true, ...options }, { fromPlaylist: true });
+    }
+
+    clearPlaylistHold() {
+        if (this.playlistHoldTimer) {
+            clearTimeout(this.playlistHoldTimer);
+            this.playlistHoldTimer = null;
+        }
+    }
+
+    clearPlaylist() {
+        this.clearPlaylistHold();
+        this.playlist = [];
+        this.playlistIndex = 0;
+        this.playlistItemEnded = false;
+        this.updatePlaylistStateFields();
+    }
+
+    updatePlaylistStateFields() {
+        const changed = this.state.playlistLength !== this.playlist.length ||
+            this.state.playlistIndex !== this.playlistIndex;
+        this.state.playlistLength = this.playlist.length;
+        this.state.playlistIndex = this.playlistIndex;
+        if (changed) this.notify();
+    }
+
+    // Called when the currently playing clip (video 'ended' event, or the
+    // YouTube ENDED state) reaches its natural end while more than one clip
+    // is configured. Freezes on the last frame for playlistHoldMs, then
+    // advances — wrapping back to index 0 after the last clip — and keeps
+    // going indefinitely.
+    handlePlaylistItemEnded() {
+        if (this.playlist.length <= 1) return;
+        this.playlistItemEnded = true;
+        this.clearPlaylistHold();
+        this.playlistHoldTimer = setTimeout(() => {
+            this.playlistHoldTimer = null;
+            const nextIndex = (this.playlistIndex + 1) % this.playlist.length;
+            void this.playPlaylistIndex(nextIndex).catch((error) => {
+                console.warn(
+                    `[billboards] failed to advance playlist for ${this.definition.id}`,
+                    error,
+                );
+            });
+        }, this.playlistHoldMs);
     }
 
     getState() {
@@ -1797,74 +1865,113 @@ export class AdvertisingBillboardSystem {
 
         root.updateMatrixWorld(true);
         for (const definition of definitions) {
-            const positionIsWorld = definition.positionSpace === 'world';
-            const parent = definition.anchorName && !positionIsWorld
-                ? root.getObjectByName(definition.anchorName)
-                : root;
-            if (!parent) {
-                console.warn(
-                    `[billboards] placement anchor not found: ${definition.anchorName}`,
-                );
-                continue;
-            }
-
-            parent.updateWorldMatrix(true, false);
-            const localPosition = new THREE.Vector3().fromArray(definition.position);
-            if (positionIsWorld) parent.worldToLocal(localPosition);
-            let rotationY = definition.rotationY;
-            let faceTarget = null;
-            if (Array.isArray(definition.faceTarget)) {
-                faceTarget = new THREE.Vector3().fromArray(definition.faceTarget);
-            } else if (definition.faceTargetAnchorName) {
-                faceTarget = root.getObjectByName(definition.faceTargetAnchorName)
-                    ?.getWorldPosition(new THREE.Vector3()) ?? null;
-            }
-            if (faceTarget) {
-                parent.worldToLocal(faceTarget);
-                rotationY = Math.atan2(
-                    faceTarget.x - localPosition.x,
-                    faceTarget.z - localPosition.z,
-                );
-            }
-            const resolvedDefinition = {
-                ...definition,
-                position: localPosition.toArray(),
-                rotationY,
-            };
-
-            const billboard = new DynamicAdvertisingBillboard({
-                definition: resolvedDefinition,
-                geometries: this.geometries,
-                maxTextureSize: this.maxTextureSize,
-                anisotropy: this.maxAnisotropy,
-                videoPolicy: this.videoPolicy,
-                ensureOverlay: () => this.ensureOverlayRenderer(),
-                onGeometryChange: () => {
-                    if (!this.initializing) this.onGeometryChange?.();
-                },
-                onChange: (id, state) => this.onChange?.(id, state),
-            });
-            parent.add(billboard.group);
-            billboard.setAudioUnlocked(this.audioUnlocked);
-            this.billboards.set(definition.id, billboard);
-            const state = initialState[definition.id] ?? {};
-            if (state.mediaMode === 'youtube' && state.videoUrl) {
-                void billboard.setVideo(state.videoUrl, {
-                    width: state.videoWidth,
-                    height: state.videoHeight,
-                }).catch((error) => {
-                    console.warn(
-                        `[billboards] unable to restore video for ${definition.id}`,
-                        error,
-                    );
-                    billboard.setSample(state.sample ?? resolvedDefinition.defaultSample);
-                });
-            } else {
-                billboard.setSample(state.sample ?? resolvedDefinition.defaultSample);
-            }
-            billboard.setVisible(state.enabled ?? true);
+            this.instantiateBillboard(definition, initialState[definition.id] ?? {});
         }
         this.initializing = false;
+    }
+
+    // Shared by the constructor's initial pass and addBillboard() (the debug
+    // panel's "Add Billboard" action), so a billboard created after startup
+    // resolves anchors/face-targets and restores media state identically to
+    // one declared in BILLBOARD_DEFINITIONS/GHEE_BILLBOARD_DEFINITIONS.
+    instantiateBillboard(definition, state = {}) {
+        const root = this.root;
+        const positionIsWorld = definition.positionSpace === 'world';
+        const parent = definition.anchorName && !positionIsWorld
+            ? root.getObjectByName(definition.anchorName)
+            : root;
+        if (!parent) {
+            console.warn(
+                `[billboards] placement anchor not found: ${definition.anchorName}`,
+            );
+            return null;
+        }
+
+        parent.updateWorldMatrix(true, false);
+        const localPosition = new THREE.Vector3().fromArray(definition.position);
+        if (positionIsWorld) parent.worldToLocal(localPosition);
+        // rotationY is used exactly as authored — nothing here recomputes or
+        // overrides it, so an edited position never silently changes facing,
+        // and an edited rotation always sticks.
+        const resolvedDefinition = {
+            ...definition,
+            position: localPosition.toArray(),
+        };
+
+        const billboard = new DynamicAdvertisingBillboard({
+            definition: resolvedDefinition,
+            geometries: this.geometries,
+            maxTextureSize: this.maxTextureSize,
+            anisotropy: this.maxAnisotropy,
+            videoPolicy: this.videoPolicy,
+            ensureOverlay: () => this.ensureOverlayRenderer(),
+            onGeometryChange: () => {
+                if (!this.initializing) this.onGeometryChange?.();
+            },
+            onChange: (id, changedState) => this.onChange?.(id, changedState),
+        });
+        parent.add(billboard.group);
+        billboard.setAudioUnlocked(this.audioUnlocked);
+        this.billboards.set(definition.id, billboard);
+        if (state.mediaUrl) {
+            void billboard.setMedia(state.mediaUrl).catch((error) => {
+                console.warn(
+                    `[billboards] unable to restore media for ${definition.id}`,
+                    error,
+                );
+                billboard.showBlank();
+            });
+        } else {
+            billboard.showBlank();
+        }
+        billboard.setVisible(state.enabled ?? true);
+        return billboard;
+    }
+
+    // Debug-panel "Add Billboard": registers and instantiates a brand new
+    // billboard at runtime. `definition` follows the same shape as entries in
+    // BILLBOARD_DEFINITIONS (id/label/position/rotationY/positionSpace/...).
+    addBillboard(definition, state = {}) {
+        if (!definition?.id || this.billboards.has(definition.id)) {
+            console.warn(`[billboards] cannot add billboard, invalid or duplicate id: ${definition?.id}`);
+            return null;
+        }
+        return this.instantiateBillboard(definition, state);
+    }
+
+    setTransform(id, { position, rotationY } = {}) {
+        const billboard = this.requireBillboard(id);
+        if (Array.isArray(position) && position.length === 3) {
+            billboard.group.position.fromArray(position.map(Number));
+        }
+        if (Number.isFinite(rotationY)) {
+            billboard.group.rotation.y = rotationY;
+        }
+        return this.getTransform(id);
+    }
+
+    getTransform(id) {
+        const billboard = this.billboards.get(id);
+        if (!billboard) return null;
+        return {
+            position: billboard.group.position.toArray(),
+            rotationY: billboard.group.rotation.y,
+        };
+    }
+
+    // Normalized 0..1 across all billboards: how loud any billboard's own
+    // video audio is currently playing, relative to its configured ceiling.
+    // Used to duck the open-world ambient music while a billboard voice-over
+    // plays, and to let it fade back in once nothing is audible.
+    getMaxAudioLevel() {
+        let max = 0;
+        for (const billboard of this.billboards.values()) {
+            if (!billboard.state.audioAudible) continue;
+            const ceiling = billboard.videoPolicy?.audioMaxVolume || 0;
+            if (ceiling <= 0) continue;
+            max = Math.max(max, billboard.state.audioVolume / ceiling);
+        }
+        return THREE.MathUtils.clamp(max, 0, 1);
     }
 
     ensureOverlayRenderer() {
@@ -2040,20 +2147,34 @@ export class AdvertisingBillboardSystem {
         return this.getState();
     }
 
-    setSample(id, presetId) {
-        return this.requireBillboard(id).setSample(presetId);
-    }
-
-    cycleSample(id) {
-        return this.requireBillboard(id).cycleSample();
-    }
-
     setImage(id, url) {
         return this.requireBillboard(id).setImage(url);
     }
 
     setVideo(id, url, options) {
         return this.requireBillboard(id).setVideo(url, options);
+    }
+
+    // Single entry point for the debug panel's "Video/Image URL" field —
+    // auto-detects image vs. video/YouTube from the URL.
+    setMedia(id, url, options) {
+        return this.requireBillboard(id).setMedia(url, options);
+    }
+
+    showBlank(id) {
+        return this.requireBillboard(id).showBlank();
+    }
+
+    setPlaylist(id, urls, options, holdSeconds) {
+        return this.requireBillboard(id).setPlaylist(urls, options, holdSeconds);
+    }
+
+    setPlaylistHoldSeconds(id, seconds) {
+        return this.requireBillboard(id).setPlaylistHoldSeconds(seconds);
+    }
+
+    clearPlaylist(id) {
+        return this.requireBillboard(id).clearPlaylist();
     }
 
     getState(id = null) {

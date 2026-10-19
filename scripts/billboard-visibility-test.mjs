@@ -43,23 +43,21 @@ assert.match(source, /GHEE_BILLBOARD_DEFINITIONS/);
 assert.deepEqual(
     GHEE_BILLBOARD_DEFINITIONS.map(({ id, position }) => [id, [...position]]),
     [
-        ['mcc', [-13.5, 0, -106.3]],
-        ['gpp', [-42.5, 0, -66.4]],
+        ['mcc', [-9.5, 0, -107.3]],
+        ['gpp', [-49.5, 0, -63.4]],
+        ['gheeEntrance', [-90, 0, -84]],
+        ['gheeOverlook', [-129.3, 0, -80]],
     ],
     'the GCC billboards should use the requested world positions',
 );
-assert.deepEqual(
-    [...GHEE_BILLBOARD_DEFINITIONS[0].faceTarget],
-    [46.1, 1.1, -91.1],
-    'the MCC billboard should face the GCC spawn',
-);
-assert.equal(
-    GHEE_BILLBOARD_DEFINITIONS[1].faceTargetAnchorName,
-    'MCC_ENTRY_GATE',
-    'the GPP billboard should face the MCC',
+// rotationY is used exactly as authored — no computed look-target that could
+// silently override a hand-edited position or rotation (see instantiateBillboard).
+assert.doesNotMatch(
+    source,
+    /faceTarget/,
+    'billboard rotation must never be recomputed from a look-target',
 );
 assert.match(source, /positionIsWorld/);
-assert.match(source, /faceTargetAnchorName/);
 assert.match(source, /definitions = BILLBOARD_DEFINITIONS/);
 assert.match(source, /for \(const definition of definitions\)/);
 assert.match(source, /if \(this\.hasPanelLayout && layoutChanged\) this\.onGeometryChange\?\.\(\)/);

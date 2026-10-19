@@ -6,10 +6,13 @@ import {
     REWARD_TYPES,
     RewardService,
     UnsupportedRewardSchemaError,
+    WHEEL_BASE_VALUES,
+    WHEEL_PRODUCT_ID,
     createDemoProfileIdentity,
-    getDailyReward,
     getDelhiDayKey,
     getPreviousWeekCheckpoint,
+    getWheelSegments,
+    getWheelWeekMultiplier,
     migrateRewardState,
     normalizeContact,
     pointInGeoJson,
@@ -19,18 +22,31 @@ import {
 
 assert.equal(getDelhiDayKey('2026-08-22T18:29:59.000Z'), '2026-08-22');
 assert.equal(getDelhiDayKey('2026-08-22T18:30:00.000Z'), '2026-08-23');
-assert.deepEqual(getDailyReward(1), {
-    progressDay: 1,
-    week: 1,
-    dayInWeek: 1,
-    baseAmount: 10,
-    multiplier: 1,
-    amount: 10,
-});
-assert.equal(getDailyReward(8).amount, 20);
-assert.equal(getDailyReward(15).amount, 30);
-assert.equal(getDailyReward(29).amount, 50);
-assert.equal(getDailyReward(36).amount, 50, 'weekly multiplier must remain capped at 5x');
+assert.equal(getWheelWeekMultiplier(1), 1);
+assert.equal(getWheelWeekMultiplier(2), 2);
+assert.equal(getWheelWeekMultiplier(3), 3);
+assert.equal(getWheelWeekMultiplier(10), 3, 'weekly multiplier must remain capped at 3x');
+const week1Segments = getWheelSegments(1);
+assert.deepEqual(week1Segments.map((segment) => segment.value), [...WHEEL_BASE_VALUES, 0]);
+assert.deepEqual(
+    getWheelSegments(3).map((segment) => segment.value),
+    [...WHEEL_BASE_VALUES.map((value) => value * 3), 0],
+);
+assert.ok(
+    Math.abs(week1Segments.reduce((sum, segment) => sum + segment.probability, 0) - 1) < 1e-9,
+    'segment probabilities must sum to 1',
+);
+for (let i = 1; i < WHEEL_BASE_VALUES.length; i += 1) {
+    assert.ok(
+        week1Segments[i].probability < week1Segments[i - 1].probability,
+        'a higher coin value must be strictly less probable than the one below it',
+    );
+}
+assert.ok(
+    week1Segments.at(-1).probability < week1Segments[0].probability,
+    'the direct-product segment must be rarer than every coin segment',
+);
+assert.equal(week1Segments.at(-1).productId, WHEEL_PRODUCT_ID);
 assert.equal(getPreviousWeekCheckpoint(6), 1);
 assert.equal(getPreviousWeekCheckpoint(10), 7);
 assert.equal(getPreviousWeekCheckpoint(18), 14);
@@ -129,14 +145,20 @@ assert.ok(recovered.accounts[recovered.guestId]);
 let currentTime = new Date('2026-08-23T06:00:00.000Z');
 const clock = () => new Date(currentTime);
 
+// A fixed random draw of 0 always lands the wheel on its first (lowest-value,
+// most probable) coin segment, keeping these reward totals deterministic.
+const alwaysLowestSegment = () => 0;
+
 const sharedStorage = new MemoryRewardStorage();
 const sharedFirst = new RewardService({
     repository: new LocalRewardRepository({ storage: sharedStorage, clock }),
     clock,
+    random: alwaysLowestSegment,
 });
 const sharedSecond = new RewardService({
     repository: new LocalRewardRepository({ storage: sharedStorage, clock }),
     clock,
+    random: alwaysLowestSegment,
 });
 await Promise.all([sharedFirst.initialize(), sharedSecond.initialize()]);
 await sharedFirst.continueAsGuest();
@@ -160,7 +182,7 @@ assert.deepEqual(
 
 const storage = new MemoryRewardStorage();
 const repository = new LocalRewardRepository({ storage, clock });
-const rewards = new RewardService({ repository, clock });
+const rewards = new RewardService({ repository, clock, random: alwaysLowestSegment });
 await rewards.initialize();
 assert.equal((await rewards.claimDaily()).reason, 'no-session');
 await rewards.continueAsGuest();
@@ -170,7 +192,29 @@ await rewards.setEligibility(eligibleVerdict);
 const daily = await rewards.claimDaily();
 assert.equal(daily.ok, true);
 assert.equal(daily.entry.amount, 10);
+assert.equal(daily.entry.baseAmount, 10);
+assert.equal(daily.entry.multiplier, 1);
+assert.equal(daily.entry.metadata.segmentIndex, 0);
 assert.equal((await rewards.claimDaily()).reason, 'already-claimed');
+
+// A random draw that falls past every coin segment must land on the rare
+// direct-product prize, which pays no coins.
+const productStorage = new MemoryRewardStorage();
+const productService = new RewardService({
+    repository: new LocalRewardRepository({ storage: productStorage, clock }),
+    clock,
+    random: () => 0.9999,
+});
+await productService.initialize();
+await productService.continueAsGuest();
+await productService.setEligibility(eligibleVerdict);
+const productWin = await productService.claimDaily();
+assert.equal(productWin.ok, true);
+assert.equal(productWin.entry.amount, 0);
+assert.equal(productWin.entry.baseAmount, 0);
+assert.equal(productWin.entry.metadata.product, true);
+assert.equal(productWin.entry.metadata.productId, WHEEL_PRODUCT_ID);
+assert.equal(productService.getBalance(), 0, 'the direct-product prize must not add coins');
 
 const [hiddenA, hiddenDuplicate] = await Promise.all([
     rewards.claimHiddenReward(1, { source: 'test' }),
@@ -245,14 +289,14 @@ const refreshedVerdict = {
 await rewards.setEligibility(refreshedVerdict);
 const nextDaily = await rewards.claimDaily();
 assert.equal(nextDaily.daily.progressDay, 2);
-assert.equal(nextDaily.entry.amount, 15);
+assert.equal(nextDaily.entry.amount, 10, 'day 2 is still week 1, so the wheel keeps its base values');
 
 const restored = new RewardService({
     repository: new LocalRewardRepository({ storage, clock }),
     clock,
 });
 await restored.initialize();
-assert.equal(restored.getBalance(), 1005);
+assert.equal(restored.getBalance(), 1000);
 assert.throws(() => {
     restored.getSnapshot().accounts = {};
 }, TypeError, 'public reward state must be immutable');

@@ -5,10 +5,13 @@ import {
     REWARD_SCHEMA_VERSION,
     REWARD_STORAGE_KEY,
     REWARD_TYPES,
+    WHEEL_BASE_VALUES,
+    WHEEL_PRODUCT_ID,
 } from './reward-config.js';
 import { createGuestId } from './reward-identity.js';
 import { sanitizeLocationVerdict } from './reward-location.js';
-import { getDailyReward, isDayKey } from './reward-time.js';
+import { getWeekForProgressDay, isDayKey } from './reward-time.js';
+import { getWheelWeekMultiplier } from './reward-wheel.js';
 
 const KNOWN_REWARD_TYPES = new Set(Object.values(REWARD_TYPES));
 const HIDDEN_TYPES = new Set(HIDDEN_REWARD_TYPES);
@@ -71,10 +74,14 @@ function sanitizeLedgerEntry(value) {
     const id = String(value.id ?? '').slice(0, 250);
     const claimKey = String(value.claimKey ?? '').slice(0, 250);
     const metadata = sanitizeRewardMetadata(value.metadata);
+    // A wheel spin that lands on the direct-product segment awards no coins,
+    // so it's the one ledger entry allowed a zero amount.
+    const isDailyProductWin = value.type === REWARD_TYPES.DAILY_SIGN_IN && metadata.product === true;
+    const amountOk = Number.isSafeInteger(amount) && (isDailyProductWin ? amount === 0 : amount > 0);
+    const baseAmountOk = Number.isSafeInteger(baseAmount) && (isDailyProductWin ? baseAmount === 0 : baseAmount > 0);
     if (
         !id || !claimKey || !awardedAt || !isDayKey(dayKey) ||
-        amount <= 0 || !Number.isSafeInteger(amount) ||
-        baseAmount <= 0 || !Number.isSafeInteger(baseAmount) ||
+        !amountOk || !baseAmountOk ||
         multiplier <= 0 || multiplier > 100
     ) return null;
     const canonicalPrefix = `reward:v1:${value.type}:${dayKey}`;
@@ -90,12 +97,14 @@ function sanitizeLedgerEntry(value) {
     if (value.type === REWARD_TYPES.DAILY_SIGN_IN) {
         const progressDay = Math.trunc(Number(metadata.progressDay));
         if (progressDay < 1) return null;
-        const expected = getDailyReward(progressDay);
-        if (
-            amount !== expected.amount ||
-            baseAmount !== expected.baseAmount ||
-            multiplier !== expected.multiplier
-        ) return null;
+        const expectedMultiplier = getWheelWeekMultiplier(getWeekForProgressDay(progressDay));
+        if (multiplier !== expectedMultiplier) return null;
+        if (isDailyProductWin) {
+            if (metadata.productId !== WHEEL_PRODUCT_ID) return null;
+        } else {
+            if (!WHEEL_BASE_VALUES.includes(baseAmount)) return null;
+            if (amount !== baseAmount * expectedMultiplier) return null;
+        }
     } else {
         const expectedAmount = REWARD_AMOUNTS[value.type];
         if (amount !== expectedAmount || baseAmount !== expectedAmount || multiplier !== 1) return null;

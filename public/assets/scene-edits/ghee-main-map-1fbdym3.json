@@ -2,7 +2,7 @@
   "version": 1,
   "sceneId": "./public/assets/models/environments/ghee-main-map.glb",
   "sceneKey": "ghee-main-map-1fbdym3",
-  "savedAt": "2026-08-26T07:50:42.141Z",
+  "savedAt": "2026-10-19T07:13:33.138Z",
   "transforms": [],
   "roads": {
     "nodes": [
@@ -43,13 +43,13 @@
         "z": -87.91622771171848
       },
       {
-        "id": 8,
+        "id": 6,
         "x": -162.06853443133755,
         "y": 0.025000000000005684,
         "z": -99.12239008096631
       },
       {
-        "id": 9,
+        "id": 7,
         "x": 55.552103427568746,
         "y": 0.02500000000001279,
         "z": -86.0397119170924
@@ -93,14 +93,14 @@
       },
       {
         "a": 0,
-        "b": 8,
+        "b": 6,
         "style": "curved",
         "bridge": false,
         "surface": "asphalt"
       },
       {
         "a": 5,
-        "b": 9,
+        "b": 7,
         "style": "curved",
         "bridge": false,
         "surface": "asphalt"

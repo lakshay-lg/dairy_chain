@@ -62,11 +62,12 @@ const PROMPT_STYLES = `
 .hidden-reward-prompt[data-visible='true'] { display: flex; }
 .hidden-reward-prompt__coin { color: #ffd66e; font-size: 18px; }
 .hidden-reward-prompt__key {
-    min-width: 42px;
+    min-width: 148px;
     min-height: 34px;
     display: grid;
     place-items: center;
     margin-left: auto;
+    padding: 0 18px;
     border: 1px solid rgba(255, 228, 157, .38);
     border-radius: 999px;
     color: #4a3100;
@@ -74,6 +75,7 @@ const PROMPT_STYLES = `
     font-weight: 900;
     cursor: pointer;
     touch-action: manipulation;
+    white-space: nowrap;
 }
 .hidden-reward-prompt__key:focus-visible { outline: 3px solid #76ead5; outline-offset: 3px; }
 .hidden-reward-prompt__key:disabled { cursor: wait; opacity: .58; }
@@ -81,8 +83,7 @@ const PROMPT_STYLES = `
     .hidden-reward-prompt { top: calc(env(safe-area-inset-top, 0px) + 72px); width: calc(100vw - 32px); min-width: 0; }
 }
 @media (max-width: 520px) {
-    .hidden-reward-prompt__key::after { content: 'Tap'; font-size: 11px; }
-    .hidden-reward-prompt__key span { display: none; }
+    .hidden-reward-prompt__key { min-width: 118px; font-size: 12px; padding: 0 12px; }
 }
 @media (max-width: 390px) {
     .hidden-reward-prompt { width: calc(100vw - 28px); }
@@ -411,7 +412,7 @@ export class HiddenCollectibleManager {
         this.prompt.dataset.visible = 'false';
         this.prompt.setAttribute('role', 'status');
         this.prompt.setAttribute('aria-live', 'polite');
-        this.prompt.innerHTML = '<span class="hidden-reward-prompt__coin" aria-hidden="true">●</span><span data-hidden-reward-message>Hidden reward nearby</span><button class="hidden-reward-prompt__key" type="button" aria-label="Collect hidden reward"><span>E</span></button>';
+        this.prompt.innerHTML = '<span class="hidden-reward-prompt__coin" aria-hidden="true">●</span><span data-hidden-reward-message>Hidden reward nearby</span><button class="hidden-reward-prompt__key" type="button" aria-label="Collect hidden reward"><span>Tap to collect</span></button>';
         this.document.body.appendChild(this.prompt);
         this.promptButton = this.prompt.querySelector('button');
     }

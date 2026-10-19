@@ -169,34 +169,19 @@ const REWARD_UI_STYLES = `
     cursor: pointer;
 }
 .reward-ui__drawer-scroll { flex: 1; overflow: auto; overscroll-behavior: contain; padding: 18px 20px 28px; }
-.reward-ui__wallet-card {
+.reward-ui__tabs {
     display: grid;
-    grid-template-columns: 52px 1fr;
-    align-items: center;
-    gap: 14px;
-    padding: 16px;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+    padding: 5px;
     margin-bottom: 18px;
-    border: 1px solid rgba(255, 216, 105, .28);
-    border-radius: 18px;
-    background: linear-gradient(145deg, rgba(53, 78, 59, .84), rgba(13, 52, 49, .86));
+    border-radius: 12px;
+    background: rgba(2, 23, 26, .62);
 }
-.reward-ui__wallet-card .reward-ui__coin { width: 52px; height: 52px; font-size: 19px; }
-.reward-ui__wallet-label { display: block; margin-bottom: 4px; color: #d1e8e1; font-size: 11px; font-weight: 700; }
-.reward-ui__wallet-total { display: block; color: #fff3c5; font-size: 27px; line-height: 1; }
-.reward-ui__streak-card {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 1px;
-    margin-bottom: 22px;
-    overflow: hidden;
-    border: 1px solid var(--reward-border);
-    border-radius: 14px;
-    background: var(--reward-border);
-}
-.reward-ui__streak-stat { padding: 12px 8px; text-align: center; background: #12383c; }
-.reward-ui__streak-stat strong { display: block; margin-bottom: 3px; color: #eefcf8; font-size: 16px; }
-.reward-ui__streak-stat span { color: var(--reward-muted); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
-.reward-ui__claim-ready {
+.reward-ui__tabs button { min-height: 39px; border: 0; border-radius: 9px; color: var(--reward-muted); background: transparent; cursor: pointer; font-weight: 800; font-size: 12px; }
+.reward-ui__tabs button[aria-selected='true'] { color: #edfff9; background: #21524f; box-shadow: inset 0 0 0 1px rgba(119, 226, 199, .24); }
+.reward-ui__tabpanel[hidden] { display: none; }
+.reward-ui__spin-nudge {
     width: 100%;
     min-height: 43px;
     margin: -11px 0 22px;
@@ -208,6 +193,142 @@ const REWARD_UI_STYLES = `
     font-size: 12px;
     font-weight: 800;
 }
+.reward-ui__week-caption {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin: -6px 0 16px;
+    color: var(--reward-muted);
+    font-size: 11px;
+    font-weight: 750;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    text-align: center;
+}
+.reward-ui__multiplier-chip {
+    padding: 3px 10px;
+    border: 1px solid rgba(255, 209, 102, .5);
+    border-radius: 999px;
+    background: rgba(255, 209, 102, .16);
+    color: #ffd166;
+    font-weight: 900;
+    letter-spacing: .02em;
+}
+.reward-ui__daytrack { position: relative; display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; padding: 0 4px; }
+.reward-ui__daytrack::before {
+    content: '';
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    top: 50%;
+    height: 2px;
+    background: rgba(139, 236, 210, .22);
+    transform: translateY(-50%);
+    z-index: 0;
+}
+.reward-ui__day-dot {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 2px solid rgba(139, 236, 210, .2);
+    background: #0a2b2e;
+    color: rgba(205, 232, 224, .5);
+    font-size: 10px;
+    font-weight: 800;
+    transition: width 160ms ease, height 160ms ease;
+}
+.reward-ui__day-dot[data-state='done'] {
+    border-color: #2fcf98;
+    background: #163f36;
+    color: #baffe4;
+    font-size: 12px;
+}
+.reward-ui__day-dot[data-state='current'] {
+    width: 32px;
+    height: 32px;
+    border-color: #ffd166;
+    background: #5a4415;
+    color: #fff3cf;
+    font-size: 13px;
+    font-weight: 900;
+    box-shadow: 0 0 0 5px rgba(255, 209, 102, .2), 0 2px 10px rgba(255, 209, 102, .3);
+}
+.reward-ui__wallet-inline { margin: -6px 0 16px; color: #cce4dd; font-size: 12px; text-align: center; }
+.reward-ui__wallet-inline strong { color: #ffdf81; }
+.reward-ui__wheel-wrap { position: relative; width: 200px; height: 200px; margin: 4px auto 20px; }
+.reward-ui__wheel-pointer {
+    position: absolute;
+    top: -9px;
+    left: 50%;
+    width: 0;
+    height: 0;
+    border-left: 10px solid transparent;
+    border-right: 10px solid transparent;
+    border-top: 16px solid #ffd166;
+    transform: translateX(-50%);
+    z-index: 2;
+    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .4));
+}
+.reward-ui__wheel {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    border: 4px solid rgba(255, 216, 105, .55);
+    box-shadow: 0 10px 32px rgba(0, 6, 8, .5), inset 0 0 0 2px rgba(8, 31, 35, .5);
+    transform: rotate(0deg);
+    transition: transform 2.6s cubic-bezier(.15, .67, .1, 1);
+}
+.reward-ui__wheel-labels { position: absolute; inset: 0; }
+.reward-ui__wheel-label {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    min-width: 30px;
+    color: #f5fffb;
+    font-size: 12px;
+    font-weight: 850;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, .55);
+    transform: translate(-50%, -50%);
+}
+.reward-ui__wheel-label img { width: 30px; height: 30px; border-radius: 50%; border: 2px solid #ffd166; object-fit: cover; }
+.reward-ui__wheel-label.reward-ui__wheel-label--coin { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.reward-ui__wheel-coin-icon {
+    width: 14px;
+    height: 14px;
+    display: grid;
+    place-items: center;
+    border: 1.5px solid #ffe29a;
+    border-radius: 50%;
+    background: radial-gradient(circle at 36% 28%, #fff0a8 0 10%, #ffd15c 34%, #dc921a 100%);
+    color: #5f3a00;
+    font-size: 8px;
+    font-weight: 950;
+    text-shadow: none;
+}
+.reward-ui__wheel-hub {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 2px solid #ffe29a;
+    background: radial-gradient(circle at 36% 28%, #fff0a8 0 10%, #ffd15c 34%, #dc921a 100%);
+    transform: translate(-50%, -50%);
+    z-index: 1;
+}
+.reward-ui__spin-button { display: block; width: 100%; }
+.reward-ui__spin-button[hidden] { display: none; }
+.reward-ui__spin-button:disabled { cursor: wait; opacity: .55; }
+.reward-ui__wheel-status { min-height: 15px; margin: 10px 0 0; color: var(--reward-muted); font-size: 11px; text-align: center; }
+.reward-ui__spin-result { display: grid; gap: 10px; text-align: center; }
+.reward-ui__spin-result[hidden] { display: none; }
+.reward-ui__spin-result-text { margin: 0; color: #ffdf81; font-size: 16px; font-weight: 850; }
 .reward-ui__session-row {
     display: flex;
     align-items: center;
@@ -225,6 +346,7 @@ const REWARD_UI_STYLES = `
 .reward-ui__session-action { flex: 0 0 auto; min-height: 35px; padding: 0 11px; border: 1px solid rgba(121, 224, 199, .25); border-radius: 9px; color: #dcf8f0; background: #1a4a49; font-size: 11px; font-weight: 800; cursor: pointer; }
 .reward-ui__section-heading { margin: 0 0 11px; color: #dcefeb; font-size: 12px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; }
 .reward-ui__progress-list { display: grid; gap: 10px; }
+.reward-ui__progress-list--hidden { margin-top: 18px; }
 .reward-ui__progress-empty {
     padding: 17px;
     border: 1px dashed rgba(157, 214, 201, .28);
@@ -243,6 +365,8 @@ const REWARD_UI_STYLES = `
     background: rgba(19, 58, 61, .74);
 }
 .reward-ui__progress-item[data-complete='true'] { border-color: rgba(89, 226, 167, .42); }
+.reward-ui__progress-item[data-group='hidden'] { border-color: rgba(255, 200, 120, .3); background: rgba(69, 54, 22, .38); }
+.reward-ui__progress-item[data-group='hidden'][data-complete='true'] { border-color: rgba(255, 200, 120, .55); }
 .reward-ui__progress-copy strong { display: block; color: #edfbf7; font-size: 13px; }
 .reward-ui__progress-copy small { display: block; margin-top: 3px; color: var(--reward-muted); font-size: 11px; line-height: 1.35; }
 .reward-ui__progress-coins { color: var(--reward-gold); font-size: 12px; font-weight: 800; white-space: nowrap; }
@@ -332,9 +456,6 @@ const REWARD_UI_STYLES = `
     font-size: 11px;
     line-height: 1.5;
 }
-.reward-ui__daily-card { padding: 18px; margin-bottom: 16px; border: 1px solid rgba(255, 216, 103, .28); border-radius: 17px; background: rgba(68, 61, 28, .32); text-align: center; }
-.reward-ui__daily-amount { display: block; color: #ffdf81; font-size: 36px; line-height: 1; }
-.reward-ui__daily-meta { display: block; margin-top: 8px; color: #cce4dd; font-size: 12px; }
 .reward-ui__toasts {
     position: absolute;
     top: calc(env(safe-area-inset-top, 0px) + 14px);
@@ -373,7 +494,7 @@ const REWARD_UI_STYLES = `
     .reward-ui__toasts { top: calc(env(safe-area-inset-top, 0px) + 72px); }
 }
 @media (prefers-reduced-motion: reduce) {
-    .reward-ui__drawer, .reward-ui__drawer-scrim, .reward-ui__onboarding, .reward-ui__modal { transition: none; }
+    .reward-ui__drawer, .reward-ui__drawer-scrim, .reward-ui__onboarding, .reward-ui__modal, .reward-ui__wheel { transition: none; }
     .reward-ui__toast, .reward-ui__status-dot { animation: none !important; }
 }
 `;
@@ -383,10 +504,18 @@ const DEFAULT_CONTEXT = Object.freeze({
     staticMode: true,
     eligibility: Object.freeze({ status: 'unknown', message: '' }),
     session: Object.freeze({ status: 'anonymous', label: '' }),
-    streak: Object.freeze({ day: 1, week: 1, multiplier: 1 }),
-    daily: Object.freeze({ claimable: false, claimed: false, amount: 0 }),
+    daily: Object.freeze({
+        claimable: false,
+        claimed: false,
+        progressDay: 1,
+        week: 1,
+        dayInWeek: 1,
+        multiplier: 1,
+        segments: Object.freeze([]),
+    }),
     uncollectedRewards: 0,
     progress: Object.freeze([]),
+    productImageUrl: '',
 });
 
 const ELIGIBILITY_STATES = new Set([
@@ -438,17 +567,14 @@ function normalizeContext(previous, patch = {}) {
             ...sessionPatch,
             status: sessionStatus,
         },
-        streak: {
-            ...previous.streak,
-            ...(patch.streak ?? {}),
-            day: integer(patch.streak?.day, previous.streak.day, 1),
-            week: integer(patch.streak?.week, previous.streak.week, 1),
-            multiplier: Math.max(1, finiteNumber(patch.streak?.multiplier, previous.streak.multiplier)),
-        },
         daily: {
             ...previous.daily,
             ...(patch.daily ?? {}),
-            amount: integer(patch.daily?.amount, previous.daily.amount),
+            progressDay: integer(patch.daily?.progressDay, previous.daily.progressDay, 1),
+            week: integer(patch.daily?.week, previous.daily.week, 1),
+            dayInWeek: integer(patch.daily?.dayInWeek, previous.daily.dayInWeek, 1),
+            multiplier: Math.max(1, finiteNumber(patch.daily?.multiplier, previous.daily.multiplier)),
+            segments: Array.isArray(patch.daily?.segments) ? patch.daily.segments : previous.daily.segments,
         },
         progress: Array.isArray(patch.progress) ? patch.progress.slice() : previous.progress,
     };
@@ -510,6 +636,10 @@ export class RewardUI {
         this.busyAction = null;
         this.drawerOpen = false;
         this.onboardingOpen = context.onboardingOpen !== false;
+        this.activeTab = 'daily';
+        this.wheelRotation = 0;
+        this.lastWheelSegmentsKey = null;
+        this.pendingSpin = null;
         this.toastTimers = new Set();
         this.lastFocused = null;
         this.disposed = false;
@@ -531,26 +661,40 @@ export class RewardUI {
             <div class="reward-ui__drawer-scrim" data-reward-drawer-scrim></div>
             <aside class="reward-ui__drawer" role="dialog" aria-modal="false" aria-label="Rewards and progress" tabindex="-1">
                 <header class="reward-ui__drawer-header">
-                    <div><p class="reward-ui__eyebrow">Journey rewards</p><h2>Your journey</h2></div>
+                    <div class="reward-ui__tabs" role="tablist" aria-label="Reward categories">
+                        <button type="button" role="tab" data-reward-tab="daily" aria-selected="true">Daily Rewards</button>
+                        <button type="button" role="tab" data-reward-tab="progress" aria-selected="false">Progress Reward</button>
+                    </div>
                     <button class="reward-ui__icon-button" type="button" data-reward-action="close-drawer" aria-label="Close rewards">×</button>
                 </header>
                 <div class="reward-ui__drawer-scroll">
-                    <section class="reward-ui__wallet-card" aria-label="Coin balance">
-                        <span class="reward-ui__coin" aria-hidden="true">C</span>
-                        <span><span class="reward-ui__wallet-label">Available coins</span><strong class="reward-ui__wallet-total" data-reward-wallet-total></strong></span>
-                    </section>
-                    <section class="reward-ui__streak-card" aria-label="Daily reward status">
-                        <span class="reward-ui__streak-stat"><strong data-reward-day></strong><span>Day</span></span>
-                        <span class="reward-ui__streak-stat"><strong data-reward-week></strong><span>Week</span></span>
-                        <span class="reward-ui__streak-stat"><strong data-reward-multiplier></strong><span>Multiplier</span></span>
-                    </section>
-                    <button class="reward-ui__claim-ready" type="button" data-reward-action="claim-daily" data-reward-drawer-claim hidden></button>
                     <section class="reward-ui__session-row" aria-label="Current reward profile">
                         <span class="reward-ui__session-copy"><small>Current profile</small><strong data-reward-session-label></strong></span>
                         <button class="reward-ui__session-action" type="button" data-reward-action="manage-session"></button>
                     </section>
-                    <h3 class="reward-ui__section-heading">Today's progress</h3>
-                    <div class="reward-ui__progress-list" data-reward-progress></div>
+                    <button class="reward-ui__spin-nudge" type="button" data-reward-action="focus-daily-tab" data-reward-spin-nudge hidden>Today's spin is ready</button>
+                    <div class="reward-ui__tabpanel" data-reward-tabpanel="daily">
+                        <p class="reward-ui__wallet-inline" data-reward-wallet-inline aria-label="Coin balance"></p>
+                        <p class="reward-ui__week-caption" data-reward-week-caption></p>
+                        <div class="reward-ui__daytrack" data-reward-daytrack></div>
+                        <div class="reward-ui__wheel-wrap">
+                            <div class="reward-ui__wheel-pointer" aria-hidden="true"></div>
+                            <div class="reward-ui__wheel" data-reward-wheel>
+                                <div class="reward-ui__wheel-labels" data-reward-wheel-labels></div>
+                            </div>
+                            <div class="reward-ui__wheel-hub" aria-hidden="true"></div>
+                        </div>
+                        <button class="reward-ui__button reward-ui__spin-button" data-primary="true" type="button" data-reward-action="claim-daily" data-reward-spin-button>Spin ×1</button>
+                        <div class="reward-ui__spin-result" data-reward-spin-result hidden>
+                            <p class="reward-ui__spin-result-text" data-reward-spin-result-text></p>
+                            <button class="reward-ui__button reward-ui__spin-button" data-primary="true" type="button" data-reward-action="acknowledge-spin">Claim</button>
+                        </div>
+                        <p class="reward-ui__wheel-status" data-reward-wheel-status></p>
+                    </div>
+                    <div class="reward-ui__tabpanel" data-reward-tabpanel="progress" hidden>
+                        <div class="reward-ui__progress-list" data-reward-progress-checkpoint></div>
+                        <div class="reward-ui__progress-list reward-ui__progress-list--hidden" data-reward-progress-hidden></div>
+                    </div>
                 </div>
                 <footer class="reward-ui__drawer-footer"><p class="reward-ui__eligibility-note" data-reward-eligibility-note></p><button class="reward-ui__footer-action" type="button" data-reward-action="request-location" data-reward-location-retry hidden>Check again</button></footer>
             </aside>
@@ -587,10 +731,9 @@ export class RewardUI {
                         <p class="reward-ui__disclosure" data-reward-static-disclosure><strong>Demo mode:</strong> this contact is not OTP-verified and progress stays in this browser. Clearing site data can remove it.</p>
                     </div>
                     <div class="reward-ui__step" data-reward-step="daily">
-                        <p class="reward-ui__lead">Today's check-in is ready. Each claim advances your streak and applies the current week's multiplier.</p>
-                        <div class="reward-ui__daily-card"><strong class="reward-ui__daily-amount" data-reward-daily-amount></strong><span class="reward-ui__daily-meta" data-reward-daily-meta></span></div>
+                        <p class="reward-ui__lead">Today's spin is ready. Give the daily wheel a spin to bank today's coins — or the rare chance of a direct product prize.</p>
                         <div class="reward-ui__actions">
-                            <button class="reward-ui__button" data-primary="true" type="button" data-reward-action="claim-daily">Claim daily coins</button>
+                            <button class="reward-ui__button" data-primary="true" type="button" data-reward-action="open-daily">Spin the wheel</button>
                             <button class="reward-ui__button" type="button" data-reward-action="close-onboarding">Not now</button>
                         </div>
                     </div>
@@ -614,14 +757,21 @@ export class RewardUI {
         this.contactInput = this.element.querySelector('[data-reward-contact-input]');
         this.contactError = this.element.querySelector('[data-reward-contact-error]');
         this.toastRoot = this.element.querySelector('[data-reward-toasts]');
+        this.wheelEl = this.element.querySelector('[data-reward-wheel]');
+        this.wheelLabelsEl = this.element.querySelector('[data-reward-wheel-labels]');
     }
 
     bind() {
-        this.handleHudClick = () => this.setDrawerOpen(true);
+        this.handleHudClick = () => this.openDrawerSmart();
         this.handleClick = (event) => {
             const contactKind = event.target.closest('[data-reward-contact-kind]')?.dataset.rewardContactKind;
             if (contactKind) {
                 this.setContactKind(contactKind);
+                return;
+            }
+            const tab = event.target.closest('[data-reward-tab]')?.dataset.rewardTab;
+            if (tab) {
+                this.setActiveTab(tab);
                 return;
             }
             const action = event.target.closest('[data-reward-action]')?.dataset.rewardAction;
@@ -633,8 +783,15 @@ export class RewardUI {
             if (action === 'close-onboarding') this.setOpen(false);
             if (action === 'open-drawer') {
                 this.setOpen(false);
+                this.openDrawerSmart();
+            }
+            if (action === 'open-daily') {
+                this.setOpen(false);
+                this.setActiveTab('daily');
                 this.setDrawerOpen(true);
             }
+            if (action === 'focus-daily-tab') this.setActiveTab('daily');
+            if (action === 'acknowledge-spin') this.acknowledgeSpin();
             if (action === 'request-location') this.invoke('requestLocation');
             if (action === 'continue-guest') this.invoke('continueGuest');
             if (action === 'claim-daily') this.invoke('claimDaily');
@@ -754,7 +911,7 @@ export class RewardUI {
     }
 
     render() {
-        const { balance, eligibility, session, streak, daily, staticMode, uncollectedRewards } = this.context;
+        const { balance, eligibility, session, daily, staticMode, uncollectedRewards } = this.context;
         this.element.dataset.eligibilityStatus = eligibility.status;
         this.element.dataset.onboardingOpen = String(this.onboardingOpen);
         this.element.dataset.drawerOpen = String(this.drawerOpen);
@@ -765,14 +922,12 @@ export class RewardUI {
         this.onboarding.setAttribute('aria-hidden', String(!this.onboardingOpen));
 
         this.element.querySelector('[data-reward-balance]').textContent = `${formatCoins(balance)} coins`;
-        this.element.querySelector('[data-reward-wallet-total]').textContent = `${formatCoins(balance)} coins`;
-        this.element.querySelector('[data-reward-day]').textContent = String(streak.day);
-        this.element.querySelector('[data-reward-week]').textContent = String(streak.week);
-        this.element.querySelector('[data-reward-multiplier]').textContent = `${streak.multiplier}×`;
+        this.element.querySelector('[data-reward-wallet-inline]').innerHTML =
+            `Available coin <strong>${formatCoins(balance)}</strong>`;
         this.element.querySelector('[data-reward-hud-meta]').textContent = eligibility.status === 'eligible'
             ? uncollectedRewards > 0
                 ? `${uncollectedRewards} reward ready`
-                : `Day ${streak.day} · ${streak.multiplier}× reward`
+                : `Day ${daily.dayInWeek} · ${daily.multiplier}× week`
             : eligibility.status === 'checking'
                 ? 'Checking reward availability…'
                 : 'Rewards unavailable';
@@ -798,9 +953,9 @@ export class RewardUI {
         this.element.querySelector('[data-reward-eligibility-note]').textContent = this.eligibilityNote();
         const locationRetry = this.element.querySelector('[data-reward-location-retry]');
         locationRetry.hidden = ['eligible', 'checking'].includes(eligibility.status);
-        const drawerClaim = this.element.querySelector('[data-reward-drawer-claim]');
-        drawerClaim.hidden = !daily.claimable || eligibility.status !== 'eligible';
-        drawerClaim.textContent = `Claim today's +${formatCoins(daily.amount)} coins`;
+        const spinNudge = this.element.querySelector('[data-reward-spin-nudge]');
+        const spinReady = daily.claimable && eligibility.status === 'eligible';
+        spinNudge.hidden = !spinReady || this.activeTab === 'daily';
         this.element.querySelector('[data-reward-static-disclosure]').hidden = !staticMode;
 
         const step = this.onboardingStep();
@@ -812,19 +967,179 @@ export class RewardUI {
         const titles = {
             location: 'Unlock local rewards',
             identity: 'Save your progress',
-            daily: 'Daily check-in',
+            daily: 'Daily spin ready',
             ready: 'Rewards are ready',
         };
         this.element.querySelector('[data-reward-modal-title]').textContent = titles[step];
         this.renderLocation();
         this.renderContactKind();
-        this.element.querySelector('[data-reward-daily-amount]').textContent = `+${formatCoins(daily.amount)} coins`;
-        this.element.querySelector('[data-reward-daily-meta]').textContent = `Day ${streak.day} · Week ${streak.week} · ${streak.multiplier}× multiplier`;
         this.element.querySelector('[data-reward-ready-message]').textContent = daily.claimed
-            ? `Today's check-in is claimed${session.label ? ` for ${session.label}` : ''}. Find hidden coins and complete the dairy journey to earn more.`
+            ? `Today's spin is claimed${session.label ? ` for ${session.label}` : ''}. Find hidden coins and complete the dairy journey to earn more.`
             : 'Your local profile is ready. Explore the map and complete dairy processes to earn coins.';
+        this.renderTabs();
+        this.element.querySelector('[data-reward-week-caption]').innerHTML =
+            `Week ${daily.week} <span class="reward-ui__multiplier-chip">${daily.multiplier}× coin values</span>`;
+        this.renderDayTrack();
+        this.renderWheelSegments();
+        const spinButton = this.element.querySelector('[data-reward-spin-button]');
+        const spinStatus = this.element.querySelector('[data-reward-wheel-status]');
+        const spinResult = this.element.querySelector('[data-reward-spin-result]');
+        spinButton.hidden = !spinReady || Boolean(this.pendingSpin);
+        spinResult.hidden = !this.pendingSpin;
+        if (this.pendingSpin) {
+            this.element.querySelector('[data-reward-spin-result-text]').textContent =
+                this.formatSpinResultText(this.pendingSpin.entry);
+            spinStatus.textContent = '';
+        } else if (daily.claimed) {
+            spinStatus.textContent = 'Come back tomorrow for your next spin.';
+        } else if (eligibility.status !== 'eligible') {
+            spinStatus.textContent = 'Rewards are unavailable in this area.';
+        } else {
+            spinStatus.textContent = '';
+        }
         this.renderProgress();
         this.renderBusy();
+    }
+
+    formatSpinResultText(entry) {
+        if (entry.metadata?.product) {
+            return `You won ${entry.metadata.productLabel ?? 'a direct product'}!`;
+        }
+        return `You won +${formatCoins(entry.amount)} coins!`;
+    }
+
+    renderTabs() {
+        for (const tab of this.element.querySelectorAll('[data-reward-tab]')) {
+            tab.setAttribute('aria-selected', String(tab.dataset.rewardTab === this.activeTab));
+        }
+        for (const panel of this.element.querySelectorAll('[data-reward-tabpanel]')) {
+            panel.hidden = panel.dataset.rewardTabpanel !== this.activeTab;
+        }
+    }
+
+    setActiveTab(tab) {
+        const next = tab === 'progress' ? 'progress' : 'daily';
+        if (next === this.activeTab) return this;
+        this.activeTab = next;
+        this.render();
+        return this;
+    }
+
+    openDrawerSmart() {
+        this.setActiveTab(this.context.uncollectedRewards > 0 ? 'daily' : 'progress');
+        this.setDrawerOpen(true);
+        return this;
+    }
+
+    renderDayTrack() {
+        const track = this.element.querySelector('[data-reward-daytrack]');
+        track.replaceChildren();
+        const { dayInWeek } = this.context.daily;
+        for (let day = 1; day <= 7; day += 1) {
+            const dot = this.document.createElement('span');
+            dot.className = 'reward-ui__day-dot';
+            const state = day < dayInWeek ? 'done' : day === dayInWeek ? 'current' : 'upcoming';
+            dot.dataset.state = state;
+            dot.textContent = state === 'done' ? '✓' : String(day);
+            dot.setAttribute('aria-label', state === 'current' ? `Day ${day}, today` : `Day ${day}`);
+            track.appendChild(dot);
+        }
+    }
+
+    renderWheelSegments() {
+        const segments = this.context.daily.segments;
+        if (!segments.length || !this.wheelEl) return;
+        const key = JSON.stringify(segments.map((segment) => [segment.kind, segment.value]));
+        if (key === this.lastWheelSegmentsKey) return;
+        this.lastWheelSegmentsKey = key;
+        const count = segments.length;
+        const step = 360 / count;
+        const coinColors = ['#1f8a71', '#0c3b33'];
+        let coinIndex = 0;
+        const stops = segments
+            .map((segment, index) => {
+                const color = segment.kind === 'product'
+                    ? '#7a5a1f'
+                    : coinColors[(coinIndex++) % coinColors.length];
+                return `${color} ${index * step}deg ${(index + 1) * step}deg`;
+            })
+            .join(', ');
+        this.wheelEl.style.background = `conic-gradient(${stops})`;
+        this.wheelLabelsEl.replaceChildren();
+        const radius = 70;
+        segments.forEach((segment, index) => {
+            const angle = index * step + step / 2;
+            const radians = (angle * Math.PI) / 180;
+            const x = radius * Math.sin(radians);
+            const y = -radius * Math.cos(radians);
+            const label = this.document.createElement('span');
+            label.style.left = `calc(50% + ${x.toFixed(1)}px)`;
+            label.style.top = `calc(50% + ${y.toFixed(1)}px)`;
+            if (segment.kind === 'product') {
+                label.className = 'reward-ui__wheel-label';
+                const img = this.document.createElement('img');
+                img.src = this.context.productImageUrl;
+                img.alt = segment.productLabel ?? 'Direct product prize';
+                label.appendChild(img);
+            } else {
+                label.className = 'reward-ui__wheel-label reward-ui__wheel-label--coin';
+                const value = this.document.createElement('span');
+                value.textContent = formatCoins(segment.value);
+                const icon = this.document.createElement('span');
+                icon.className = 'reward-ui__wheel-coin-icon';
+                icon.textContent = 'C';
+                label.append(value, icon);
+            }
+            this.wheelLabelsEl.appendChild(label);
+        });
+    }
+
+    /**
+     * Spins the wheel to rest on the given segment index. Always adds full
+     * turns on top of the previous resting rotation so the animation never
+     * jumps backward, and resolves once the CSS transition settles.
+     */
+    playSpinResult(segmentIndex) {
+        const segments = this.context.daily.segments;
+        const count = segments.length || 1;
+        const step = 360 / count;
+        const targetAngle = segmentIndex * step + step / 2;
+        const baseline = this.wheelRotation - (this.wheelRotation % 360);
+        const next = baseline + 4 * 360 + (360 - targetAngle);
+        this.wheelRotation = next;
+        if (!this.wheelEl) return Promise.resolve();
+        return new Promise((resolve) => {
+            let settled = false;
+            const settle = () => {
+                if (settled) return;
+                settled = true;
+                this.wheelEl.removeEventListener('transitionend', settle);
+                resolve();
+            };
+            this.wheelEl.addEventListener('transitionend', settle, { once: true });
+            this.wheelEl.style.transform = `rotate(${next}deg)`;
+            this.window?.setTimeout(settle, 3200);
+        });
+    }
+
+    /**
+     * Reveals the spin's outcome and holds it until the player taps Claim —
+     * the reward was already recorded server-side the moment they spun, but
+     * visually nothing changes (balance, toasts) until they acknowledge it.
+     */
+    showSpinResult(entry) {
+        return new Promise((resolve) => {
+            this.pendingSpin = { entry, resolve };
+            this.render();
+        });
+    }
+
+    acknowledgeSpin() {
+        if (!this.pendingSpin) return;
+        const { resolve } = this.pendingSpin;
+        this.pendingSpin = null;
+        this.render();
+        resolve();
     }
 
     renderLocation() {
@@ -861,16 +1176,24 @@ export class RewardUI {
     }
 
     renderProgress() {
-        const container = this.element.querySelector('[data-reward-progress]');
+        const checkpointContainer = this.element.querySelector('[data-reward-progress-checkpoint]');
+        const hiddenContainer = this.element.querySelector('[data-reward-progress-hidden]');
+        const checkpointItems = this.context.progress.filter((item) => item.group !== 'hidden');
+        const hiddenItems = this.context.progress.filter((item) => item.group === 'hidden');
+        this.renderProgressGroup(checkpointContainer, checkpointItems);
+        this.renderProgressGroup(hiddenContainer, hiddenItems);
+    }
+
+    renderProgressGroup(container, items) {
         container.replaceChildren();
-        if (!this.context.progress.length) {
+        if (!items.length) {
             const empty = this.document.createElement('p');
             empty.className = 'reward-ui__progress-empty';
             empty.textContent = 'Reward objectives will appear here as the journey loads.';
             container.appendChild(empty);
             return;
         }
-        for (const rawItem of this.context.progress) {
+        for (const rawItem of items) {
             const target = Math.max(1, finiteNumber(rawItem.target, 1));
             const current = Math.max(0, finiteNumber(rawItem.current, rawItem.complete ? target : 0));
             const complete = rawItem.complete == null
@@ -880,6 +1203,7 @@ export class RewardUI {
             const item = this.document.createElement('article');
             item.className = 'reward-ui__progress-item';
             item.dataset.complete = String(complete);
+            item.dataset.group = rawItem.group === 'hidden' ? 'hidden' : 'checkpoint';
             const copy = this.document.createElement('span');
             copy.className = 'reward-ui__progress-copy';
             const label = this.document.createElement('strong');
@@ -1028,8 +1352,7 @@ export class RewardUI {
             ...this.context,
             eligibility: { ...this.context.eligibility },
             session: { ...this.context.session },
-            streak: { ...this.context.streak },
-            daily: { ...this.context.daily },
+            daily: { ...this.context.daily, segments: this.context.daily.segments.map((segment) => ({ ...segment })) },
             progress: this.context.progress.map((item) => ({ ...item })),
         };
     }
@@ -1039,6 +1362,7 @@ export class RewardUI {
             onboardingOpen: this.onboardingOpen,
             onboardingStep: this.onboardingStep(),
             drawerOpen: this.drawerOpen,
+            activeTab: this.activeTab,
             busyAction: this.busyAction,
             context: this.getContext(),
         };

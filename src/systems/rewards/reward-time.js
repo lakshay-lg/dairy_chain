@@ -1,8 +1,4 @@
-import {
-    DAILY_BASE_REWARDS,
-    MAX_WEEKLY_MULTIPLIER,
-    REWARD_TIME_ZONE,
-} from './reward-config.js';
+import { REWARD_TIME_ZONE } from './reward-config.js';
 
 const DELHI_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
     timeZone: REWARD_TIME_ZONE,
@@ -62,20 +58,11 @@ export function getWeekForProgressDay(progressDay) {
     return Math.ceil(day / 7);
 }
 
-export function getDailyReward(progressDay) {
+export function getDayInWeek(progressDay) {
     const day = Math.max(1, Math.trunc(Number(progressDay) || 1));
-    const baseAmount = DAILY_BASE_REWARDS[(day - 1) % DAILY_BASE_REWARDS.length];
-    const week = getWeekForProgressDay(day);
-    const multiplier = Math.min(week, MAX_WEEKLY_MULTIPLIER);
-    return Object.freeze({
-        progressDay: day,
-        week,
-        dayInWeek: (day - 1) % 7 + 1,
-        baseAmount,
-        multiplier,
-        amount: baseAmount * multiplier,
-    });
+    return (day - 1) % 7 + 1;
 }
+
 export function getPreviousWeekCheckpoint(progressDay) {
     const day = Math.max(1, Math.trunc(Number(progressDay) || 1));
     return Math.max(1, (Math.ceil(day / 7) - 1) * 7);

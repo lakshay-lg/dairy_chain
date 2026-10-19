@@ -16,10 +16,12 @@ import {
 } from './reward-state.js';
 import {
     dayKeyToOrdinal,
-    getDailyReward,
+    getDayInWeek,
     getDelhiDayKey,
+    getWeekForProgressDay,
     resolveNextDailyProgress,
 } from './reward-time.js';
+import { getWheelSegments, getWheelWeekMultiplier, pickWheelSegment, randomUnitInterval } from './reward-wheel.js';
 
 const PROCESS_TYPES = new Set(PROCESS_REWARD_TYPES);
 const HIDDEN_TYPES = new Set(HIDDEN_REWARD_TYPES);
@@ -114,6 +116,7 @@ export class RewardService {
         clock = () => new Date(),
         cryptoApi = globalThis.crypto,
         lockManager = globalThis.navigator?.locks,
+        random = () => randomUnitInterval(cryptoApi),
     } = {}) {
         if (!repository?.load || !repository?.save) {
             throw new TypeError('A reward repository with load() and save() is required.');
@@ -123,6 +126,9 @@ export class RewardService {
         this.clock = clock;
         this.cryptoApi = cryptoApi;
         this.lockManager = lockManager;
+        // Pulled out so tests can inject an exact draw instead of real
+        // randomness; production always defaults to Web Crypto.
+        this.random = random;
         this.lockName = `dairy-rewards:${repository.storageKey ?? 'default'}`;
         this.state = null;
         this.initialization = null;
@@ -335,6 +341,9 @@ export class RewardService {
     }
 
     async claimDaily() {
+        // Drawn before the mutation so a retried mutate() attempt (on a
+        // storage conflict) still lands on the same segment for this call.
+        const randomUnit = this.random();
         return this.mutate('claim', async (state) => {
             const now = timestamp(this.clock());
             const precondition = this.claimPrecondition(state, now);
@@ -349,24 +358,32 @@ export class RewardService {
             if (existing) {
                 return { save: false, result: failure('already-claimed', { entry: existing }) };
             }
-            const reward = getDailyReward(progression.progressDay);
+            const week = getWeekForProgressDay(progression.progressDay);
+            const multiplier = getWheelWeekMultiplier(week);
+            const segments = getWheelSegments(week);
+            const segment = pickWheelSegment(segments, randomUnit);
+            const isProduct = segment.kind === 'product';
             const entry = this.createLedgerEntry({
                 account,
                 claimKey,
                 type: REWARD_TYPES.DAILY_SIGN_IN,
-                amount: reward.amount,
-                baseAmount: reward.baseAmount,
-                multiplier: reward.multiplier,
+                amount: isProduct ? 0 : segment.value,
+                baseAmount: isProduct ? 0 : segment.baseValue,
+                multiplier,
                 dayKey: today,
                 now,
                 metadata: {
-                    progressDay: reward.progressDay,
-                    week: reward.week,
-                    dayInWeek: reward.dayInWeek,
+                    progressDay: progression.progressDay,
+                    week,
+                    dayInWeek: getDayInWeek(progression.progressDay),
                     missedDays: progression.missedDays,
+                    segmentIndex: segment.index,
+                    ...(isProduct
+                        ? { product: true, productId: segment.productId, productLabel: segment.productLabel }
+                        : {}),
                 },
             });
-            account.daily = { progressDay: reward.progressDay, lastClaimDayKey: today };
+            account.daily = { progressDay: progression.progressDay, lastClaimDayKey: today };
             return { result: success(entry, account, { daily: cloneRewardData(account.daily) }) };
         });
     }
@@ -425,7 +442,14 @@ export class RewardService {
         const progression = account
             ? resolveNextDailyProgress(account.daily, today)
             : { status: 'no-session', progressDay: 1, missedDays: 0 };
-        const dailyPreview = getDailyReward(progression.progressDay);
+        const week = getWeekForProgressDay(progression.progressDay);
+        const dailyPreview = {
+            progressDay: progression.progressDay,
+            week,
+            dayInWeek: getDayInWeek(progression.progressDay),
+            multiplier: getWheelWeekMultiplier(week),
+            segments: getWheelSegments(week),
+        };
         const todaysEntries = account?.ledger.filter((entry) => entry.dayKey === today) ?? [];
         return deepFreezeRewardData({
             dayKey: today,

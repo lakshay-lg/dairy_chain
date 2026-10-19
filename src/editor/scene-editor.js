@@ -390,6 +390,19 @@ export class SceneEditor {
         return null;
     }
 
+    // Advertising billboards raycast-hit on one of their child meshes (the
+    // screen, frame, a post/foot) — walk up to the whole billboard group so
+    // Edit Items mode moves/rotates the billboard as one piece instead of
+    // just the mesh that happened to be under the cursor.
+    billboardForObject(object) {
+        let current = object;
+        while (current && current !== this.root) {
+            if (current.userData?.isAdvertisingBillboard) return current;
+            current = current.parent;
+        }
+        return null;
+    }
+
     bridgePlacementPoint() {
         if (!this.root) return new THREE.Vector3();
         this.root.updateMatrixWorld(true);
@@ -782,6 +795,14 @@ export class SceneEditor {
             this.scheduleGeometryChanged();
             return;
         }
+        if (object.userData.isAdvertisingBillboard) {
+            // A billboard's backing/posts/feet are real collision geometry
+            // (see the collisionMeshes list in advertising-billboards.js), so
+            // moving one needs the same debounced world-collider rebuild as
+            // a bridge, otherwise the player would collide with its old spot.
+            // (markDirty() happens below, same as any other plain object.)
+            this.scheduleGeometryChanged();
+        }
         const path = objectPath(this.root, object);
         if (!path || hasEditorFlag(object, 'sceneEditorOwned')) return;
         const record = {
@@ -813,18 +834,19 @@ export class SceneEditor {
         const hits = this.raycaster.intersectObject(this.root, true);
         const hit = hits.find(({ object }) => {
             const bridge = this.bridgeForObject(object);
+            const billboard = this.billboardForObject(object);
             return object.visible &&
                 object.material?.visible !== false &&
                 !object.userData.ignoreEditorSelection &&
                 !object.userData.isMountainRiverWadingBed &&
-                (!hasEditorFlag(object, 'sceneEditorOwned') || Boolean(bridge));
+                (!hasEditorFlag(object, 'sceneEditorOwned') || Boolean(bridge) || Boolean(billboard));
         });
         if (!hit) {
             this.transformControl.detach();
             this.settings.selectedObject = 'None';
             return;
         }
-        const selected = this.bridgeForObject(hit.object) ?? hit.object;
+        const selected = this.bridgeForObject(hit.object) ?? this.billboardForObject(hit.object) ?? hit.object;
         // Placed world geometry has its automatic matrix updates switched off.
         // TransformControls mutates position/quaternion/scale directly, so the
         // object has to start maintaining its own matrix again before it can be
@@ -835,6 +857,8 @@ export class SceneEditor {
         this.transformControl.setMode(this.settings.transform);
         if (selected.userData.isEditorPlaceableBridge) {
             this.settings.selectedObject = `Placeable Arch Bridge ${selected.userData.editorBridgeId}`;
+        } else if (selected.userData.isAdvertisingBillboard) {
+            this.settings.selectedObject = `Billboard: ${selected.userData.billboardLabel ?? selected.userData.billboardId}`;
         } else {
             const path = objectPath(this.root, selected) ?? [];
             this.settings.selectedObject = `${selected.name || selected.type} [${path.join('.')}]`;

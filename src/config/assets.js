@@ -9,6 +9,33 @@ export const ASSETS = Object.freeze({
         gppStoryline: `${ASSET_ROOT}/audio/gpp-storyline`,
         mccStoryline: `${ASSET_ROOT}/audio/mcc-storyline`,
         mppStoryline: `${ASSET_ROOT}/audio/mpp-storyline`,
+        // Looping background music for the open-world maps (main + ghee),
+        // never played inside a facility interior. Append more entries here
+        // to add more tracks — the ambient-audio controller and its debug
+        // panel both read this list, nothing else needs to change.
+        mapMusic: Object.freeze([
+            Object.freeze({
+                id: 'nature-documentary',
+                label: 'Nature Documentary',
+                url: `${ASSET_ROOT}/audio/map-music/nature-documentary.mp3`,
+            }),
+            Object.freeze({
+                id: 'soft-piano',
+                label: 'Soft Piano',
+                url: `${ASSET_ROOT}/audio/map-music/soft-piano.mp3`,
+            }),
+            Object.freeze({
+                id: 'calm-soft',
+                label: 'Calm & Soft',
+                url: `${ASSET_ROOT}/audio/map-music/calm-soft.mp3`,
+            }),
+        ]),
+        // Proximity-triggered ambience for specific main-map zones. Ducks the
+        // active map-music track instead of replacing it.
+        zoneAmbience: Object.freeze({
+            waterfall: `${ASSET_ROOT}/audio/zone-ambience/waterfall.ogg`,
+            farm: `${ASSET_ROOT}/audio/zone-ambience/farm-base.ogg`,
+        }),
     }),
     video: Object.freeze({
         gppTesting: `${ASSET_ROOT}/video/ghee-testing-kit.mp4`,
@@ -678,6 +705,11 @@ export const ASSETS = Object.freeze({
             dcWorkflow: `${ASSET_ROOT}/models/props/dc_workflow_props.glb`,
             bananaTree: `${ASSET_ROOT}/models/props/banana_tree_combined.glb`,
             windmill: `${ASSET_ROOT}/models/props/windmill-spinning.glb`,
+        }),
+    }),
+    ui: Object.freeze({
+        rewards: Object.freeze({
+            wheelProduct: `${ASSET_ROOT}/ui/rewards/buffalo-milk-product.png`,
         }),
     }),
     textures: Object.freeze({

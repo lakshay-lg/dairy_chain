@@ -1,4 +1,5 @@
 import {
+    HIDDEN_REWARD_TYPES,
     LocalRewardRepository,
     REWARD_AMOUNTS,
     REWARD_TYPES,
@@ -7,9 +8,12 @@ import {
     isEligibilityCurrent,
     verifyLocationEligibility,
 } from './index.js';
+import { ASSETS } from '../../config/assets.js';
 import { FarmRewardTracker } from './farm-reward-tracker.js';
 import { HiddenCollectibleManager } from './hidden-collectibles.js';
 import { RewardUI } from './reward-ui.js';
+
+const HIDDEN_TYPES = new Set(HIDDEN_REWARD_TYPES);
 
 const PROCESS_LABELS = Object.freeze({
     [REWARD_TYPES.HIDDEN]: 'Hidden discovery',
@@ -59,6 +63,18 @@ function rewardToast(ui, entry, title = 'Reward earned') {
     });
 }
 
+function dailySpinToast(ui, entry) {
+    if (entry.metadata?.product) {
+        ui.showToast({
+            title: 'Amazing spin!',
+            message: `You won a ${entry.metadata.productLabel ?? 'direct product'} prize!`,
+            tone: 'reward',
+        });
+        return;
+    }
+    rewardToast(ui, entry, 'Daily spin claimed');
+}
+
 function plainPosition(position) {
     if (!position) return null;
     return {
@@ -81,6 +97,7 @@ export class RewardExperience {
         onOpenChange = null,
         capturesExternalInput = null,
         clock = () => new Date(),
+        random,
     } = {}) {
         if (!boundaryUrl || !originalMapId) {
             throw new Error('RewardExperience requires boundaryUrl and originalMapId.');
@@ -95,7 +112,7 @@ export class RewardExperience {
         this.externalOpenChange = onOpenChange;
         this.capturesExternalInput = capturesExternalInput;
         this.repository = new LocalRewardRepository({ storage, cryptoApi, clock });
-        this.service = new RewardService({ repository: this.repository, cryptoApi, clock });
+        this.service = new RewardService({ repository: this.repository, cryptoApi, clock, random });
         this.farm = new FarmRewardTracker();
         this.hidden = null;
         this.hiddenPromptState = null;
@@ -118,7 +135,7 @@ export class RewardExperience {
 
         this.ui = new RewardUI({
             root: uiRoot,
-            context: { onboardingOpen: false, staticMode: true },
+            context: { onboardingOpen: false, staticMode: true, productImageUrl: ASSETS.ui.rewards.wheelProduct },
             callbacks: {
                 requestLocation: () => this.requestLocation(),
                 continueGuest: () => this.continueAsGuest(),
@@ -259,9 +276,18 @@ export class RewardExperience {
     }
 
     async claimDaily() {
+        // The reward is recorded the instant the wheel is spun (today's one
+        // spin is consumed either way), but the balance/toast stay hidden
+        // until the player taps Claim on the reveal — matching the two-step
+        // Spin -> Claim flow from the design.
         const result = await this.service.claimDaily();
-        if (result.ok) rewardToast(this.ui, result.entry, 'Daily check-in claimed');
-        else if (result.reason !== 'already-claimed') throw new Error(this.claimFailureMessage(result.reason));
+        if (result.ok) {
+            await this.ui.playSpinResult(result.entry.metadata.segmentIndex);
+            await this.ui.showSpinResult(result.entry);
+            dailySpinToast(this.ui, result.entry);
+        } else if (result.reason !== 'already-claimed') {
+            throw new Error(this.claimFailureMessage(result.reason));
+        }
         this.syncUi();
         return {};
     }
@@ -635,18 +661,20 @@ export class RewardExperience {
                 ? { status: 'checking', message: '' }
                 : eligibilityUiState(snapshot?.eligibility, currentEligibility),
             session: accountSession(account),
-            streak: {
-                day: dailyPreview.progressDay,
-                week: dailyPreview.week,
-                multiplier: dailyPreview.multiplier,
-            },
             daily: {
                 claimable: today.daily.status === 'claimable',
                 claimed: today.daily.status === 'already-claimed',
-                amount: dailyPreview.amount,
+                progressDay: dailyPreview.progressDay,
+                week: dailyPreview.week,
+                dayInWeek: dailyPreview.dayInWeek,
+                multiplier: dailyPreview.multiplier,
+                segments: dailyPreview.segments,
             },
             uncollectedRewards: currentEligibility && today.daily.status === 'claimable' ? 1 : 0,
-            progress: this.progressItems(today, farmState),
+            progress: this.progressItems(today, farmState).map((item) => ({
+                ...item,
+                group: HIDDEN_TYPES.has(item.id) ? 'hidden' : 'checkpoint',
+            })),
         };
         const fingerprint = JSON.stringify(uiContext);
         if (fingerprint !== this.lastUiFingerprint) {

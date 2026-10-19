@@ -73,8 +73,7 @@ try {
                 eligibility: { status: 'eligible' },
                 session: { status: 'guest', label: 'Guest on this device' },
                 balance: 125,
-                streak: { day: 8, week: 2, multiplier: 2 },
-                daily: { claimable: false, claimed: true, amount: 20 },
+                daily: { claimable: false, claimed: true, progressDay: 8, week: 2, dayInWeek: 1, multiplier: 2, segments: [] },
                 progress: [
                     { id: 'farm', label: 'Farm', current: 2, target: 4, coins: 75 },
                     { id: 'mcc', label: 'MCC', current: 1, target: 1, complete: false, coins: 100 },
@@ -294,6 +293,9 @@ try {
             uiRoot: experienceHost,
             capturesExternalInput: () => externalOverlayOpen,
             clock: () => new Date(fixedTime),
+            // Always lands on the wheel's first (lowest-value) segment so the
+            // downstream balance total stays deterministic.
+            random: () => 0,
             fetchApi: async () => ({ ok: true, json: async () => boundary }),
             geolocation: {
                 getCurrentPosition(success) {
@@ -312,7 +314,12 @@ try {
         const startupOnboardingOpen = experience.ui.onboardingOpen;
         const startupFocusPreserved = document.activeElement === focusReturnButton;
         const startupAccountKind = experience.service.getActiveAccount()?.kind ?? null;
-        await experience.claimDaily();
+        const dailyClaimPromise = experience.claimDaily();
+        for (let attempt = 0; attempt < 100 && !experience.ui.pendingSpin; attempt += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        experience.ui.acknowledgeSpin();
+        await dailyClaimPromise;
         const settleClaims = async () => {
             for (let attempt = 0; attempt < 20; attempt += 1) {
                 await Promise.resolve();
@@ -466,7 +473,7 @@ try {
     assert.equal(result.contactLoginCalls, 1);
     assert.equal(result.successfulContactCleared, true, 'successful contact login must clear raw contact data from the DOM');
     assert.equal(result.prematureProgressComplete, 'false', 'completed work must remain pending until its exit reward is claimed');
-    assert.equal(result.uiDebug.context.streak.multiplier, 2);
+    assert.equal(result.uiDebug.context.daily.multiplier, 2);
     assert.equal(result.firstCoordinates.length, 2, 'exactly two hidden rewards must be placed');
     assert.deepEqual(result.firstCoordinates, result.secondCoordinates, 'placement must be deterministic for identity/day/map');
     assert.notDeepEqual(result.firstCoordinates, result.variedCoordinates, 'different identity/day seeds must vary placement');
